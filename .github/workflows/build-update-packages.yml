@@ -20,6 +20,10 @@ on:
         description: Existing release asset ID to install-test on Android instead of building
         type: string
         default: ''
+      android_previous_asset:
+        description: Optional previous APK asset ID for an in-place upgrade test
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -88,6 +92,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET_ID: ${{ inputs.android_install_asset }}
+          PREVIOUS_ASSET_ID: ${{ inputs.android_previous_asset }}
         run: |
           [[ "$ASSET_ID" =~ ^[0-9]+$ ]]
           asset="repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
@@ -111,7 +116,15 @@ jobs:
             sleep 3
           done
           [[ "$booted" == 1 ]]
-          adb install companion.apk
+          if [[ -n "$PREVIOUS_ASSET_ID" ]]; then
+            [[ "$PREVIOUS_ASSET_ID" =~ ^[0-9]+$ ]]
+            prior="repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET_ID"
+            digest=$(gh api "$prior" --jq .digest)
+            gh api "$prior" -H 'Accept: application/octet-stream' > prior.apk
+            echo "${digest#sha256:}  prior.apk" | sha256sum -c -
+            adb install prior.apk
+          fi
+          adb install -r companion.apk
           adb shell am start -W -n com.example.macdeck.preview/com.example.macdeck.MainActivity | tee launch.txt
           grep -q 'Status: ok' launch.txt
           adb shell pidof com.example.macdeck.preview
