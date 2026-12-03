@@ -10,9 +10,15 @@ import sys
 import uuid
 import socket
 import asyncio
+import base64
+import json
+import secrets
+from dataclasses import dataclass
+from cryptography.exceptions import InvalidTag
 import logging
-from typing import Optional, Dict, Any, Callable
+from typing import Optional, Callable
 try:
+    from .secure_session import SecureDeckSession
     from .models import (
         ServerMessage, ClientCommand, DeckPage, DeckTile
     )
@@ -21,6 +27,7 @@ try:
     )
     from .action_engine import ActionEngine
 except ImportError:
+    from secure_session import SecureDeckSession
     from models import (
         ServerMessage, ClientCommand, DeckPage, DeckTile
     )
@@ -33,7 +40,7 @@ logger = logging.getLogger("WinDeck.Network")
 
 SERVICE_TYPE = "_macdeck._tcp.local."
 PORT = 62233
-REQUIRED_PROTOCOL_VERSION = 1
+REQUIRED_PROTOCOL_VERSION = 2
 
 
 def get_computer_name() -> str:
@@ -64,6 +71,18 @@ def get_persistent_host_id(storage_dir: str) -> str:
     return new_id
 
 
+@dataclass
+class NearbyPhone:
+    socket: object
+    id: str
+    client_id: str
+    name: str
+    rows: int
+    nonce: bytes
+    secret: bytes | None = None
+    session: SecureDeckSession | None = None
+
+
 class NetworkManager:
     """Manages mDNS advertising and the mobile companion WebSocket connection."""
 
@@ -73,12 +92,16 @@ class NetworkManager:
         self.host_id = get_persistent_host_id(page_store.storage_dir)
         self.computer_name = get_computer_name()
 
-        # Connection status: "disconnected", "waiting", "awaitingApproval", "connected"
+        # Connection status: "disconnected", "waiting", "connected"
         self.status: str = "disconnected"
         self.connected_device_name: Optional[str] = None
         self.connected_client_id: Optional[str] = None
-        self.require_approval_on_return = set()
-        self.pending_approval: Optional[Dict[str, str]] = None  # {"clientID": ..., "deviceName": ...}
+        self.peers = {}
+        self.available_phones = []
+        self.pairing = None
+        self.active_phone = None
+        self.open_sockets = set()
+        self.preferred_phone = page_store.trusted_devices.preferred
 
         self.loop = None
         self.sent_pages = {}
@@ -180,7 +203,10 @@ class NetworkManager:
                 self._handle_client,
                 "0.0.0.0",
                 PORT,
-                max_size=50 * 1024 * 1024,  # 50MB for full page sync with base64 icons
+                origins=[None],
+                max_size=4096,  # Inbound tile commands are small.
+                ping_interval=10,
+                ping_timeout=10,
             )
             await asyncio.to_thread(self.start_mdns)
             logger.info(f"WebSocket server listening on port {PORT}")
@@ -209,125 +235,157 @@ class NetworkManager:
     # WebSocket Client Handler
     # -------------------------------------------------------------------------
     async def _handle_client(self, websocket):
-        logger.info(f"New client connected from {websocket.remote_address}")
-
-        if self.active_ws is not None:
-            await websocket.close(code=1013, reason="Another phone is connected")
+        if len(self.open_sockets) >= 32:
+            await websocket.close(code=1013)
             return
 
-        self.pending_approval = None
-        self.connected_client_id = None
-        self.sent_pages = {}
-        self.active_ws = websocket
-        self.set_status("awaitingHello")
-
+        self.open_sockets.add(websocket)
+        phone = None
         try:
-            async for message in websocket:
-                if isinstance(message, bytes):
-                    message = message.decode("utf-8")
-                await self._handle_message(message, websocket)
-        except Exception as e:
-            logger.debug(f"Client connection closed: {e}")
-        finally:
-            if self.active_ws == websocket:
-                self.active_ws = None
-                self.pending_approval = None
-                self.connected_client_id = None
-                self.set_status("waiting")
+            hello = await asyncio.wait_for(websocket.recv(), timeout=5)
+            if not isinstance(hello, str):
+                return
+            message = json.loads(hello)
+            if not isinstance(message, dict) or message.get("command") != "HELLO":
+                return
+            if message.get("protocolVersion", 1) != REQUIRED_PROTOCOL_VERSION:
+                await websocket.send(ServerMessage.version_mismatch(REQUIRED_PROTOCOL_VERSION))
+                return
+            client_id = str(uuid.UUID(message.get("clientID", "")))
+            nonce = base64.b64decode(message["nonce"], validate=True)
+            name = message.get("deviceName")
+            if len(nonce) != 32 or not isinstance(name, str) or not 0 < len(name.encode()) <= 256:
+                return
 
-    async def _handle_message(self, raw_str: str, websocket):
-        if websocket is not self.active_ws:
-            return
-        try:
-            cmd = ClientCommand.parse(raw_str)
-        except Exception as e:
-            logger.warning(f"Failed to parse incoming JSON: {e}")
-            return
-
-        logger.debug(f"Received command: {cmd.command}")
-
-        # 1. HELLO Handshake
-        if cmd.command == "HELLO":
-            await self._handle_hello(cmd, websocket)
-            return
-
-        # 2. PING
-        if cmd.command == "PING":
-            await websocket.send(ServerMessage.pong())
-            return
-
-        # Subsequent commands require connected authenticated session
-        if self.status != "connected":
-            logger.warning(f"Ignoring {cmd.command} because status is {self.status}")
-            return
-
-        # 3. REQUEST_SYNC
-        if cmd.command == "REQUEST_SYNC":
-            await self._send_full_sync(websocket)
-            return
-
-        # 4. TRIGGER_SLOT
-        if cmd.command == "TRIGGER_SLOT":
-            await self._handle_trigger_slot(cmd)
-
-    async def _handle_hello(self, cmd: ClientCommand, websocket):
-        if not cmd.clientID or self.status == "connected":
-            return
-        self.pending_approval = None
-        client_id = cmd.clientID
-        device_name = cmd.deviceName or "Phone"
-
-        if cmd.protocolVersion != REQUIRED_PROTOCOL_VERSION:
-            await websocket.send(ServerMessage.version_mismatch(REQUIRED_PROTOCOL_VERSION))
-            await websocket.close()
-            return
-
-        self.page_store.grid_rows = cmd.gridRows if cmd.gridRows in (2, 3, 4) else 2
-        # Check trust
-        if self.page_store.trusted_devices.is_trusted(client_id) and client_id not in self.require_approval_on_return:
-            self.connected_client_id = client_id
-            self.page_store.trusted_devices.record_connection(client_id)
-            await websocket.send(ServerMessage.pairing_approved())
-            self.set_status("connected", device_name)
-            await self._send_full_sync(websocket)
-        else:
-            # Awaiting approval from Windows UI
-            self.pending_approval = {"clientID": client_id, "deviceName": device_name}
-            self.set_status("awaitingApproval", device_name)
+            rows = message.get("gridRows")
+            phone = NearbyPhone(websocket, uuid.uuid4().hex, client_id, name,
+                                rows if type(rows) is int and 2 <= rows <= 4 else 2, nonce)
+            self.peers[phone.id] = phone
+            self._refresh_phones()
             await websocket.send(ServerMessage.pairing_pending())
+            if (self.active_phone is None and self.pairing is None and self.preferred_phone == client_id
+                    and self.page_store.trusted_devices.secret(client_id)):
+                await self.select_phone(phone.id)
+
+            async for frame in websocket:
+                if phone.id not in self.peers or not isinstance(frame, bytes) or not phone.session:
+                    return
+                plain = phone.session.open(frame)
+                if self.pairing and self.pairing["id"] == phone.id:
+                    if plain != b"pair":
+                        return
+                    await self._activate(phone)
+                elif self.active_phone is phone:
+                    command = ClientCommand.parse(plain.decode())
+                    if command.command == "REQUEST_SYNC":
+                        await self._send_full_sync(websocket)
+                    elif command.command == "TRIGGER_SLOT":
+                        await self._handle_trigger_slot(command)
+                    elif command.command == "PING":
+                        await self._send(websocket, ServerMessage.pong())
+                else:
+                    return
+        except (InvalidTag, TimeoutError, KeyError, ValueError, TypeError, AttributeError):
+            pass
+        except Exception as error:
+            logger.debug("Phone connection ended: %s", error)
+        finally:
+            self.open_sockets.discard(websocket)
+            if phone:
+                self._remove_phone(phone)
+
+    def _refresh_phones(self):
+        store = self.page_store.trusted_devices
+        self.available_phones = sorted([
+            {"id": p.id, "name": p.name, "address": (p.socket.remote_address or ("",))[0],
+             "trusted": store.secret(p.client_id) is not None}
+            for p in self.peers.values() if self.active_phone is not p
+        ], key=lambda p: (p["name"].casefold(), p["id"]))
+
+    def _remove_phone(self, phone):
+        self.peers.pop(phone.id, None)
+        if self.pairing and self.pairing["id"] == phone.id:
+            self.pairing = None
+        if self.active_phone is phone:
+            self.active_phone = self.active_ws = self.connected_client_id = None
+            self.sent_pages = {}
+            self.set_status("waiting")
+        self._refresh_phones()
+
+    async def _close_phone(self, phone):
+        self._remove_phone(phone)
+        await phone.socket.close()
+
+    async def _expire_challenge(self, phone):
+        if self.pairing and self.pairing["id"] == phone.id:
+            await self._close_phone(phone)
+
+    async def select_phone(self, phone_id, pair_again=False):
+        phone = self.peers.get(phone_id)
+        if phone is None or phone.session is not None:
+            return False
+        if self.pairing:
+            previous = self.peers.get(self.pairing["id"])
+            if previous:
+                self._remove_phone(previous)
+                asyncio.create_task(previous.socket.close())
+        remembered = None if pair_again else self.page_store.trusted_devices.secret(phone.client_id)
+        phone.secret = remembered or secrets.token_bytes(16)
+        host_nonce = secrets.token_bytes(32)
+        phone.session = SecureDeckSession(phone.secret, phone.nonce, host_nonce)
+        self.pairing = {"id": phone.id, "name": phone.name,
+                        "code": phone.secret.hex(" ", 4).upper() if remembered is None else None}
+        asyncio.get_running_loop().call_later(
+            120, lambda: asyncio.create_task(self._expire_challenge(phone))
+        )
+        await phone.socket.send(json.dumps({
+            "type": "secureChallenge", "nonce": base64.b64encode(host_nonce).decode(),
+            "needsCode": remembered is None,
+        }))
+        return True
+
+    async def cancel_pairing(self):
+        if self.pairing:
+            phone = self.peers.get(self.pairing["id"])
+            if phone:
+                await self._close_phone(phone)
+
+    async def _activate(self, phone):
+        old = self.active_phone
+        if old:
+            self._remove_phone(old)
+            asyncio.create_task(old.socket.close())
+        self.page_store.trusted_devices.trust(phone.client_id, phone.name, phone.secret)
+        self.preferred_phone = phone.client_id
+        self.pairing = None
+        self.active_phone = phone
+        self.active_ws = phone.socket
+        self.connected_client_id = phone.client_id
+        self.page_store.grid_rows = phone.rows
+        self.set_status("connected", phone.name)
+        self._refresh_phones()
+        await self._send(phone.socket, ServerMessage.pairing_approved())
+        await self._send_full_sync(phone.socket)
 
     async def disconnect_device(self, client_id):
-        if self.status != "connected" or not self.active_ws or client_id != self.connected_client_id:
-            return
-        socket = self.active_ws
-        self.require_approval_on_return.add(client_id)
-        self.active_ws = None
-        self.connected_client_id = None
-        self.sent_pages = {}
-        self.set_status("waiting")
-        await socket.close()
+        if self.active_phone and client_id == self.connected_client_id:
+            self.preferred_phone = None
+            self.page_store.trusted_devices.preferred = None
+            self.page_store.trusted_devices.save()
+            await self._close_phone(self.active_phone)
 
-    async def approve_pairing(self, client_id: str):
-        """Approved by user from desktop UI."""
-        if self.pending_approval and self.pending_approval.get("clientID") == client_id:
-            device_name = self.pending_approval.get("deviceName", "Phone")
-            self.require_approval_on_return.discard(client_id)
-            self.page_store.trusted_devices.trust(client_id, device_name)
-            self.connected_client_id = client_id
-            self.pending_approval = None
-            if self.active_ws:
-                await self.active_ws.send(ServerMessage.pairing_approved())
-                self.set_status("connected", device_name)
-                await self._send_full_sync(self.active_ws)
+    async def forget_device(self, client_id):
+        if client_id == self.preferred_phone:
+            self.preferred_phone = None
+        self.page_store.trusted_devices.forget(client_id)
+        for phone in list(self.peers.values()):
+            if phone.client_id == client_id:
+                await self._close_phone(phone)
 
-    async def deny_pairing(self, client_id: str):
-        """Denied by user from desktop UI."""
-        if self.pending_approval and self.pending_approval.get("clientID") == client_id:
-            self.pending_approval = None
-            if self.active_ws:
-                await self.active_ws.send(ServerMessage.pairing_denied())
-                await self.active_ws.close()
-            self.set_status("waiting")
+    async def _send(self, websocket, message):
+        phone = self.active_phone
+        if phone is not None and phone.socket is websocket:
+            await websocket.send(phone.session.seal(message.encode()))
 
     # -------------------------------------------------------------------------
     # Slot Execution & Sync
@@ -357,7 +415,7 @@ class NetworkManager:
         except Exception as error:
             logger.warning("Deck action failed: %s", error)
             if self.active_ws and self.status == "connected":
-                await self.active_ws.send(ServerMessage.error("Action unavailable. Check the desktop app."))
+                await self._send(self.active_ws, ServerMessage.error("Action unavailable. Check the desktop app."))
 
     async def _send_full_sync(self, websocket):
         """Sends all pages down to the phone client."""
@@ -366,7 +424,7 @@ class NetworkManager:
         pages = self.page_store.all_pages
         self.sent_pages = {p.id: p for p in pages}
         msg = ServerMessage.page_sync(pages)
-        await websocket.send(msg)
+        await self._send(websocket, msg)
         logger.info("Sent full PAGE_SYNC to client")
 
     def broadcast_page_update(self):
@@ -388,8 +446,7 @@ class NetworkManager:
                 loop = self.loop
                 if loop and loop.is_running():
                     asyncio.run_coroutine_threadsafe(
-                        self.active_ws.send(ServerMessage.switch_to_page(page_id)), loop
+                        self._send(self.active_ws, ServerMessage.switch_to_page(page_id)), loop
                     )
             except Exception as e:
                 logger.debug(f"Switch to page failed: {e}")
-

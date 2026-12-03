@@ -142,89 +142,84 @@ class TestWinDeck(unittest.TestCase):
             with open(os.path.join(directory, "pages.json"), "w") as file:
                 json.dump([page.to_dict()], file)
             store = PageStore(storage_dir=directory)
-            self.assertEqual(store.pages[0].tiles[:4], [None] * 4)
+            self.assertEqual([store.pages[0].tiles[i] for i in (0, 1, 3)], [None] * 3)
+            self.assertEqual(store.pages[0].tiles[2].tileType.action, "kbBrightnessUp")
             self.assertEqual(store.pages[0].tiles[4].tileType.action, "volumeUp")
             self.assertNotIn(LOCKED_PAGE_ID, [p.id for p in store.all_pages])
 
     def test_network_handshake_and_trigger(self):
-        executed_actions = []
+        import tempfile
+        from websockets import connect, serve
+        from websockets.exceptions import ConnectionClosed
+        from phone_client import PhoneClient
 
-        class TestActionEngine(ActionEngine):
-            def execute(self, tile_type):
-                executed_actions.append(tile_type)
+        async def scenario(directory):
+            engine = unittest.mock.Mock()
+            store = PageStore(storage_dir=directory)
+            net = NetworkManager(store, engine)
+            page_id = store.pages[0].id
+            trigger = {"command": "TRIGGER_SLOT", "pageID": page_id, "slotIndex": 0}
+            async with serve(net._handle_client, "127.0.0.1", 0) as host:
+                url = f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}"
+                async with connect(url) as old:
+                    await old.send('{"command":"HELLO","protocolVersion":1}')
+                    self.assertEqual(json.loads(await old.recv()), {"type": "versionMismatch", "requiredVersion": 2})
+                async with connect(url) as first, connect(url) as second:
+                    phone = PhoneClient(first)
+                    other = PhoneClient(second)
+                    await phone.join()
+                    await other.join("Other phone", rows=4)
+                    self.assertEqual(len(net.available_phones), 2)
+                    self.assertEqual(store.grid_rows, 2)
 
-        class MockWebSocket:
-            def __init__(self):
-                self.messages = []
-                self.closed = False
-                self.remote_address = ("192.168.1.50", 61000)
+                    identity = next(p["id"] for p in net.available_phones if p["name"] == "Android")
+                    await net.select_phone(identity)
+                    code = net.pairing["code"]
+                    await phone.authenticate(code)
+                    self.assertEqual((await phone.recv())["type"], "pairingApproved")
+                    self.assertEqual((await phone.recv())["type"], "pageSync")
 
-            async def send(self, msg):
-                self.messages.append(json.loads(msg) if isinstance(msg, str) else msg)
+                    # A third connection claiming the trusted ID cannot send actions.
+                    async with connect(url) as untrusted:
+                        await PhoneClient(untrusted, phone.client_id).join("Wrong phone")
+                        impostor_id = next(p["id"] for p in net.available_phones if p["name"] == "Wrong phone")
+                        await net.select_phone(impostor_id)
+                        await untrusted.recv()
+                        await untrusted.send(json.dumps(trigger))
+                        with self.assertRaises(ConnectionClosed):
+                            await untrusted.recv()
+                    engine.execute.assert_not_called()
+                    self.assertEqual(net.connected_client_id, phone.client_id)
 
-            async def close(self):
-                self.closed = True
+                    # A valid frame is accepted once. Replaying it closes the session.
+                    frame = phone.session.seal(json.dumps(trigger).encode())
+                    await first.send(frame)
+                    await phone.send(command="PING")
+                    self.assertEqual((await phone.recv())["type"], "pong")
+                    engine.execute.assert_called_once()
+                    await first.send(frame)
+                    with self.assertRaises(ConnectionClosed):
+                        await first.recv()
+                    engine.execute.assert_called_once()
 
-        async def run_async_test():
-            import tempfile
-            temp_dir = tempfile.mkdtemp()
-            engine = TestActionEngine()
-            store = PageStore(action_engine=engine, storage_dir=temp_dir)
-            net = NetworkManager(page_store=store, action_engine=engine)
-            ws = MockWebSocket()
-            net.active_ws = ws
+                    # Remembered devices prove possession again with fresh nonces.
+                    async with connect(url) as retry:
+                        remembered = PhoneClient(retry, phone.client_id)
+                        await remembered.join()
+                        await remembered.authenticate(code)
+                        self.assertEqual((await remembered.recv())["type"], "pairingApproved")
+                        self.assertEqual((await remembered.recv())["type"], "pageSync")
+                        other_id = next(p["id"] for p in net.available_phones if p["name"] == "Other phone")
+                        await net.select_phone(other_id)
+                        await other.authenticate(net.pairing["code"])
+                        self.assertEqual((await other.recv())["type"], "pairingApproved")
+                        self.assertEqual(store.grid_rows, 4)
+                        self.assertEqual(net.connected_client_id, other.client_id)
+                        await net.forget_device(other.client_id)
+                        self.assertIsNone(store.trusted_devices.secret(other.client_id))
 
-            # 1. Unknown client sends HELLO -> pairingPending
-            hello_msg = json.dumps({
-                "command": "HELLO",
-                "clientID": "device-new-999",
-                "deviceName": "Pixel 8",
-                "protocolVersion": 1
-            })
-            await net._handle_message(hello_msg, ws)
-            self.assertEqual(net.status, "awaitingApproval")
-            self.assertEqual(ws.messages[-1]["type"], "pairingPending")
-
-            # 2. Approve pairing from desktop UI
-            await net.approve_pairing("device-new-999")
-            self.assertEqual(net.status, "connected")
-            # Should have sent pairingApproved then pageSync
-            types = [m["type"] for m in ws.messages]
-            self.assertIn("pairingApproved", types)
-            self.assertIn("pageSync", types)
-
-            # 3. Client sends TRIGGER_SLOT for slot 0 (Volume Up in default main page)
-            active_page_id = store.pages[0].id
-            trigger_msg = json.dumps({
-                "command": "TRIGGER_SLOT",
-                "pageID": active_page_id,
-                "slotIndex": 0
-            })
-            await net._handle_message(trigger_msg, ws)
-            self.assertEqual(len(executed_actions), 1)
-            self.assertEqual(executed_actions[0].action, "volumeUp")
-
-            # 4. Client sends PING -> PONG
-            await net._handle_message(json.dumps({"command": "PING"}), ws)
-            self.assertEqual(ws.messages[-1]["type"], "pong")
-
-            await net._handle_message(json.dumps({"command": "TRIGGER_SLOT", "pageID": LOCKED_PAGE_ID, "slotIndex": 2}), ws)
-            self.assertEqual(len(executed_actions), 1)
-
-            await net.disconnect_device("device-new-999")
-            self.assertTrue(ws.closed)
-            self.assertTrue(store.trusted_devices.is_trusted("device-new-999"))
-            self.assertEqual(net.status, "waiting")
-            retry = MockWebSocket()
-            net.active_ws = retry
-            await net._handle_message(hello_msg, retry)
-            self.assertEqual(retry.messages[-1]["type"], "pairingPending")
-            await net._handle_message(trigger_msg, retry)
-            self.assertEqual(len(executed_actions), 1)
-            await net.approve_pairing("device-new-999")
-            self.assertEqual(net.status, "connected")
-
-        asyncio.run(run_async_test())
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(asyncio.wait_for(scenario(directory), timeout=12))
 
     def test_windeck_http_api(self):
         import tempfile

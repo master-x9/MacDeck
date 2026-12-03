@@ -1,90 +1,133 @@
 package com.example.macdeck
 
-import android.util.Log
+import android.util.Base64
 import okhttp3.*
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
 
 class WebSocketManager(
     private val clientID: String,
     private val deviceName: String,
     private val gridRows: Int,
+    private val savedCode: String?,
     private val onMessage: (ServerMessage) -> Unit,
-    private val onStatusChange: (ConnectionStatus) -> Unit
+    private val onCodeRequested: () -> Unit,
+    private val onPaired: (String) -> Unit,
+    private val onDisconnected: () -> Unit
 ) {
     companion object {
-        // Shared across every WebSocketManager instance. AppState creates a new
-        // WebSocketManager on every reconnect (each NSD resolve), and a fresh
-        // OkHttpClient() per instance was never shut down — each one owns its
-        // own dispatcher thread pool and connection pool, so over a session of
-        // repeated reconnects those threads/sockets just accumulated and leaked.
-        // One shared client reuses its pool across reconnects instead.
-        private val sharedClient = OkHttpClient.Builder()
-            .pingInterval(5, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        private val sharedClient = OkHttpClient.Builder().pingInterval(5, TimeUnit.SECONDS).build()
+        private val random = SecureRandom()
     }
 
-    private val client = sharedClient
+    private val clientNonce = ByteArray(32).also(random::nextBytes)
+    private var hostNonce: ByteArray? = null
     private var webSocket: WebSocket? = null
+    private var session: SecureDeckSession? = null
+    private var code: String? = null
+    private var paired = false
 
-    enum class ConnectionStatus {
-        DISCONNECTED, CONNECTING, CONNECTED, FAILED
-    }
-
+    @Synchronized
     fun connect(host: String, port: Int) {
-        val request = Request.Builder()
-            .url("ws://$host:$port")
-            .build()
-
-        onStatusChange(ConnectionStatus.CONNECTING)
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                Log.d("WebSocketManager", "Connected to Mac")
-                onStatusChange(ConnectionStatus.CONNECTED)
-                sendHello()
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                Log.d("WebSocketManager", "Received: $text")
-                try {
-                    val message = json.decodeFromString<ServerMessage>(text)
-                    onMessage(message)
-                } catch (e: Exception) {
-                    Log.e("WebSocketManager", "Failed to decode message", e)
+        val url = HttpUrl.Builder().scheme("http").host(host).port(port).build()
+        val request = Request.Builder().url(url).build()
+        webSocket = sharedClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response): Unit = synchronized(this@WebSocketManager) {
+                if (this@WebSocketManager.webSocket === webSocket) {
+                    val hello = HelloCommand(clientID, deviceName, 2, gridRows,
+                        Base64.encodeToString(clientNonce, Base64.NO_WRAP))
+                    webSocket.send(clientJson.encodeToString(ClientCommand.serializer(), hello))
                 }
             }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                Log.d("WebSocketManager", "Closing: $code / $reason")
-                onStatusChange(ConnectionStatus.DISCONNECTED)
+            override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@WebSocketManager) {
+                if (this@WebSocketManager.webSocket !== webSocket || paired) return@synchronized
+                try {
+                    val message = JSONObject(text)
+                    when (message.optString("type")) {
+                        "secureChallenge" -> {
+                            require(hostNonce == null)
+                            hostNonce = Base64.decode(message.getString("nonce"), Base64.NO_WRAP).also {
+                                require(it.size == 32)
+                            }
+                            if (message.getBoolean("needsCode") || savedCode == null) onCodeRequested()
+                            else submitCode(savedCode)
+                            Unit
+                        }
+                        "versionMismatch", "pairingPending" -> onMessage(json.decodeFromString<ServerMessage>(text))
+                        else -> Unit
+                    }
+                } catch (_: Exception) {
+                    closeCurrent(webSocket)
+                }
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e("WebSocketManager", "Failure", t)
-                onStatusChange(ConnectionStatus.FAILED)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString): Unit = synchronized(this@WebSocketManager) {
+                if (this@WebSocketManager.webSocket !== webSocket) return@synchronized
+                try {
+                    val plaintext = requireNotNull(session).open(bytes.toByteArray())
+                    val message = json.decodeFromString<ServerMessage>(plaintext.decodeToString())
+                    if (!paired) {
+                        require(message is PairingApproved)
+                        paired = true
+                        onPaired(requireNotNull(code))
+                    }
+                    onMessage(message)
+                } catch (_: Exception) {
+                    closeCurrent(webSocket)
+                }
             }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) =
+                synchronized(this@WebSocketManager) { closeCurrent(webSocket) }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                synchronized(this@WebSocketManager) { closeCurrent(webSocket) }
         })
     }
 
-    private fun sendHello() {
-        val hello = HelloCommand(clientID = clientID, deviceName = deviceName, gridRows = gridRows)
-        val jsonText = clientJson.encodeToString(ClientCommand.serializer(), hello)
-        webSocket?.send(jsonText)
+    @Synchronized
+    fun submitCode(input: String): Boolean {
+        val nonce = hostNonce ?: return false
+        val socket = webSocket ?: return false
+        val hex = input.filterNot(Char::isWhitespace).lowercase()
+        if (session != null || !Regex("[0-9a-f]{32}").matches(hex)) return false
+        val secret = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val secureSession = SecureDeckSession(secret, clientNonce, nonce)
+        session = secureSession
+        code = hex
+        if (socket.send(secureSession.seal("pair".encodeToByteArray()).toByteString())) return true
+        closeCurrent(socket)
+        return false
     }
 
-    fun triggerSlot(pageID: String, index: Int) {
-        val trigger = TriggerSlotCommand(pageID = pageID, slotIndex = index)
-        val jsonText = clientJson.encodeToString(ClientCommand.serializer(), trigger)
-        webSocket?.send(jsonText)
+    @Synchronized
+    private fun send(command: ClientCommand) {
+        if (!paired) return
+        val socket = webSocket ?: return
+        val message = clientJson.encodeToString(ClientCommand.serializer(), command)
+        if (session?.let { socket.send(it.seal(message.encodeToByteArray()).toByteString()) } != true) {
+            closeCurrent(socket)
+        }
     }
 
+    fun triggerSlot(pageID: String, index: Int) = send(TriggerSlotCommand(pageID, index))
+    fun requestSync() = send(RequestSyncCommand())
 
-    fun requestSync() {
-        val request = RequestSyncCommand()
-        val jsonText = clientJson.encodeToString(ClientCommand.serializer(), request)
-        webSocket?.send(jsonText)
+    private fun closeCurrent(socket: WebSocket) {
+        if (webSocket !== socket) return
+        disconnect()
+        onDisconnected()
     }
 
+    @Synchronized
     fun disconnect() {
-        webSocket?.close(1000, "User disconnected")
+        val socket = webSocket
         webSocket = null
+        paired = false
+        socket?.close(1000, "Disconnected")
     }
 }

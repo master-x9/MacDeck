@@ -11,6 +11,7 @@ import LocalAuthentication
 
 struct SidebarBottomSection: View {
     @EnvironmentObject var store: PageStore
+    @EnvironmentObject var network: DeckNetworkManager
     @StateObject private var trustStore = TrustedDeviceStore.shared
     @ObservedObject private var remoteUnlock = RemoteUnlockManager.shared
     @ObservedObject private var launchAtLogin = LaunchAtLoginManager.shared
@@ -99,7 +100,7 @@ struct SidebarBottomSection: View {
                         .font(.system(size: 12))
                         .foregroundStyle(store.showOBSPage ? Color.red : Color.secondary)
                         .frame(width: 16)
-                    Text("OBS Page")
+                    Text("OBS Page (Beta)")
                         .font(.system(size: 12))
                     Spacer()
                     if obsMonitor.isConnected {
@@ -115,7 +116,7 @@ struct SidebarBottomSection: View {
                         .font(.system(size: 12))
                         .foregroundStyle(store.showDiscordPage ? Color.indigo : Color.secondary)
                         .frame(width: 16)
-                    Text("Discord Page")
+                    Text("Discord Page (Beta)")
                         .font(.system(size: 12))
                     Spacer()
                     if calls.page != nil || discordMonitor.isConnected {
@@ -164,7 +165,7 @@ struct SidebarBottomSection: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 4)
 
-            Link(destination: URL(string: "https://macdeck.fun/?support=1")!) {
+            Link(destination: URL(string: "https://razorpay.com/payment-button/pl_U4vUQoRiH5pQbQ/view")!) {
                 Label("Support MacDeck", systemImage: "heart")
                     .font(.system(size: 11, weight: .medium))
             }
@@ -189,7 +190,7 @@ struct SidebarBottomSection: View {
                                     .lineLimit(1)
                                 Spacer()
                                 Button("Forget") {
-                                    trustStore.forget(clientID: device.clientID)
+                                    network.forgetDevice(device.clientID)
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 10, weight: .medium))

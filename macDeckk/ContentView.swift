@@ -24,6 +24,8 @@ struct ContentView: View {
     @State private var editingPageName: String = ""
     @State private var isHoveringNewPage = false
     @State private var isSyncing = false
+    @State private var showsDevices = false
+    @State private var showsReleaseNotes = false
 
     var body: some View {
         NavigationSplitView {
@@ -32,6 +34,17 @@ struct ContentView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $showsReleaseNotes, onDismiss: AppUpdates.shared.markReleaseNotesSeen) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("What’s new in MacDeck \(AppUpdates.version)").font(.title2.bold())
+                Text(AppUpdates.releaseNotes)
+                Button("Done") { showsReleaseNotes = false }
+                    .keyboardShortcut(.defaultAction)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(24)
+            .frame(width: 420)
+        }
         .frame(minWidth: 860, minHeight: 620)
         .onReceive(NotificationCenter.default.publisher(for: .phoneDeckNeedsAccessibility)) { _ in
             withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
@@ -54,6 +67,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            showsReleaseNotes = AppUpdates.shared.shouldShowReleaseNotes
             _ = SystemActionEngine.shared.refreshAccessibilityPermission(prompt: false)
             if SystemActionEngine.shared.hasAccessibilityPermission {
                 showAccessibilityBanner = false
@@ -100,12 +114,19 @@ struct ContentView: View {
             .font(.caption)
             .padding(.horizontal, 16)
 
-            // Pairing Approval Banner
-            if case .awaitingApproval(let clientID, let deviceName) = network.status {
-                pairingApprovalBanner(clientID: clientID, deviceName: deviceName)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
+            Button {
+                showsDevices = true
+            } label: {
+                HStack {
+                    Label("Devices", systemImage: "iphone.gen3")
+                    Spacer()
+                    Text("\(network.nearbyPhones.count) nearby").foregroundStyle(.secondary)
+                }
             }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .popover(isPresented: $showsDevices, arrowEdge: .trailing) { devicePicker }
 
             // Pages List
             List(selection: $store.selectedPageID) {
@@ -216,7 +237,7 @@ struct ContentView: View {
                 Button("Disconnect") { network.disconnectDevice() }
                     .buttonStyle(.borderless)
                     .font(.caption)
-                    .help("Disconnect the phone. Approve its next connection to reconnect.")
+                    .help("Disconnect the phone. Select the phone from Devices to connect again.")
             }
 
             Circle()
@@ -231,15 +252,14 @@ struct ContentView: View {
     private var statusColor: Color {
         switch network.status {
         case .disconnected: return .red
-        case .waiting, .awaitingApproval: return .orange
-        case .awaitingHello, .connected: return .green
+        case .waiting: return .orange
+        case .connected: return .green
         }
     }
 
     private var deviceTitle: String {
         switch network.status {
-        case .connected(let deviceName): return deviceName.isEmpty ? "Paired iPhone" : deviceName
-        case .awaitingApproval(_, let deviceName): return deviceName
+        case .connected(let deviceName): return deviceName
         default: return "MacDeck Client"
         }
     }
@@ -248,8 +268,6 @@ struct ContentView: View {
         switch network.status {
         case .disconnected: return "Searching on Wi-Fi…"
         case .waiting: return "Waiting for connection…"
-        case .awaitingHello: return "Handshake in progress…"
-        case .awaitingApproval: return "Approval needed"
         case .connected: return "Synchronized & active"
         }
     }
@@ -446,7 +464,7 @@ struct ContentView: View {
     private func miniDotMatrix(for page: DeckPage) -> some View {
         let columns = Array(repeating: GridItem(.fixed(3), spacing: 2), count: 5)
         return LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(0..<DeckPage.slotCount, id: \.self) { i in
+            ForEach(0..<10, id: \.self) { i in
                 Circle()
                     .fill(page.tiles[i] != nil ? Color.accentColor : Color.white.opacity(0.18))
                     .frame(width: 3, height: 3)
@@ -460,38 +478,52 @@ struct ContentView: View {
         )
     }
 
-    // MARK: - Pairing Approval Banner
-
-    private func pairingApprovalBanner(clientID: String, deviceName: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "person.badge.shield.checkmark")
-                    .foregroundStyle(.orange)
-                Text("Pairing Request")
-                    .font(.system(size: 11, weight: .bold))
+    private var devicePicker: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nearby phones").font(.headline)
+            if network.nearbyPhones.isEmpty {
+                Text("Open MacDeck on a phone and select this computer on the same Wi-Fi.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(network.nearbyPhones) { phone in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading) {
+                                    Text(phone.name).lineLimit(1)
+                                    Text(phone.address).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(phone.trusted ? "Connect" : "Pair") { network.selectPhone(phone.id) }
+                                if phone.trusted {
+                                    Menu {
+                                        Button("Pair again") { network.selectPhone(phone.id, pairAgain: true) }
+                                    } label: {
+                                        Image(systemName: "ellipsis").accessibilityLabel("More pairing options")
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .fixedSize()
+                                }
+                            }
+                            .disabled(phone.id == network.pairingPhoneID)
+                        }
+                    }
+                }
+                .frame(maxHeight: 200)
             }
-
-            Text("\"\(deviceName)\" wants to connect.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                Button("Allow") {
-                    network.approvePairing(clientID: clientID, deviceName: deviceName)
+            if network.pairingPhoneID != nil {
+                Divider()
+                if let code = network.pairingCode {
+                    Text("Enter this code on the selected phone.")
+                    Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                } else {
+                    Text("Verifying the phone…").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .controlSize(.small)
-
-                Button("Deny") {
-                    network.denyPairing()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                Button("Cancel pairing") { network.cancelPairing() }
             }
         }
-        .padding(10)
-        .proCard(cornerRadius: 10, strokeColor: Color.orange.opacity(0.4))
+        .padding(16)
+        .frame(width: 330)
     }
 
     // MARK: - Detail Canvas View
@@ -560,6 +592,11 @@ struct ContentView: View {
                         description: Text("Select a page from the sidebar or click + to create one.")
                     )
                 }
+                Text("Made With ❤️ in India")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 10)
             }
         }
     }

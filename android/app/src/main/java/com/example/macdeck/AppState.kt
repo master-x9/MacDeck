@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -20,6 +22,7 @@ sealed class AppUiState {
     data class SelectingMac(val macs: List<DiscoveredMac>) : AppUiState()
     data class Connecting(val hostName: String) : AppUiState()
     data class PairingPending(val hostName: String) : AppUiState()
+    data class EnterPairingCode(val hostName: String) : AppUiState()
     data class PairingDenied(val hostName: String) : AppUiState()
     data class VersionMismatch(val requiredVersion: Int) : AppUiState()
     data class Paired(val pages: List<DeckPage>, val isDisconnected: Boolean = false, val isLocked: Boolean = false) : AppUiState()
@@ -27,6 +30,7 @@ sealed class AppUiState {
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("macdeck_prefs", Context.MODE_PRIVATE)
+    private val pairing = application.getSharedPreferences("macdeck_pairing", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow<AppUiState>(AppUiState.Searching)
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -34,7 +38,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _scrollToPage = MutableSharedFlow<String>(replay = 0)
     val scrollToPage: SharedFlow<String> = _scrollToPage.asSharedFlow()
 
-    private val clientID: String = prefs.getString("client_id", null) ?: run {
+    private var clientID: String = prefs.getString("client_id", null) ?: run {
         val newID = UUID.randomUUID().toString()
         prefs.edit().putString("client_id", newID).apply()
         newID
@@ -61,6 +65,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The Mac we are currently connected / connecting to. */
     private var activeMac: DiscoveredMac? = null
+    private var visible = false
+    private var connectionGeneration = 0
+    private var discoverySettle: Job? = null
 
     init {
         discoveryManager = DiscoveryManager(
@@ -68,7 +75,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onServiceResolved = { mac -> onMacFound(mac) },
             onServiceLost = { serviceName -> onMacLost(serviceName) }
         )
-        startDiscovery()
+    }
+
+    fun setVisible(isVisible: Boolean) {
+        visible = isVisible
+        if (visible) {
+            if (activeMac == null) startDiscovery()
+        } else {
+            discoveryManager?.stopDiscovery()
+            // A device-credential prompt can cover the activity during remote unlock.
+            if (_uiState.value !is AppUiState.Paired) clearConnection()
+        }
+    }
+
+    private fun clearConnection() {
+        connectionGeneration++
+        discoverySettle?.cancel()
+        discoverySettle = null
+        webSocketManager?.disconnect()
+        webSocketManager = null
+        activeMac = null
+        lastPairedPages = emptyList()
     }
 
     // ---------------------------------------------------------------------------
@@ -77,6 +104,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onMacFound(mac: DiscoveredMac) {
         viewModelScope.launch {
+            if (!visible || activeMac != null) return@launch
             // Deduplicate by hostId (if present) or by host:port.
             val existing = discoveredMacs.indexOfFirst {
                 (mac.hostId.isNotEmpty() && it.hostId == mac.hostId) ||
@@ -88,10 +116,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 discoveredMacs.add(mac)
             }
             // Keep reverse index by name (service instance name used by NSD lost events).
-            macByServiceName[mac.name] = mac
+            macByServiceName[mac.serviceName] = mac
 
             Log.d(TAG, "Macs on network: ${discoveredMacs.map { it.name }}")
-            evaluateDiscoveredMacs()
+            if (discoverySettle?.isActive != true) {
+                discoverySettle = viewModelScope.launch {
+                    delay(800)
+                    if (visible && activeMac == null) evaluateDiscoveredMacs()
+                }
+            }
         }
     }
 
@@ -103,29 +136,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 Log.d(TAG, "Mac left: ${removed.name} — remaining: ${discoveredMacs.map { it.name }}")
             }
 
-            // If the active Mac disappeared, show disconnected and try to rediscover.
-            if (removed != null && removed.hostId == activeMac?.hostId) {
-                val currentState = _uiState.value
-                if (currentState is AppUiState.Paired) {
-                    _uiState.value = currentState.copy(isDisconnected = true)
-                    viewModelScope.launch {
-                        kotlinx.coroutines.delay(5000)
-                        if (_uiState.value is AppUiState.Paired &&
-                            (_uiState.value as AppUiState.Paired).isDisconnected) {
-                            activeMac = null
-                            startDiscovery()
-                        }
-                    }
-                } else {
-                    activeMac = null
-                    evaluateDiscoveredMacs()
-                }
-            } else {
-                // Update picker if it's currently visible.
-                if (_uiState.value is AppUiState.SelectingMac) {
-                    evaluateDiscoveredMacs()
-                }
-            }
+            if (visible && activeMac == null) evaluateDiscoveredMacs()
         }
     }
 
@@ -140,7 +151,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Don't disrupt an active connection.
         val state = _uiState.value
         if (state is AppUiState.Connecting ||
-            state is AppUiState.PairingPending ||
+            state is AppUiState.PairingPending || state is AppUiState.EnterPairingCode ||
             (state is AppUiState.Paired && !state.isDisconnected)) return
 
         when {
@@ -167,99 +178,104 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---------------------------------------------------------------------------
 
     private fun startDiscovery() {
+        if (!visible) return
+        discoveredMacs.clear()
+        macByServiceName.clear()
         _uiState.value = AppUiState.Searching
         discoveryManager?.startDiscovery()
     }
 
-    /** Called when the user taps a Mac in the picker, or internally for auto-connect. */
     fun connectToMac(mac: DiscoveredMac) {
+        if (!visible) return
+        clearConnection()
+        val generation = connectionGeneration
         activeMac = mac
         _uiState.value = AppUiState.Connecting(mac.name)
         discoveryManager?.stopDiscovery()
-        webSocketManager?.disconnect()
+        val codeKey = "pairing_code." + mac.hostId
         webSocketManager = WebSocketManager(
             clientID = clientID,
-            deviceName = deviceName,
+            deviceName = deviceName.take(80),
             gridRows = gridRows,
-            onMessage = { message -> handleServerMessage(message, mac.name) },
-            onStatusChange = { status -> handleStatusChange(status, mac.name) }
+            savedCode = mac.hostId.takeIf { it.isNotEmpty() }?.let { pairing.getString(codeKey, null) },
+            onMessage = { message -> viewModelScope.launch {
+                if (generation == connectionGeneration) handleServerMessage(message, mac.name)
+            } },
+            onCodeRequested = { viewModelScope.launch {
+                if (generation == connectionGeneration) _uiState.value = AppUiState.EnterPairingCode(mac.name)
+            } },
+            onPaired = { code -> viewModelScope.launch {
+                if (generation == connectionGeneration && mac.hostId.isNotEmpty()) {
+                    pairing.edit().putString(codeKey, code).apply()
+                }
+            } },
+            onDisconnected = { viewModelScope.launch {
+                if (generation == connectionGeneration) {
+                    val previous = _uiState.value
+                    clearConnection()
+                    _uiState.value = when (previous) {
+                        is AppUiState.Paired -> previous.copy(isDisconnected = true)
+                        is AppUiState.EnterPairingCode -> AppUiState.PairingDenied(mac.name)
+                        else -> AppUiState.Searching
+                    }
+                    delay(if (previous is AppUiState.EnterPairingCode) 3000 else 1500)
+                    if (generation + 1 == connectionGeneration) startDiscovery()
+                }
+            } }
         )
-        webSocketManager?.connect(mac.host, mac.port)
-    }
-
-    private fun handleServerMessage(message: ServerMessage, hostName: String) {
-        viewModelScope.launch {
-            when (message) {
-                is PairingPending -> _uiState.value = AppUiState.PairingPending(hostName)
-                is PairingApproved -> {
-                    // Save this Mac as preferred now that pairing succeeded.
-                    activeMac?.hostId?.takeIf { it.isNotEmpty() }?.let { id ->
-                        preferredHostId = id
-                        prefs.edit().putString("preferred_host_id", id).apply()
-                    }
-                    val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
-                    _uiState.value = AppUiState.Paired(lastPairedPages, isLocked = isLocked)
-                    webSocketManager?.requestSync()
-                }
-                is PairingDenied -> {
-                    _uiState.value = AppUiState.PairingDenied(hostName)
-                    webSocketManager?.disconnect()
-                    viewModelScope.launch {
-                        kotlinx.coroutines.delay(3000)
-                        activeMac = null
-                        startDiscovery()
-                    }
-                }
-                is VersionMismatch -> {
-                    _uiState.value = AppUiState.VersionMismatch(message.requiredVersion)
-                    webSocketManager?.disconnect()
-                }
-                is PageSync -> {
-                    lastPairedPages = message.page
-                    val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
-                    _uiState.value = AppUiState.Paired(message.page, isLocked = isLocked)
-                }
-                is SwitchToPage -> {
-                    _scrollToPage.emit(message.pageID)
-                }
-                is LockStateChanged -> {
-                    val current = _uiState.value
-                    if (current is AppUiState.Paired) {
-                        Log.d(TAG, "Lock state: ${current.isLocked} → ${message.isLocked}")
-                        _uiState.value = current.copy(isLocked = message.isLocked)
-                    }
-                }
-                is ErrorMessage -> Log.e(TAG, "Server Error: ${message.message}")
-                is PongMessage  -> Log.d(TAG, "Pong received")
-                else -> {}
-            }
+        try {
+            webSocketManager?.connect(mac.host, mac.port)
+        } catch (_: IllegalArgumentException) {
+            clearConnection()
+            startDiscovery()
         }
     }
 
-    private fun handleStatusChange(status: WebSocketManager.ConnectionStatus, hostName: String) {
-        viewModelScope.launch {
-            when (status) {
-                WebSocketManager.ConnectionStatus.DISCONNECTED,
-                WebSocketManager.ConnectionStatus.FAILED -> {
-                    val currentState = _uiState.value
-                    if (currentState is AppUiState.Paired) {
-                        _uiState.value = currentState.copy(isDisconnected = true)
-                        viewModelScope.launch {
-                            kotlinx.coroutines.delay(5000)
-                            if (_uiState.value is AppUiState.Paired &&
-                                (_uiState.value as AppUiState.Paired).isDisconnected) {
-                                activeMac = null
-                                startDiscovery()
-                            }
-                        }
-                    } else if (currentState !is AppUiState.PairingDenied &&
-                               currentState !is AppUiState.VersionMismatch) {
-                        activeMac = null
-                        startDiscovery()
-                    }
+    fun submitPairingCode(code: String): Boolean = webSocketManager?.submitCode(code) == true
+
+    fun chooseAnotherComputer() {
+        clearConnection()
+        preferredHostId = ""
+        prefs.edit().remove("preferred_host_id").apply()
+        startDiscovery()
+    }
+
+    private suspend fun handleServerMessage(message: ServerMessage, hostName: String) {
+        when (message) {
+            is PairingPending -> _uiState.value = AppUiState.PairingPending(hostName)
+            is PairingApproved -> {
+                // Save this Mac as preferred now that pairing succeeded.
+                activeMac?.hostId?.takeIf { it.isNotEmpty() }?.let { id ->
+                    preferredHostId = id
+                    prefs.edit().putString("preferred_host_id", id).apply()
                 }
-                else -> {}
+                val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
+                _uiState.value = AppUiState.Paired(lastPairedPages, isLocked = isLocked)
+                webSocketManager?.requestSync()
             }
+            is PairingDenied -> _uiState.value = AppUiState.PairingDenied(hostName)
+            is VersionMismatch -> {
+                _uiState.value = AppUiState.VersionMismatch(message.requiredVersion)
+                webSocketManager?.disconnect()
+            }
+            is PageSync -> {
+                lastPairedPages = message.page
+                val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
+                _uiState.value = AppUiState.Paired(message.page, isLocked = isLocked)
+            }
+            is SwitchToPage -> {
+                _scrollToPage.emit(message.pageID)
+            }
+            is LockStateChanged -> {
+                val current = _uiState.value
+                if (current is AppUiState.Paired) {
+                    Log.d(TAG, "Lock state: ${current.isLocked} → ${message.isLocked}")
+                    _uiState.value = current.copy(isLocked = message.isLocked)
+                }
+            }
+            is ErrorMessage -> Log.e(TAG, "Server Error: ${message.message}")
+            is PongMessage  -> Log.d(TAG, "Pong received")
+            else -> {}
         }
     }
 
@@ -279,33 +295,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDeviceName(name: String) {
         deviceName = name
         prefs.edit().putString("device_name", name).apply()
-        webSocketManager?.disconnect()
-        activeMac = null
+        clearConnection()
         startDiscovery()
     }
 
     fun updateGridRows(rows: Int) {
         gridRows = rows
         prefs.edit().putInt("grid_rows", rows).apply()
-        webSocketManager?.disconnect()
-        activeMac = null
+        clearConnection()
         startDiscovery()
     }
 
     fun resetPairing() {
-        val newID = UUID.randomUUID().toString()
-        prefs.edit().putString("client_id", newID).apply()
+        clientID = UUID.randomUUID().toString()
+        pairing.edit().clear().apply()
+        prefs.edit().putString("client_id", clientID).apply()
         preferredHostId = ""
         prefs.edit().remove("preferred_host_id").apply()
-        webSocketManager?.disconnect()
-        activeMac = null
+        clearConnection()
         startDiscovery()
     }
 
     override fun onCleared() {
         super.onCleared()
         discoveryManager?.stopDiscovery()
-        webSocketManager?.disconnect()
+        clearConnection()
     }
 
     companion object {

@@ -13,6 +13,7 @@ import logging
 import threading
 import subprocess
 import webbrowser
+import time
 from http.server import SimpleHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
@@ -30,7 +31,9 @@ if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
 from models import DeckTile, TileType, SystemControlAction
-from icons import get_icon, fetch_favicon, ICONS
+from icons import get_icon, fetch_favicon, normalize_custom_icon, ICONS
+from app_icons import get_app_icon
+from browser_tabs import read_browser_tabs
 from action_engine import ActionEngine, BROWSERS
 from page_store import PageStore, supported, BROWSER_PAGE_ID
 from integrations import OBS, OBS_ID, CALL_ID, discord_call, monitor
@@ -76,9 +79,17 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
             self.send_error(403)
             return
         parsed = urlparse(self.path)
-        content_length = int(self.headers.get("Content-Length", 0))
-        body_bytes = self.rfile.read(content_length)
-        body = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 8 * 1024 * 1024:
+                self.send_error(413)
+                return
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
+        except ValueError:
+            self._send_json({"success": False, "error": "Invalid request."})
+            return
 
         response = self.server.handle_api(parsed.path, body)
         self._send_json(response)
@@ -102,6 +113,8 @@ class WinDeckHttpServer(HTTPServer):
         ctx = self.ctx
         controls = []
         for act in SystemControlAction:
+            if act.value.startswith("kbBrightness") and not ctx.action_engine.keyboard_backlight.state["supported"]:
+                continue
             controls.append({
                 "name": act.display_name,
                 "action": act.value,
@@ -110,10 +123,7 @@ class WinDeckHttpServer(HTTPServer):
                 "iconData": get_icon(act.value),
             })
 
-        installed_apps = ctx.installed_apps
-        for app in installed_apps:
-            app["iconData"] = get_icon("app")
-            app["type"] = "app"
+        installed_apps = [dict(app, type="app") for app in ctx.installed_apps]
 
         return {
             "pages": [dict(p.to_dict(), readOnly=p.pageNumber <= 0) for p in ctx.page_store.all_pages],
@@ -123,18 +133,24 @@ class WinDeckHttpServer(HTTPServer):
             "showDiscord": ctx.page_store.show_discord,
             "obsPort": ctx.page_store.obs_port,
             "obsStatus": ctx.obs.status,
-            "trustedDevices": ctx.page_store.trusted_devices.devices,
+            "trustedDevices": [
+                {"clientID": d["clientID"], "deviceName": d["deviceName"]}
+                for d in ctx.page_store.trusted_devices.devices
+            ],
             "launchAtLogin": ctx.launch_at_login,
             "selectedPageId": ctx.page_store.selected_page_id,
             "status": ctx.network.status,
             "connectedClientID": ctx.network.connected_client_id,
             "connectedDeviceName": ctx.network.connected_device_name,
-            "pendingApproval": ctx.network.pending_approval,
+            "availablePhones": ctx.network.available_phones,
+            "pairing": ctx.network.pairing,
             "computerName": ctx.network.computer_name,
             "showRunningApps": ctx.page_store.show_running_apps_page,
             "showBrowserControl": ctx.page_store.show_browser_control_page,
             "controlsLibrary": controls,
-            "installedApps": installed_apps[:40],
+            "installedApps": installed_apps,
+            "websitesLibrary": ctx.websites,
+            "keyboardBacklight": ctx.action_engine.keyboard_backlight.state,
         }
 
     def handle_api(self, path: str, body: dict) -> dict:
@@ -147,7 +163,12 @@ class WinDeckHttpServer(HTTPServer):
             ctx.update_requested.set()
             return {"success": True}
         if path == "/api/support":
-            return {"success": webbrowser.open("https://macdeck.fun/?support=1")}
+            return {"success": webbrowser.open("https://razorpay.com/payment-button/pl_U4vUQoRiH5pQbQ/view")}
+        if path == "/api/sync":
+            ps.notify_changes()
+            if ctx.network.status == "connected":
+                ctx.network.switch_to_page(ps.selected_page_id)
+            return {"success": True}
 
         if path == "/api/select_page":
             if not any(p.id == body.get("pageId") for p in ps.all_pages):
@@ -179,7 +200,11 @@ class WinDeckHttpServer(HTTPServer):
             tt = TileType.from_dict(tile_type_data)
             if not supported(tt) or tt.type not in ("app", "shortcut", "website", "systemControl", "browserControl"):
                 return {"success": False, "error": "Unavailable on Windows"}
+            if (tt.action or "").startswith("kbBrightness") and not ctx.action_engine.keyboard_backlight.state["supported"]:
+                return {"success": False, "error": ctx.action_engine.keyboard_backlight.state["message"]}
             icon = get_icon(tt.action or tt.type)
+            if tt.type == "app":
+                icon = get_app_icon(tt.bundleIdentifier, tt.name or "App")
 
             # Check if website favicon needs fetching
             if tt.type == "website" and tt.url:
@@ -194,6 +219,30 @@ class WinDeckHttpServer(HTTPServer):
                 iconData=icon,
             )
             ps.set_tile(page_id, slot_index, tile)
+
+        elif path == "/api/edit_tile":
+            page = next((p for p in ps.pages if p.id == body.get("pageId")), None)
+            slot = body.get("slotIndex")
+            if page is None or type(slot) is not int or not 0 <= slot < len(page.tiles) or page.tiles[slot] is None:
+                return {"success": False, "error": "Choose a configured tile on an editable page."}
+            tile = page.tiles[slot]
+            icon = tile.iconData
+            custom = tile.customIcon
+            if "customIcon" in body:
+                if body["customIcon"] is None:
+                    kind = tile.tileType
+                    icon = get_app_icon(kind.bundleIdentifier, kind.name or "App") if kind.type == "app" else (fetch_favicon(kind.url) if kind.type == "website" else None) or get_icon(kind.action or kind.type)
+                    custom = False
+                else:
+                    try:
+                        icon = normalize_custom_icon(body["customIcon"])
+                        custom = True
+                    except ValueError as error:
+                        return {"success": False, "error": str(error)}
+            with ps.save_lock:
+                tile.customLabel = body.get("customLabel") or None
+                tile.iconData, tile.customIcon = icon, custom
+                ps.notify_changes()
 
         elif path == "/api/clear_tile":
             page_id = body.get("pageId")
@@ -217,16 +266,22 @@ class WinDeckHttpServer(HTTPServer):
                 page.triggerApps = [name.strip().casefold() for name in body.get("apps", "").split(",") if name.strip()]
                 ps.notify_changes()
 
-        elif path == "/api/disconnect_device":
-            asyncio.run_coroutine_threadsafe(ctx.network.disconnect_device(body.get("clientId")), ctx.loop)
-
-        elif path == "/api/forget_device":
-            client_id = body.get("clientId")
-            async def forget():
-                ps.trusted_devices.forget(client_id)
-                if ctx.network.connected_client_id == client_id and ctx.network.active_ws:
-                    await ctx.network.active_ws.close()
-            asyncio.run_coroutine_threadsafe(forget(), ctx.loop).result(timeout=8)
+        elif path in ("/api/disconnect_device", "/api/forget_device", "/api/select_phone", "/api/cancel_pairing"):
+            if not ctx.loop.is_running():
+                return {"success": False, "error": "The device service is starting. Try again shortly."}
+            if path == "/api/disconnect_device":
+                operation = ctx.network.disconnect_device(body.get("clientId"))
+            elif path == "/api/forget_device":
+                operation = ctx.network.forget_device(body.get("clientId"))
+            elif path == "/api/cancel_pairing":
+                operation = ctx.network.cancel_pairing()
+            else:
+                operation = ctx.network.select_phone(body.get("id"), pair_again=body.get("pairAgain") is True)
+            try:
+                if asyncio.run_coroutine_threadsafe(operation, ctx.loop).result(timeout=4) is False:
+                    return {"success": False, "error": "That phone is no longer available."}
+            except Exception:
+                return {"success": False, "error": "Could not reach the phone. Try again."}
 
         elif path == "/api/launch_at_login":
             try:
@@ -262,18 +317,6 @@ class WinDeckHttpServer(HTTPServer):
             if not any(p.id == ps.selected_page_id for p in ps.all_pages):
                 ps.selected_page_id = ps.pages[0].id
             ps.notify_changes()
-
-        elif path == "/api/approve_pairing":
-            client_id = body.get("clientId")
-            asyncio.run_coroutine_threadsafe(
-                ctx.network.approve_pairing(client_id), ctx.loop
-            )
-
-        elif path == "/api/deny_pairing":
-            client_id = body.get("clientId")
-            asyncio.run_coroutine_threadsafe(
-                ctx.network.deny_pairing(client_id), ctx.loop
-            )
 
         return {"success": True, "state": self.get_state()}
 
@@ -331,9 +374,14 @@ class WinDeckApp:
     def __init__(self, storage_dir=None):
         self.action_engine = ActionEngine()
         self.page_store = PageStore(action_engine=self.action_engine, storage_dir=storage_dir)
+        self.existing_installation = os.path.isfile(os.path.join(self.page_store.storage_dir, "host_id.txt"))
         self.network = NetworkManager(page_store=self.page_store, action_engine=self.action_engine)
         self.launch_at_login = launch_setting()
         self.installed_apps = self.action_engine.discover_installed_apps()
+        self.websites = [dict(name=name, url=url, type="website", iconData=get_icon("website")) for name, url in
+                         [("Google", "https://google.com"), ("YouTube", "https://youtube.com"),
+                          ("GitHub", "https://github.com"), ("Instagram", "https://instagram.com"),
+                          ("Reddit", "https://reddit.com")]]
         self.obs = OBS(self.page_store.obs_port, read_obs_password())
         self.network.obs = self.obs
         self.loop = asyncio.new_event_loop()
@@ -343,6 +391,32 @@ class WinDeckApp:
         self.window = None
         self.http_server = None
         self.tray_icon = None
+
+    def refresh_artwork(self):
+        for app in self.installed_apps:
+            app["iconData"] = get_app_icon(app["path"], app["name"])
+        for website in self.websites:
+            website["iconData"] = fetch_favicon(website["url"]) or get_icon("website")
+        # Repair artwork in existing decks as well as newly assigned tiles.
+        for page in list(self.page_store.pages):
+            for tile in list(page.tiles):
+                if not tile or tile.customIcon:
+                    continue
+                kind = tile.tileType
+                default = get_icon(kind.action or kind.type)
+                previous = tile.iconData
+                if previous and previous != default:
+                    continue
+                if kind.type == "app":
+                    icon = get_app_icon(kind.bundleIdentifier, kind.name or "App")
+                elif kind.type == "website":
+                    icon = fetch_favicon(kind.url) or default
+                else:
+                    icon = default
+                with self.page_store.save_lock:
+                    if not tile.customIcon and tile.iconData == previous:
+                        tile.iconData = icon
+        self.page_store.notify_changes()
 
     def start_http_server(self):
         try:
@@ -411,9 +485,18 @@ class WinDeckApp:
     async def refresh_windows(self):
         previous_target = None
         had_call = False
+        last_keyboard_check = -30
         while True:
+            if time.monotonic() - last_keyboard_check >= 30:
+                await self.action_engine.keyboard_backlight.refresh()
+                last_keyboard_check = time.monotonic()
             self.page_store.refresh_running_apps()
             foreground = self.action_engine.foreground_executable()
+            if foreground in BROWSERS and self.page_store.show_browser_control_page:
+                tabs = await asyncio.to_thread(read_browser_tabs)
+                if tabs != self.page_store.browser_tabs:
+                    self.page_store.browser_tabs = tabs
+                    self.page_store.notify_changes()
             self.page_store.set_browser_active(foreground in BROWSERS)
             target = None
             discord = self.page_store.live_pages.get(CALL_ID) if self.page_store.show_discord else None
@@ -437,6 +520,7 @@ class WinDeckApp:
         self.start_http_server()
         if self.http_server is None:
             return
+        threading.Thread(target=self.refresh_artwork, daemon=True).start()
         thread = threading.Thread(target=self.loop.run_until_complete, args=(self.serve(),))
         thread.start()
         self.start_system_tray()
@@ -448,8 +532,8 @@ class WinDeckApp:
                 url = f"http://localhost:{HTTP_PORT}"
                 try:
                     import webview
-                    self.window = webview.create_window("WinDeck", url, width=1000, height=760,
-                                                        min_size=(860, 620), background_color="#151517")
+                    self.window = webview.create_window("WinDeck", url, width=1280, height=900,
+                                                        min_size=(860, 620), background_color="#191919")
                     webview.start()  # WebView2 requires the main thread.
                     self.window = None
                     if not self.tray_icon:

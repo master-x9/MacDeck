@@ -8,11 +8,17 @@ on:
       notes:
         description: Release notes shown in WinDeck
         required: true
+      build_windows:
+        description: Build the signed Windows installer
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    if: inputs.build_windows
+    runs-on: ${{ vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
+    environment: windows-signing
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,11 +32,13 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_NOTES: ${{ inputs.notes }}
+          WINDECK_SIGNING_THUMBPRINT: ${{ vars.WINDECK_SIGNING_THUMBPRINT }}
+          WINDECK_SIGNING_TEMPLATE: ${{ vars.WINDECK_SIGNING_TEMPLATE }}
         run: |
           dotnet tool install --global vpk --version 1.2.161
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content -Path notes.md -Value $env:RELEASE_NOTES
-          ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md
+          ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md -RequireSigning
       - uses: actions/upload-artifact@v4
         with:
           name: WinDeck-update-packages

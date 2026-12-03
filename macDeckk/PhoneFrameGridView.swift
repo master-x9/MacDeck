@@ -50,7 +50,7 @@ struct PhoneFrameGridView: View {
     private var statusColor: Color {
         switch network.status {
         case .disconnected: return .red
-        case .waiting, .awaitingHello, .awaitingApproval: return .orange
+        case .waiting: return .orange
         case .connected: return .green
         }
     }
@@ -836,6 +836,7 @@ struct IconCustomizerSheet: View {
         if panel.runModal() == .OK, let url = panel.url {
             if let data = try? Data(contentsOf: url) {
                 var updatedTile = tile
+                updatedTile.hasCustomIcon = true
                 updatedTile.iconData = data
                 store.assignTile(updatedTile, toSlot: slotIndex) {
                     network.broadcastPageUpdate()
@@ -846,9 +847,10 @@ struct IconCustomizerSheet: View {
     }
 
     private func resetIcon() {
+        var updatedTile = tile
+        updatedTile.hasCustomIcon = false
         switch tile.tileType {
         case .app(let bundleID, _):
-            var updatedTile = tile
             let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? ""
             let appIcon = NSWorkspace.shared.icon(forFile: path)
             updatedTile.iconData = appIcon.pngData(size: CGSize(width: 128, height: 128))
@@ -857,14 +859,12 @@ struct IconCustomizerSheet: View {
             }
             dismiss()
         case .website(let url, _):
-            var updatedTile = tile
             updatedTile.iconData = WebsiteIconLoader.cachedIconData(for: url)
             store.assignTile(updatedTile, toSlot: slotIndex) {
                 network.broadcastPageUpdate()
             }
             dismiss()
         default:
-            var updatedTile = tile
             updatedTile.iconData = nil
             store.assignTile(updatedTile, toSlot: slotIndex) {
                 network.broadcastPageUpdate()

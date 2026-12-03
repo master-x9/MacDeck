@@ -93,6 +93,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_paired_android_controls_obs(self):
         from websockets import serve, connect
+        from phone_client import PhoneClient
 
         async def scenario(directory):
             commands = []
@@ -129,11 +130,12 @@ class IntegrationTests(unittest.TestCase):
                     net.loop, net.obs = asyncio.get_running_loop(), obs
                     async with serve(net._handle_client, "127.0.0.1", 0) as host:
                         async with connect(f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}") as phone:
-                            await phone.send(json.dumps({"command": "HELLO", "clientID": "test-phone", "deviceName": "Android", "gridRows": 4}))
-                            self.assertEqual(json.loads(await phone.recv())["type"], "pairingPending")
-                            await net.approve_pairing("test-phone")
-                            self.assertEqual(json.loads(await phone.recv())["type"], "pairingApproved")
-                            pages = json.loads(await phone.recv())["page"]
+                            client = PhoneClient(phone)
+                            await client.join(rows=4)
+                            await net.select_phone(net.available_phones[0]["id"])
+                            await client.authenticate(net.pairing["code"])
+                            self.assertEqual((await client.recv())["type"], "pairingApproved")
+                            pages = (await client.recv())["page"]
                             self.assertEqual(store.grid_rows, 4)
                             for page in pages:
                                 for t in filter(None, page["tiles"]):
@@ -142,15 +144,15 @@ class IntegrationTests(unittest.TestCase):
                             self.assertEqual(slots[0]["tileType"]["name"], "Start Recording")
                             self.assertEqual(slots[4]["customLabel"], "✓ Desk")
                             async def trigger(slot):
-                                await phone.send(json.dumps({"command": "TRIGGER_SLOT", "pageID": OBS_ID, "slotIndex": slot}))
-                                await phone.send('{"command":"PING"}')
-                                self.assertEqual(json.loads(await phone.recv())["type"], "pong")
+                                await client.send(command="TRIGGER_SLOT", pageID=OBS_ID, slotIndex=slot)
+                                await client.send(command="PING")
+                                self.assertEqual((await client.recv())["type"], "pong")
                             await trigger(0)
                             await trigger(4)
                             self.assertTrue(recording)
                             self.assertIn(("SetCurrentProgramScene", {"sceneName": "Desk"}), commands)
                             store.update_live_page(OBS_ID, await asyncio.to_thread(obs.page))
-                            updated = json.loads(await phone.recv())["page"]
+                            updated = (await client.recv())["page"]
                             self.assertEqual(next(p for p in updated if p["id"] == OBS_ID)["tiles"][0]["customLabel"], "Stop Recording")
                             await trigger(0)
                             self.assertFalse(recording)

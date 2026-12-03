@@ -14,6 +14,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,9 +107,19 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(promptInfo)
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.setVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.setVisible(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) checkForAppUpdate()
+        showReleaseNotes { checkForAppUpdate() }
 
         enableEdgeToEdge()
 
@@ -136,7 +149,7 @@ class MainActivity : FragmentActivity() {
                     Box {
                         when (val state = uiState) {
                             is AppUiState.Searching -> {
-                                InfoScreen("Searching for Mac...", "Ensure MacDeck is running on your Mac.")
+                                InfoScreen("Searching for computers…", "Open MacDeck or WinDeck on the same Wi-Fi.")
                             }
                             is AppUiState.SelectingMac -> {
                                 MacPickerScreen(
@@ -149,18 +162,47 @@ class MainActivity : FragmentActivity() {
                             }
                             is AppUiState.PairingPending -> {
                                 InfoScreen(
-                                    "Waiting for approval on your Mac",
-                                    "Check the screen on ${state.hostName}."
+                                    "Choose this phone on ${state.hostName}",
+                                    "Open Devices on the computer and select this phone."
+                                )
+                            }
+                            is AppUiState.EnterPairingCode -> {
+                                var code by remember(state.hostName) { mutableStateOf("") }
+                                var submitted by remember(state.hostName) { mutableStateOf(false) }
+                                val validCode = Regex("[0-9a-fA-F]{32}").matches(code.filterNot(Char::isWhitespace))
+                                AlertDialog(
+                                    onDismissRequest = viewModel::chooseAnotherComputer,
+                                    title = { Text("Pair with ${state.hostName}") },
+                                    text = {
+                                        OutlinedTextField(
+                                            value = code,
+                                            onValueChange = { code = it },
+                                            label = { Text("Code shown on the computer") },
+                                            singleLine = true,
+                                            enabled = !submitted
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            enabled = !submitted && validCode,
+                                            onClick = { submitted = viewModel.submitPairingCode(code) }
+                                        ) { Text(if (submitted) "Verifying…" else "Pair") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = viewModel::chooseAnotherComputer) { Text("Cancel") }
+                                    }
                                 )
                             }
                             is AppUiState.PairingDenied -> {
-                                InfoScreen("Pairing Denied", "The connection was refused on your Mac.")
+                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and enter the new code.")
                             }
                             is AppUiState.VersionMismatch -> {
-                                InfoScreen(
-                                    "Update Required",
-                                    "Version mismatch. Required: ${state.requiredVersion}"
-                                )
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center) {
+                                    Text("Update both MacDeck apps to pair.", color = Color.White)
+                                    TextButton(onClick = { checkForAppUpdate(manual = true) }) { Text("Check for updates") }
+                                    TextButton(onClick = viewModel::chooseAnotherComputer) { Text("Choose a computer") }
+                                }
                             }
                             is AppUiState.Paired -> {
                                 val view = LocalView.current
@@ -358,6 +400,14 @@ class MainActivity : FragmentActivity() {
                                 currentName = viewModel.deviceName,
                                 currentGridRows = viewModel.gridRows,
                                 onDismiss = { showSettings = false },
+                                onCheckUpdates = {
+                                    showSettings = false
+                                    checkForAppUpdate(manual = true)
+                                },
+                                onChooseComputer = {
+                                    showSettings = false
+                                    viewModel.chooseAnotherComputer()
+                                },
                                 onSave = { newName, newRows ->
                                     if (viewModel.deviceName != newName) {
                                         viewModel.updateDeviceName(newName)
@@ -498,11 +548,14 @@ fun SettingsDialog(
     currentGridRows: Int,
     onDismiss: () -> Unit,
     onSave: (String, Int) -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onChooseComputer: () -> Unit
 ) {
     var name by remember { mutableStateOf(currentName) }
     var gridRows by remember { mutableStateOf(currentGridRows) }
     var showConfirmReset by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -510,7 +563,7 @@ fun SettingsDialog(
         containerColor = Color(0xFF1C1C1E).copy(alpha = 0.7f),
         title = { Text("Settings", fontWeight = FontWeight.Bold, color = Color.White) },
         text = {
-            Column(modifier = Modifier.imePadding()) {
+            Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -543,7 +596,12 @@ fun SettingsDialog(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = onChooseComputer) { Text("Choose a computer") }
+                TextButton(onClick = onCheckUpdates) { Text("Check for updates") }
+                TextButton(onClick = { uriHandler.openUri("https://github.com/master-x9/MacDeck/releases") }) {
+                    Text("Source code · AGPL-3.0")
+                }
                 Button(
                     onClick = { showConfirmReset = true },
                     modifier = Modifier.fillMaxWidth(),
@@ -570,7 +628,7 @@ fun SettingsDialog(
         AlertDialog(
             onDismissRequest = { showConfirmReset = false },
             title = { Text("Confirm Reset") },
-            text = { Text("This will break the current pairing and require re-approval on your Mac. Continue?") },
+            text = { Text("This removes remembered pairing codes. Pair again from Devices on your computer.") },
             confirmButton = {
                 TextButton(onClick = {
                     onReset()

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Log
+import android.os.Build
+import java.net.Inet4Address
 
 /**
  * Discovers all MacDeck services on the local network simultaneously.
@@ -24,7 +26,7 @@ class DiscoveryManager(
     private val serviceType = "_macdeck._tcp."
 
     private var isSearching = false
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     // Track service names currently being resolved so we don't spin up duplicate resolve ops.
     private val resolvingNames = mutableSetOf<String>()
@@ -39,6 +41,7 @@ class DiscoveryManager(
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (discoveryListener !== this) return
                 val name = serviceInfo.serviceName
                 Log.d(TAG, "Service found: $name (type=${serviceInfo.serviceType})")
 
@@ -52,10 +55,11 @@ class DiscoveryManager(
 
                 // Create a fresh ResolveListener per service so concurrent resolves don't
                 // share state and shadow each other.
-                nsdManager.resolveService(serviceInfo, makeResolveListener(name))
+                nsdManager.resolveService(serviceInfo, makeResolveListener(name, this))
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                if (discoveryListener !== this) return
                 val name = serviceInfo.serviceName
                 Log.d(TAG, "Service lost: $name")
                 synchronized(resolvingNames) { resolvingNames.remove(name) }
@@ -100,16 +104,21 @@ class DiscoveryManager(
     // Private helpers
     // ---------------------------------------------------------------------------
 
-    private fun makeResolveListener(serviceName: String) = object : NsdManager.ResolveListener {
+    private fun makeResolveListener(serviceName: String, owner: NsdManager.DiscoveryListener) = object : NsdManager.ResolveListener {
         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+            if (discoveryListener !== owner) return
             Log.e(TAG, "Resolve failed for $serviceName: $errorCode")
             synchronized(resolvingNames) { resolvingNames.remove(serviceName) }
         }
 
         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+            if (discoveryListener !== owner) return
             synchronized(resolvingNames) { resolvingNames.remove(serviceName) }
 
-            val host = serviceInfo.host?.hostAddress ?: ""
+            val ipv4 = if (Build.VERSION.SDK_INT >= 34) {
+                serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }
+            } else null
+            val host = (ipv4 ?: serviceInfo.host)?.hostAddress?.substringBefore('%') ?: return
             val port = serviceInfo.port
 
             // Parse TXT record for name and hostId.
@@ -117,7 +126,7 @@ class DiscoveryManager(
             val hostId  = parseTxtValue(serviceInfo, "hostId") ?: ""
 
             Log.d(TAG, "Resolved: $txtName ($hostId) at $host:$port")
-            onServiceResolved(DiscoveredMac(name = txtName, hostId = hostId, host = host, port = port))
+            onServiceResolved(DiscoveredMac(name = txtName, hostId = hostId, host = host, port = port, serviceName = serviceName))
         }
     }
 

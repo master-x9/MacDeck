@@ -335,6 +335,7 @@ struct DeckTile: Identifiable, Codable, Hashable {
     var slotIndex: Int // 0..<DeckPage.slotCount for the 2x5 grid
     var tileType: TileType
     var customLabel: String?
+    var hasCustomIcon: Bool?
     var iconData: Data? // PNG payload, base64-encoded over the wire by Codable
 
     var label: String { customLabel ?? tileType.defaultLabel }
@@ -511,9 +512,9 @@ enum ClientCommand: Codable {
     case triggerSlot(pageID: UUID, slotIndex: Int)
     case requestSync
     case ping
-    case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int)
+    case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?)
 
-    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, clientID, deviceName, protocolVersion, gridRows }
+    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, clientID, deviceName, protocolVersion, gridRows, nonce }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -533,7 +534,8 @@ enum ClientCommand: Codable {
                 clientID: try c.decode(String.self, forKey: .clientID),
                 deviceName: try c.decode(String.self, forKey: .deviceName),
                 protocolVersion: try c.decodeIfPresent(Int.self, forKey: .protocolVersion) ?? 1,
-                gridRows: try c.decodeIfPresent(Int.self, forKey: .gridRows) ?? 2
+                gridRows: try c.decodeIfPresent(Int.self, forKey: .gridRows) ?? 2,
+                nonce: try c.decodeIfPresent(Data.self, forKey: .nonce)
             )
         default:
             throw DecodingError.dataCorruptedError(
@@ -553,12 +555,13 @@ enum ClientCommand: Codable {
             try c.encode("REQUEST_SYNC", forKey: .command)
         case .ping:
             try c.encode("PING", forKey: .command)
-        case let .hello(clientID, deviceName, protocolVersion, gridRows):
+        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce):
             try c.encode("HELLO", forKey: .command)
             try c.encode(clientID, forKey: .clientID)
             try c.encode(deviceName, forKey: .deviceName)
             try c.encode(protocolVersion, forKey: .protocolVersion)
             try c.encode(gridRows, forKey: .gridRows)
+            try c.encodeIfPresent(nonce, forKey: .nonce)
         }
     }
 }

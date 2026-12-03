@@ -194,9 +194,7 @@ final class PageStore: ObservableObject {
             let normalized = Self.normalizedPages(decoded)
             self.pages = normalized
             self.selectedPageID = normalized.first?.id
-            Task {
-                await populateMissingWebsiteIcons()
-            }
+
         } else {
             // Start with one empty default page.
             let defaultPage = DeckPage(name: "Main", pageNumber: 1)
@@ -325,35 +323,10 @@ final class PageStore: ObservableObject {
         }
     }
 
-    private func populateMissingWebsiteIcons() async {
-        var updatedPages = pages
-        var didUpdate = false
-
-        for pageIndex in updatedPages.indices {
-            for tileIndex in updatedPages[pageIndex].tiles.indices {
-                guard var tile = updatedPages[pageIndex].tiles[tileIndex],
-                      case .website(let url, _) = tile.tileType,
-                      let iconData = await WebsiteIconLoader.iconData(for: url) else {
-                    continue
-                }
-
-                if tile.iconData != iconData {
-                    tile.iconData = iconData
-                    updatedPages[pageIndex].tiles[tileIndex] = tile
-                    didUpdate = true
-                }
-            }
-        }
-
-        if didUpdate {
-            pages = updatedPages
-            save()
-            objectWillChange.send()
-        }
-    }
-
     private let saveQueue = DispatchQueue(label: "com.macdeck.pagestore.save", qos: .utility)
     private var saveWorkItem: DispatchWorkItem?
+
+    func flushPendingSave() { saveQueue.sync {} }
 
     private func save() {
         #if DEBUG
@@ -454,15 +427,16 @@ final class PageStore: ObservableObject {
                 broadcastUpdate?()
 
                 if WebsiteIconLoader.cachedIconData(for: url) == nil {
+                    let pageID = pages[idx].id
+                    let tileID = updatedTile.id
                     Task { [weak self] in
                         guard let iconData = await WebsiteIconLoader.iconData(for: url) else { return }
                         await MainActor.run {
                             guard let self = self,
-                                  let activeIdx = self.activePageIndex,
-                                  activeIdx < self.pages.count,
-                                  slot < self.pages[activeIdx].tiles.count,
-                                  case .website(let currentUrl, _) = self.pages[activeIdx].tiles[slot]?.tileType,
-                                  currentUrl == url else { return }
+                                  let activeIdx = self.pages.firstIndex(where: { $0.id == pageID }),
+                                  let current = self.pages[activeIdx].tiles[slot],
+                                  current.id == tileID, current.hasCustomIcon != true,
+                                  case .website(let currentUrl, _) = current.tileType, currentUrl == url else { return }
 
                             self.pages[activeIdx].tiles[slot]?.iconData = iconData
                             broadcastUpdate?()

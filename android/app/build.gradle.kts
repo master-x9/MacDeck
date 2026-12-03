@@ -4,6 +4,30 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val releaseSigning = listOf("MACDECK_KEYSTORE", "MACDECK_STORE_PASSWORD", "MACDECK_KEY_ALIAS", "MACDECK_KEY_PASSWORD")
+    .associateWith { providers.environmentVariable(it).orNull }
+require(releaseSigning.values.all { it.isNullOrBlank() } || releaseSigning.values.all { !it.isNullOrBlank() }) {
+    "Set all four MACDECK signing environment variables, or none for an unsigned build."
+}
+
+abstract class BundleProjectLicense : DefaultTask() {
+    @get:InputFile
+    abstract val licenseFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val destination: DirectoryProperty
+
+    @TaskAction
+    fun includeLicense() {
+        licenseFile.get().asFile.copyTo(destination.file("LICENSE").get().asFile, overwrite = true)
+    }
+}
+
+val bundleProjectLicense by tasks.registering(BundleProjectLicense::class) {
+    licenseFile.set(rootProject.file("../LICENSE"))
+    destination.set(layout.buildDirectory.dir("generated/assets/license"))
+}
+
 android {
     namespace = "com.example.macdeck"
     compileSdk = 35
@@ -12,14 +36,25 @@ android {
         applicationId = "com.example.macdeck"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (!releaseSigning["MACDECK_KEYSTORE"].isNullOrBlank()) {
+            create("release") {
+                storeFile = file(releaseSigning.getValue("MACDECK_KEYSTORE")!!)
+                storePassword = releaseSigning.getValue("MACDECK_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("MACDECK_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("MACDECK_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                 enable = false
             }
@@ -37,6 +72,10 @@ android {
             useLegacyPackaging = true
         }
     }
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleProjectLicense, BundleProjectLicense::destination)
 }
 
 dependencies {

@@ -1,0 +1,7 @@
+Choose a phone from Devices on the desktop. Pair with a code and send tile commands over an encrypted connection.
+Update the desktop and Android apps to 1.3.0, then pair again.
+Custom tile icons stay saved after reopening. Sidebar page previews show two rows.
+OBS and Discord page options are labeled Beta. Support opens MacDeck’s Razorpay donation page.
+On macOS, Start at Login starts the phone connection with the editor closed.
+WinDeck’s editor shows two rows at a time. Extra slots remain available through the slot switcher.
+What’s New appears the first time you open this update.
