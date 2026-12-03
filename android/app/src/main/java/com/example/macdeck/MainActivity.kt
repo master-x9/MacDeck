@@ -194,11 +194,11 @@ class MainActivity : FragmentActivity() {
                                             if (!manual) Text("Scan the QR shown for this phone in Devices.")
                                             TextButton(onClick = { manual = !manual }) { Text(if (manual) "Use camera" else "Enter code instead") }
                                             if (manual) OutlinedTextField(
-                                            value = code,
-                                            onValueChange = { code = it },
-                                            label = { Text("Code shown on the computer") },
-                                            singleLine = true,
-                                            enabled = !submitted
+                                                value = code,
+                                                onValueChange = { code = it },
+                                                label = { Text("Code shown on the computer") },
+                                                singleLine = true,
+                                                enabled = !submitted
                                             )
                                         }
                                     },

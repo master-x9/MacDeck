@@ -39,7 +39,7 @@ final class AppUpdates {
                              userDriver: UpdatePrompt(hostBundle: .main, delegate: nil), delegate: nil)
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
     static let releaseNotes = """
-    • Choose a phone from Devices and pair it using an encrypted connection.
+    • Choose a phone in Devices, then tap Scan QR on the phone to pair.
     • Custom icons survive a restart, and sidebar previews show two rows.
     • Start at Login keeps the connection, running apps and browser tiles live with the editor closed.
     • OBS and Discord are labeled Beta. Support opens the donation page.
@@ -47,9 +47,10 @@ final class AppUpdates {
     Update the Android app before pairing again.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"
+    private static let notesRevision = version + "-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
     private var startupError: Error?
     var shouldShowReleaseNotes: Bool {
-        UserDefaults.standard.string(forKey: versionKey) != Self.version
+        UserDefaults.standard.string(forKey: versionKey) != Self.notesRevision
     }
 
     private init() {
@@ -61,7 +62,7 @@ final class AppUpdates {
     }
 
     func markReleaseNotesSeen() {
-        UserDefaults.standard.set(Self.version, forKey: versionKey)
+        UserDefaults.standard.set(Self.notesRevision, forKey: versionKey)
     }
 
     func start() {
