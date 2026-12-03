@@ -16,11 +16,15 @@ on:
         description: Build unsigned Windows packages for testing only
         type: boolean
         default: false
+      android_install_asset:
+        description: Existing release asset ID to install-test on Android instead of building
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
   windows:
-    if: inputs.build_windows
+    if: inputs.build_windows && !inputs.android_install_asset
     runs-on: ${{ !inputs.windows_candidate && vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
     environment: ${{ inputs.windows_candidate && 'windows-testing' || 'windows-signing' }}
     steps:
@@ -55,6 +59,7 @@ jobs:
           path: release/out/windows/
           if-no-files-found: error
   android:
+    if: inputs.android_install_asset == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,3 +79,28 @@ jobs:
           name: MacDeck-Android-preview-for-signing
           path: android/app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
+  android-install:
+    if: inputs.android_install_asset != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify and install released APK on Android 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ inputs.android_install_asset }}
+        run: |
+          [[ "$ASSET_ID" =~ ^[0-9]+$ ]]
+          asset="repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
+          digest=$(gh api "$asset" --jq .digest)
+          gh api "$asset" -H 'Accept: application/octet-stream' > companion.apk
+          echo "${digest#sha256:}  companion.apk" | sha256sum -c -
+          sudo chmod 666 /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n install-test -k 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd install-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          until [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 3; done
+          adb install companion.apk
+          adb shell am start -W -n com.example.macdeck.preview/com.example.macdeck.MainActivity | tee launch.txt
+          grep -q 'Status: ok' launch.txt
+          adb shell pidof com.example.macdeck.preview
