@@ -20,6 +20,10 @@ private const val RELEASES = "https://github.com/master-x9/MacDeck/releases/"
 
 @Suppress("DEPRECATION")
 internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.coroutines.Job = lifecycleScope.launch {
+    if (packageName.endsWith(".preview")) {
+        if (manual) updateMessage("Get preview builds from the MacDeck release page.")
+        return@launch
+    }
     val release = withContext(Dispatchers.IO) {
         runCatching {
             val connection = URL(RELEASES + "latest/download/android-update.json").openConnection()
