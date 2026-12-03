@@ -97,8 +97,10 @@ jobs:
           sudo chmod 666 /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd -n install-test -k 'system-images;android-35;google_apis;x86_64'
-          echo "disk.dataPartition.size=2048M" >> "$HOME/.android/avd/install-test.avd/config.ini"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n install-test -p "$ANDROID_AVD_HOME/install-test.avd" -k 'system-images;android-35;google_apis;x86_64'
+          echo "disk.dataPartition.size=2048M" >> "$ANDROID_AVD_HOME/install-test.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -avd install-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'tail -80 "$RUNNER_TEMP/emulator.log"' ERR
