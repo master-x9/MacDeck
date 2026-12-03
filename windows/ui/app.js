@@ -61,19 +61,23 @@ async function init() {
   setInterval(fetchState, 1200); // Live poll updates
 }
 
+let polling = false;
 async function fetchState() {
-  if (requestsInFlight || tileDrag || editModal.style.display === "flex") return;
+  if (polling || requestsInFlight || tileDrag || editModal.open) return;
+  polling = true;
   const requestRevision = revision;
   try {
     const res = await fetch("/api/state");
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Dashboard unavailable");
     const data = await res.json();
-    if (requestRevision !== revision || tileDrag || editModal.style.display === "flex") return;
+    if (requestRevision !== revision || tileDrag || editModal.open) return;
     applyState(data);
   } catch (err) {
-    // Backend offline
-    statusDot.className = "status-dot disconnected";
-    statusText.textContent = "Server Offline";
+    if (requestRevision !== revision) return;
+    applyState({...appState, status: "offline", connectedDeviceName: null,
+      connectedClientID: null, availablePhones: [], pairing: null});
+  } finally {
+    polling = false;
   }
 }
 
@@ -139,22 +143,26 @@ function renderConnection() {
     deviceName.textContent = "Open Devices to pair";
   } else {
     statusDot.className = "status-dot disconnected";
-    if (statusText.textContent !== "Disconnected") statusText.textContent = "Disconnected";
+    statusText.textContent = appState.status === "offline" ? "Dashboard offline" : "Phone service offline";
     deviceName.textContent = "No phone connected";
   }
 
   document.getElementById("phoneScreenStatus").textContent = statusText.textContent;
-  document.querySelector(".phone-status-pill .pill-dot").style.backgroundColor = appState.status === "connected" ? "var(--accent-green)" : "var(--accent-orange)";
-  document.getElementById("headerConnectionStatus").textContent = appState.status === "connected" ? "Phone connected" : "Searching for Phone…";
-  document.getElementById("connectionPill").classList.toggle("connected", appState.status === "connected");
-  document.getElementById("btnSync").disabled = appState.status !== "connected";
+  const connected = appState.status === "connected";
+  const waiting = appState.status === "waiting";
+  const color = connected ? "var(--accent-green)" : waiting ? "var(--accent-orange)" : "var(--accent-red)";
+  document.querySelector(".phone-status-pill .pill-dot").style.backgroundColor = color;
+  document.querySelector("#connectionPill .pill-dot").style.backgroundColor = color;
+  document.getElementById("headerConnectionStatus").textContent = connected ? "Phone connected" : statusText.textContent;
+  document.getElementById("connectionPill").classList.toggle("connected", connected);
+  document.getElementById("btnSync").disabled = !connected;
   document.getElementById("keyboardStatus").textContent = appState.keyboardBacklight?.message || "Checking keyboard-light support…";
   document.getElementById("keyboardSupportedNote").hidden = !appState.keyboardBacklight?.supported;
-  document.getElementById("bonjourStatus").textContent = appState.status === "connected" ? "Connected to your phone" : "Ready for connections";
+  document.getElementById("bonjourStatus").textContent = connected ? "Connected to your phone" : waiting ? "Ready for connections" : statusText.textContent;
 
   document.getElementById("chkOBS").checked = appState.showOBS;
   document.getElementById("chkDiscord").checked = appState.showDiscord;
-  document.getElementById("obsStatus").textContent = appState.obsStatus;
+  document.getElementById("obsStatus").textContent = appState.obsStatus || "";
   document.getElementById("chkLogin").checked = appState.launchAtLogin;
   chkRunningApps.checked = appState.showRunningApps;
   chkBrowserControl.checked = appState.showBrowserControl;
@@ -208,7 +216,8 @@ function renderDevices() {
     const row = document.createElement("div");
     row.className = "device-row";
     const name = document.createElement("span");
-    name.textContent = phone.deviceName;
+    name.textContent = phone.clientID === appState.connectedClientID
+      ? `${phone.deviceName} · Connected` : phone.deviceName;
     const forget = makeButton("Forget", "secondary", () => postApi("/api/forget_device", {clientId: phone.clientID}));
     row.append(name, forget);
     trustedList.append(row);
@@ -326,7 +335,10 @@ function renderGrid() {
     });
 
     keycap.addEventListener("keydown", (e) => {
-      if (e.target === keycap && e.key === "Enter" && !activePage.readOnly) { e.preventDefault(); selectedSlotIndex = i; openModal(i, tile); }
+      if (e.target !== keycap || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      if (activePage.readOnly) keycap.click();
+      else openModal(i, tile);
     });
     keycap.addEventListener("dblclick", () => {
       if (!activePage.readOnly) openModal(i, tile);
@@ -486,12 +498,12 @@ function openModal(slotIndex, tile) {
   modalTileInfo.textContent = tile
     ? `${tile.tileType.type}: ${tile.tileType.action || tile.tileType.name || tile.tileType.url || ""}`
     : "Empty slot";
-  editModal.style.display = "flex";
+  btnModalSave.disabled = false;
+  editModal.showModal();
 }
 
 function closeModal() {
-  editModal.style.display = "none";
-  editingTile = null;
+  editModal.close();
 }
 
 // -----------------------------------------------------------------------------
@@ -645,23 +657,36 @@ function setupEventListeners() {
     renderLibrary();
   });
 
+  editModal.addEventListener("close", () => { editingTile = null; });
   btnCloseModal.addEventListener("click", closeModal);
 
   document.getElementById("tileIconFile").onchange = async event => {
-    const file = event.target.files[0];
+    const input = event.target;
+    const file = input.files[0];
+    const tile = editingTile;
+    const stillSelected = () => editModal.open && editingTile === tile && input.files[0] === file;
+    btnModalSave.disabled = false;
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) { showToast("Choose an image smaller than 5 MB."); return; }
+    btnModalSave.disabled = true;
     try {
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(",")[1]); reader.onerror = reject; reader.readAsDataURL(file);
       });
+      if (!stillSelected()) return;
       editedIcon = data;
       const img = document.createElement("img"); img.className = "edit-icon-preview";
       img.src = `data:${file.type};base64,${data}`; img.alt = "Selected tile icon";
       document.getElementById("tileIconPreview").replaceChildren(img);
-    } catch { showToast("This image could not be opened."); }
+    } catch {
+      if (stillSelected()) showToast("This image could not be opened.");
+    } finally {
+      if (stillSelected()) btnModalSave.disabled = false;
+    }
   };
   document.getElementById("resetTileIcon").onclick = () => {
+    document.getElementById("tileIconFile").value = "";
+    btnModalSave.disabled = false;
     editedIcon = null;
     document.getElementById("tileIconPreview").textContent = "Default icon will be restored";
   };
@@ -669,15 +694,13 @@ function setupEventListeners() {
     if (!editingTile) return;
     const body = {...editingTile, customLabel:modalTileLabel.value.trim() || null};
     if (editedIcon !== undefined) body.customIcon = editedIcon;
-    if (await postApi("/api/edit_tile", body)) closeModal();
+    const tile = editingTile;
+    if (await postApi("/api/edit_tile", body) && editingTile === tile && editModal.open) closeModal();
   });
 
-  btnModalClearSlot.addEventListener("click", () => {
-    const activePage = appState.pages.find((p) => p.id === appState.selectedPageId);
-    if (activePage) {
-      postApi("/api/clear_tile", { pageId: activePage.id, slotIndex: selectedSlotIndex });
-    }
-    closeModal();
+  btnModalClearSlot.addEventListener("click", async () => {
+    const tile = editingTile;
+    if (tile && await postApi("/api/clear_tile", tile) && editingTile === tile) closeModal();
   });
 }
 

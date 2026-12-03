@@ -240,8 +240,10 @@ class WinDeckHttpServer(HTTPServer):
                     except ValueError as error:
                         return {"success": False, "error": str(error)}
             with ps.save_lock:
-                tile.customLabel = body.get("customLabel") or None
-                tile.iconData, tile.customIcon = icon, custom
+                if "customLabel" in body:
+                    tile.customLabel = body["customLabel"] or None
+                if "customIcon" in body:
+                    tile.iconData, tile.customIcon = icon, custom
                 ps.notify_changes()
 
         elif path == "/api/clear_tile":

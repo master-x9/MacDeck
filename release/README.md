@@ -11,6 +11,8 @@ Install the first updater-enabled build manually on each device. For the secure-
 5. Tag the exact source revision for the build. Provide its corresponding source and build scripts alongside the packages and feeds in the GitHub release. Verify the files and source links before publishing as latest. Carry forward current feeds and assets for platforms you did not rebuild. Mac and Android feeds link to immutable tagged download URLs. WinDeck reads the latest release through Velopack's GitHub source.
 6. Test on a previous updater-enabled installation with a saved deck and paired phone. Confirm the version and notes, accept the update, and verify that What’s New appears once and the restarted host retains pages and custom icons. Pair using the updated Android app and verify that commands work only after entering the desktop’s pairing code. Test Later and an interrupted download before promoting a release.
 
+The 1.3.1 desktop candidate uses `release/notes-1.3.1.txt` and pairs with Android 1.3.0. In **Build update packages**, **Build unsigned Windows packages for testing only** runs the Windows tests and packages the app on a hosted Windows runner. Use the signed job for the public installer and update feed.
+
 ## Package-manager manifests
 
 The tag selects the immutable GitHub download URL; it need not equal an app's version. Versions come from the app bundle and Velopack metadata. Hashes come from the exact output artifacts, never example checksums.

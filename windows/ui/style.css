@@ -24,7 +24,7 @@ button { color: inherit; cursor: pointer; }
 button, a, input { -webkit-tap-highlight-color: transparent; }
 button, input, .toggle-slider { transition: background-color 140ms, border-color 140ms, box-shadow 140ms; }
 button:disabled { cursor: not-allowed; opacity: .45; }
-button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visible, .keycap:focus-visible {
   outline: 2px solid #ff96c9; outline-offset: 3px;
 }
 [hidden] { display: none !important; }
@@ -158,7 +158,6 @@ input::placeholder { color: #aaa; }
 .pairing-panel p { margin-top: 0; }
 .pairing-panel code { display: block; margin-bottom: 10px; overflow-wrap: anywhere; }
 .integration-beta { color: #ffb8db; font-weight: 650; }
-.modal-overlay { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center; z-index: 10; }
 .modal-box { width: min(520px, calc(100vw - 32px)); max-height: 85vh; overflow-y: auto; background: #252525; color: var(--text-primary); border: 1px solid #555; border-radius: 18px; padding: 22px; box-shadow: 0 20px 70px #0009; }
 dialog::backdrop { background: #0009; }
 .modal-header, .modal-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

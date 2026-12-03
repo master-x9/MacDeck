@@ -73,23 +73,6 @@ struct ContentView: View {
                 showAccessibilityBanner = false
             }
         }
-        .onChange(of: store.runningAppsMonitor.runningAppsPage) { _, _ in
-            network.broadcastPageUpdate()
-        }
-        .onChange(of: store.showRunningAppsPage) { _, _ in
-            network.broadcastPageUpdate()
-        }
-        .onChange(of: store.showBrowserControlPage) { _, _ in
-            network.broadcastPageUpdate()
-        }
-        .onChange(of: store.browserMonitor.browserPage) { _, newPage in
-            network.broadcastPageUpdate()
-            if store.showBrowserControlPage {
-                if let newPage {
-                    network.send(.switchToPage(pageID: newPage.id))
-                }
-            }
-        }
     }
 
     // MARK: - Sidebar
@@ -480,9 +463,13 @@ struct ContentView: View {
 
     private var devicePicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Nearby phones").font(.headline)
+            Text("Devices").font(.headline)
+            if case let .connected(deviceName) = network.status {
+                Label("Connected to \(deviceName)", systemImage: "checkmark.circle.fill")
+                Divider()
+            }
             if network.nearbyPhones.isEmpty {
-                Text("Open MacDeck on a phone and select this computer on the same Wi-Fi.")
+                Text("To add a phone, open MacDeck on it and choose this computer on the same Wi-Fi.")
                     .foregroundStyle(.secondary)
             } else {
                 ScrollView {

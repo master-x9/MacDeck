@@ -31,6 +31,7 @@ class TileEditingTests(unittest.TestCase):
         self.assertEqual(restored.iconData,data)
         self.assertTrue(self.server.handle_api('/api/edit_tile',dict(pageId=page.id,slotIndex=0,customIcon=None))['success'])
         self.assertFalse(tile.customIcon)
+        self.assertEqual(tile.customLabel, "Renamed")
         self.assertNotEqual(tile.iconData,data)
 
     def test_invalid_icon_does_not_overwrite_tile(self):

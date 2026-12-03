@@ -9,16 +9,20 @@ on:
         description: Release notes shown in WinDeck
         required: true
       build_windows:
-        description: Build the signed Windows installer
+        description: Build Windows packages
         type: boolean
         default: true
+      windows_candidate:
+        description: Build unsigned Windows packages for testing only
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   windows:
     if: inputs.build_windows
-    runs-on: ${{ vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
-    environment: windows-signing
+    runs-on: ${{ !inputs.windows_candidate && vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
+    environment: ${{ inputs.windows_candidate && 'windows-testing' || 'windows-signing' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +34,7 @@ jobs:
       - name: Package WinDeck
         shell: pwsh
         env:
+          WINDOWS_CANDIDATE: ${{ inputs.windows_candidate }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_NOTES: ${{ inputs.notes }}
           WINDECK_SIGNING_THUMBPRINT: ${{ vars.WINDECK_SIGNING_THUMBPRINT }}
@@ -38,10 +43,15 @@ jobs:
           dotnet tool install --global vpk --version 1.2.161
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content -Path notes.md -Value $env:RELEASE_NOTES
-          ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md -RequireSigning
+          if ($env:WINDOWS_CANDIDATE -eq 'true') {
+            ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md -SigningThumbprint '' -SigningTemplate ''
+          } else {
+            ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md -RequireSigning
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: WinDeck-update-packages
+          name: ${{ inputs.windows_candidate && 'WinDeck-unsigned-test-packages' || 'WinDeck-update-packages' }}
           path: release/out/windows/
           if-no-files-found: error
   android:

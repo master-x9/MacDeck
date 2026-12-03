@@ -195,12 +195,23 @@ final class DeckNetworkManager: ObservableObject {
     private var integrationSubscriptions = Set<AnyCancellable>()
     func observeIntegrations(in store: PageStore) {
         let updates = Publishers.MergeMany([
+            store.runningAppsMonitor.$runningAppsPage.map { _ in () }.eraseToAnyPublisher(),
+            store.$showRunningAppsPage.map { _ in () }.eraseToAnyPublisher(),
+            store.$showBrowserControlPage.map { _ in () }.eraseToAnyPublisher(),
             store.obsMonitor.$obsPage.map { _ in () }.eraseToAnyPublisher(),
             store.discordMonitor.$discordPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showDiscordPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showOBSPage.map { _ in () }.eraseToAnyPublisher()
         ])
         updates.sink { [weak self] in self?.broadcastPageUpdate() }.store(in: &integrationSubscriptions)
+        store.browserMonitor.$browserPage.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self, weak store] page in
+                guard let self, store?.showBrowserControlPage == true else { return }
+                self.sendAllPages()
+                if let page, !RemoteUnlockManager.shared.isLocked {
+                    self.send(.switchToPage(pageID: page.id))
+                }
+            }.store(in: &integrationSubscriptions)
         var hadCall = false
         DiscordCalls.shared.$page.receive(on: DispatchQueue.main).sink { [weak self, weak store] page in
             let hasCall = page != nil && DiscordCalls.shared.status == .active

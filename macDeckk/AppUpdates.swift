@@ -41,7 +41,7 @@ final class AppUpdates {
     static let releaseNotes = """
     • Choose a phone from Devices and pair it using an encrypted connection.
     • Custom icons survive a restart, and sidebar previews show two rows.
-    • Start at Login starts the phone connection even with the window closed.
+    • Start at Login keeps the connection, running apps and browser tiles live with the editor closed.
     • OBS and Discord are labeled Beta. Support opens the donation page.
 
     Update the Android app before pairing again.
