@@ -13,6 +13,9 @@ import asyncio
 import base64
 import json
 import secrets
+from io import BytesIO
+import qrcode
+from qrcode.image.pil import PilImage
 from dataclasses import dataclass
 from cryptography.exceptions import InvalidTag
 import logging
@@ -335,6 +338,11 @@ class NetworkManager:
         phone.session = SecureDeckSession(phone.secret, phone.nonce, host_nonce)
         self.pairing = {"id": phone.id, "name": phone.name,
                         "code": phone.secret.hex(" ", 4).upper() if remembered is None else None}
+        if remembered is None:
+            image = qrcode.make("MACDECK:2:" + phone.secret.hex().upper(), image_factory=PilImage)
+            png = BytesIO()
+            image.save(png, format="PNG")
+            self.pairing["qr"] = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode("ascii")
         asyncio.get_running_loop().call_later(
             120, lambda: asyncio.create_task(self._expire_challenge(phone))
         )

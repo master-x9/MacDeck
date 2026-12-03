@@ -9,6 +9,7 @@
 import SwiftUI
 import Combine
 import AppKit
+import CoreImage.CIFilterBuiltins
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -461,6 +462,13 @@ struct ContentView: View {
         )
     }
 
+    private func pairingQR(_ code: String) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(("MACDECK:2:" + code.filter { !$0.isWhitespace }).utf8)
+        guard let image = filter.outputImage else { return nil }
+        return CIContext().createCGImage(image, from: image.extent)
+    }
+
     private var devicePicker: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Devices").font(.headline)
@@ -501,8 +509,15 @@ struct ContentView: View {
             if network.pairingPhoneID != nil {
                 Divider()
                 if let code = network.pairingCode {
-                    Text("Enter this code on the selected phone.")
-                    Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    if let image = pairingQR(code) {
+                        Text("Tap Scan QR on the selected phone.")
+                        Image(decorative: image, scale: 1)
+                            .interpolation(.none).resizable().frame(width: 150, height: 150)
+                            .padding(24).background(.white)
+                    }
+                    DisclosureGroup("Manual pairing code") {
+                        Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    }
                 } else {
                     Text("Verifying the phone…").foregroundStyle(.secondary)
                 }

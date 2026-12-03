@@ -65,6 +65,21 @@ class MainActivity : FragmentActivity() {
 
     private val viewModel: AppViewModel by viewModels()
 
+    private val pairingScanner = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+        val paired = viewModel.finishPairingScan(result.contents)
+        if (result.contents != null && !paired) {
+            android.widget.Toast.makeText(this, "Scan the current QR in desktop Devices.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun scanPairingQR() {
+        viewModel.beginPairingScan()
+        pairingScanner.launch(com.journeyapps.barcodescanner.ScanOptions()
+            .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+            .setBeepEnabled(false)
+            .setPrompt("Scan the QR shown in desktop Devices"))
+    }
+
     /// Prompts for fingerprint/face (falling back to device PIN/pattern) before
     /// running `onSuccess`. Used only for the "Unlock Mac" tile — every other
     /// locked-page tile (brightness, volume, etc.) triggers immediately.
@@ -169,24 +184,29 @@ class MainActivity : FragmentActivity() {
                             is AppUiState.EnterPairingCode -> {
                                 var code by remember(state.hostName) { mutableStateOf("") }
                                 var submitted by remember(state.hostName) { mutableStateOf(false) }
+                                var manual by remember(state.hostName) { mutableStateOf(false) }
                                 val validCode = Regex("[0-9a-fA-F]{32}").matches(code.filterNot(Char::isWhitespace))
                                 AlertDialog(
                                     onDismissRequest = viewModel::chooseAnotherComputer,
                                     title = { Text("Pair with ${state.hostName}") },
                                     text = {
-                                        OutlinedTextField(
+                                        Column {
+                                            if (!manual) Text("Scan the QR shown for this phone in Devices.")
+                                            TextButton(onClick = { manual = !manual }) { Text(if (manual) "Use camera" else "Enter code instead") }
+                                            if (manual) OutlinedTextField(
                                             value = code,
                                             onValueChange = { code = it },
                                             label = { Text("Code shown on the computer") },
                                             singleLine = true,
                                             enabled = !submitted
-                                        )
+                                            )
+                                        }
                                     },
                                     confirmButton = {
                                         TextButton(
-                                            enabled = !submitted && validCode,
-                                            onClick = { submitted = viewModel.submitPairingCode(code) }
-                                        ) { Text(if (submitted) "Verifying…" else "Pair") }
+                                            enabled = !submitted && (!manual || validCode),
+                                            onClick = { if (manual) submitted = viewModel.submitPairingCode(code) else scanPairingQR() }
+                                        ) { Text(if (submitted) "Verifying…" else if (manual) "Pair" else "Scan QR") }
                                     },
                                     dismissButton = {
                                         TextButton(onClick = viewModel::chooseAnotherComputer) { Text("Cancel") }
@@ -194,7 +214,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             is AppUiState.PairingDenied -> {
-                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and enter the new code.")
+                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and scan the new QR.")
                             }
                             is AppUiState.VersionMismatch -> {
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,

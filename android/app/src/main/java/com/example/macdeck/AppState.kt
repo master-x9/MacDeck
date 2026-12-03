@@ -77,6 +77,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private var scanningGeneration: Int? = null
+
+    fun beginPairingScan() {
+        scanningGeneration = connectionGeneration
+    }
+
+    fun finishPairingScan(payload: String?): Boolean {
+        val current = scanningGeneration == connectionGeneration
+        scanningGeneration = null
+        if (!current || payload == null || !payload.startsWith("MACDECK:2:")) return false
+        return submitPairingCode(payload.removePrefix("MACDECK:2:"))
+    }
+
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
         if (visible) {
@@ -84,7 +97,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             discoveryManager?.stopDiscovery()
             // A device-credential prompt can cover the activity during remote unlock.
-            if (_uiState.value !is AppUiState.Paired) clearConnection()
+            if (_uiState.value !is AppUiState.Paired && scanningGeneration != connectionGeneration) clearConnection()
         }
     }
 

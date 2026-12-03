@@ -104,7 +104,7 @@ internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
     }
     AlertDialog.Builder(this)
         .setTitle("What’s new in MacDeck ${info.versionName}")
-        .setMessage("Pair your phone from Devices on your computer. MacDeck now verifies pairing with a code and encrypts tile commands. Update the desktop app to pair again.")
+        .setMessage("Pair your phone from Devices on your computer. Scan the desktop QR to pair. MacDeck verifies the connection and encrypts tile commands. Update the desktop app to pair again.")
         .setPositiveButton("Done") { _, _ ->
             prefs.edit().putString("notesSeen", info.versionName).apply()
             after()

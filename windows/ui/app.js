@@ -175,7 +175,14 @@ function renderDevices() {
   document.getElementById("devicesEmpty").hidden = phones.length > 0;
   document.getElementById("devicePairing").hidden = !pairing;
   document.getElementById("pairingDescription").textContent = pairing
-    ? pairing.code ? `Enter this code on ${pairing.name}.` : `Verifying ${pairing.name}…` : "";
+    ? pairing.code ? `Tap Scan QR on ${pairing.name}.` : `Verifying ${pairing.name}…` : "";
+  const qr = document.getElementById("pairingQR");
+  qr.hidden = !pairing?.qr;
+  if (pairing?.qr) qr.src = pairing.qr;
+  else qr.removeAttribute("src");
+  const manual = document.getElementById("manualPairing");
+  manual.hidden = !pairing?.code;
+  if (!pairing?.code) manual.open = false;
   document.getElementById("devicePairingCode").textContent = pairing?.code || "";
 
   const makeButton = (label, type, action) => {
