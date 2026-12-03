@@ -19,7 +19,7 @@ import java.security.MessageDigest
 private const val RELEASES = "https://github.com/master-x9/MacDeck/releases/"
 
 @Suppress("DEPRECATION")
-internal fun MainActivity.checkForAppUpdate(): kotlinx.coroutines.Job = lifecycleScope.launch {
+internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.coroutines.Job = lifecycleScope.launch {
     val release = withContext(Dispatchers.IO) {
         runCatching {
             val connection = URL(RELEASES + "latest/download/android-update.json").openConnection()
@@ -27,15 +27,23 @@ internal fun MainActivity.checkForAppUpdate(): kotlinx.coroutines.Job = lifecycl
             connection.readTimeout = 10000
             connection.getInputStream().bufferedReader().use { JSONObject(it.readText()) }
         }.getOrNull()
-    } ?: return@launch
+    }
+    if (release == null) {
+        if (manual && !isFinishing) updateMessage("Could not check for updates. Try again later.")
+        return@launch
+    }
     val installed = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
     val code = release.optInt("versionCode")
     val tag = release.optString("tag")
     val digest = release.optString("sha256")
-    if (code <= installed.versionCode || !Regex("[A-Za-z0-9._-]+").matches(tag) ||
+    if (code <= installed.versionCode) {
+        if (manual && !isFinishing) updateMessage("MacDeck ${installed.versionName} is up to date.")
+        return@launch
+    }
+    if (!Regex("[A-Za-z0-9._-]+").matches(tag) ||
         !Regex("[0-9a-f]{64}").matches(digest) || isFinishing) return@launch
     val prefs = getSharedPreferences("updates", android.content.Context.MODE_PRIVATE)
-    if (prefs.getInt("later", 0) == code && System.currentTimeMillis() - prefs.getLong("dismissed", 0) < 86400000L) return@launch
+    if (!manual && prefs.getInt("later", 0) == code && System.currentTimeMillis() - prefs.getLong("dismissed", 0) < 86400000L) return@launch
     AlertDialog.Builder(this@checkForAppUpdate)
         .setTitle("MacDeck " + release.optString("versionName") + " is available")
         .setMessage(release.optString("notes"))
@@ -80,4 +88,27 @@ internal fun MainActivity.checkForAppUpdate(): kotlinx.coroutines.Job = lifecycl
                 } finally { if (!isDestroyed) progress.dismiss() }
             }
         }.show()
+}
+
+
+internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
+    val info = packageManager.getPackageInfo(packageName, 0)
+    val prefs = getSharedPreferences("updates", android.content.Context.MODE_PRIVATE)
+    if (info.firstInstallTime == info.lastUpdateTime || prefs.getString("notesSeen", null) == info.versionName) {
+        after()
+        return
+    }
+    AlertDialog.Builder(this)
+        .setTitle("What’s new in MacDeck ${info.versionName}")
+        .setMessage("Pair your phone from Devices on your computer. MacDeck now verifies pairing with a code and encrypts tile commands. Update the desktop app to pair again.")
+        .setPositiveButton("Done") { _, _ ->
+            prefs.edit().putString("notesSeen", info.versionName).apply()
+            after()
+        }
+        .setCancelable(false)
+        .show()
+}
+
+private fun MainActivity.updateMessage(message: String) {
+    AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
 }

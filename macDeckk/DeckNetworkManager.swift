@@ -22,6 +22,7 @@ struct TrustedDevice: Codable, Identifiable, Hashable {
     let clientID: String
     let deviceName: String
     let lastConnected: Date
+    var secret: Data?
 }
 
 @MainActor
@@ -43,27 +44,19 @@ final class TrustedDeviceStore: ObservableObject {
         load()
     }
 
-    func isTrusted(clientID: String) -> Bool {
-        devices.contains { $0.clientID == clientID }
+    func secret(for clientID: String) -> Data? {
+        devices.first { $0.clientID == clientID }?.secret
     }
 
-    func trust(clientID: String, deviceName: String) {
-        var newDevices = devices.filter { $0.clientID != clientID }
-        newDevices.append(TrustedDevice(clientID: clientID, deviceName: deviceName, lastConnected: Date()))
-        devices = newDevices
+    func trust(clientID: String, deviceName: String, secret: Data) {
+        devices.removeAll { $0.clientID == clientID }
+        devices.append(TrustedDevice(clientID: clientID, deviceName: deviceName,
+                                     lastConnected: Date(), secret: secret))
         save()
     }
 
     func forget(clientID: String) {
         devices.removeAll { $0.clientID == clientID }
-        save()
-    }
-
-    func recordConnection(clientID: String) {
-        guard let index = devices.firstIndex(where: { $0.clientID == clientID }) else { return }
-        let device = devices[index]
-        devices.remove(at: index)
-        devices.append(TrustedDevice(clientID: device.clientID, deviceName: device.deviceName, lastConnected: Date()))
         save()
     }
 
@@ -73,12 +66,17 @@ final class TrustedDeviceStore: ObservableObject {
             devices = []
             return
         }
-        devices = loaded
+        devices = loaded.filter { $0.secret?.count == 16 }
     }
 
     private func save() {
         guard let data = try? JSONEncoder().encode(devices) else { return }
-        try? data.write(to: storeURL, options: .atomic)
+        do {
+            try data.write(to: storeURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storeURL.path)
+        } catch {
+            NSLog("MacDeck: could not save trusted devices: %@", error.localizedDescription)
+        }
     }
 }
 
@@ -87,8 +85,6 @@ final class DeckNetworkManager: ObservableObject {
 
     nonisolated(unsafe) var debugLogging: Bool = false
 
-    private nonisolated static let iconDataRegex: NSRegularExpression? = try? NSRegularExpression(pattern: "\"iconData\":\"[^\"]+\"", options: [])
-
     nonisolated private func debugLog(_ message: @autoclosure () -> String) {
         guard debugLogging else { return }
         #if DEBUG
@@ -96,15 +92,9 @@ final class DeckNetworkManager: ObservableObject {
         #endif
     }
 
-    nonisolated private func redacted(jsonString: String) -> String {
-        guard let regex = Self.iconDataRegex else { return jsonString }
-        let range = NSRange(jsonString.startIndex..<jsonString.endIndex, in: jsonString)
-        return regex.stringByReplacingMatches(in: jsonString, options: [], range: range, withTemplate: "\"iconData\":\"<base64 redacted>\"")
-    }
-
     // MARK: - Machine Identity
 
-    private static let macIDKey = "MacDeckHostUUID"
+    private nonisolated static let macIDKey = "MacDeckHostUUID"
 
     /// Persistent unique identifier for this Mac instance so clients can bind to it.
     nonisolated static var hostID: String {
@@ -132,8 +122,6 @@ final class DeckNetworkManager: ObservableObject {
     enum ConnectionStatus: Equatable {
         case disconnected
         case waiting
-        case awaitingHello
-        case awaitingApproval(clientID: String, deviceName: String)
         case connected(deviceName: String)
     }
 
@@ -157,31 +145,73 @@ final class DeckNetworkManager: ObservableObject {
     /// Where TRIGGER_SLOT commands get routed. Defaults to the shared engine.
     var actionEngine: SystemActionEngine = .shared
 
-    /// The required protocol version for a client to connect.
-    let requiredProtocolVersion = 1
+    let requiredProtocolVersion = 2
+
+    struct NearbyPhone: Identifiable, Equatable {
+        let id: UUID
+        let name: String
+        let address: String
+        let trusted: Bool
+    }
+
+    private final class Peer {
+        let connection: NWConnection
+        let id = UUID()
+        var clientID: String?
+        var name = ""
+        var rows = 2
+        var nonce: Data?
+        var session: SecureDeckSession?
+        var secret: Data?
+
+        init(_ connection: NWConnection) { self.connection = connection }
+    }
+
+    private struct PairingChallenge: Encodable {
+        var type = "secureChallenge"
+        let nonce: Data
+        let needsCode: Bool
+    }
+
+    @Published private(set) var nearbyPhones: [NearbyPhone] = []
+    @Published private(set) var pairingCode: String?
+    @Published private(set) var pairingPhoneID: UUID?
 
     private let serviceType = "_macdeck._tcp"
     private let port: NWEndpoint.Port = 62233
     private let queue = DispatchQueue(label: "com.macdeck.network")
-
+    private let preferredPhoneKey = "MacDeckPreferredPhone"
     private var listener: NWListener?
-    private var activeConnection: NWConnection?
-    private var activeClientID: String?
-    private var requireApprovalOnReturn = Set<String>()
-    private var pendingConnection: NWConnection?
-    private var pendingClientID: String?
+    private var peers: [UUID: Peer] = [:]
+    private var activePeer: Peer?
+    private var lastAutoSwitchedPageID: UUID?
+    private var preferredPhone: String? {
+        get { UserDefaults.standard.string(forKey: preferredPhoneKey) }
+        set { UserDefaults.standard.set(newValue, forKey: preferredPhoneKey) }
+    }
 
     private var restartWorkItem: DispatchWorkItem?
     private var lockStateCancellable: AnyCancellable?
     private var integrationSubscriptions = Set<AnyCancellable>()
     func observeIntegrations(in store: PageStore) {
         let updates = Publishers.MergeMany([
+            store.runningAppsMonitor.$runningAppsPage.map { _ in () }.eraseToAnyPublisher(),
+            store.$showRunningAppsPage.map { _ in () }.eraseToAnyPublisher(),
+            store.$showBrowserControlPage.map { _ in () }.eraseToAnyPublisher(),
             store.obsMonitor.$obsPage.map { _ in () }.eraseToAnyPublisher(),
             store.discordMonitor.$discordPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showDiscordPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showOBSPage.map { _ in () }.eraseToAnyPublisher()
         ])
         updates.sink { [weak self] in self?.broadcastPageUpdate() }.store(in: &integrationSubscriptions)
+        store.browserMonitor.$browserPage.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self, weak store] page in
+                guard let self, store?.showBrowserControlPage == true else { return }
+                self.sendAllPages()
+                if let page, !RemoteUnlockManager.shared.isLocked {
+                    self.send(.switchToPage(pageID: page.id))
+                }
+            }.store(in: &integrationSubscriptions)
         var hadCall = false
         DiscordCalls.shared.$page.receive(on: DispatchQueue.main).sink { [weak self, weak store] page in
             let hasCall = page != nil && DiscordCalls.shared.status == .active
@@ -197,7 +227,6 @@ final class DeckNetworkManager: ObservableObject {
     }
 
     private var frontmostAppCancellable: AnyCancellable?
-    private var lastAutoSwitchedPageID: UUID?
 
     // MARK: - Lifecycle
 
@@ -232,10 +261,20 @@ final class DeckNetworkManager: ObservableObject {
         let params = NWParameters.tcp
         params.includePeerToPeer = true
         params.acceptLocalOnly = false
+        if let tcp = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 15
+            tcp.keepaliveInterval = 5
+            tcp.keepaliveCount = 3
+        }
 
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
-        wsOptions.maximumMessageSize = 1024 * 1024 * 50 // 50MB
+        wsOptions.maximumMessageSize = 4096 // Phone commands are small.
+        wsOptions.setClientRequestHandler(queue) { _, headers in
+            let browser = headers.contains { $0.name.caseInsensitiveCompare("Origin") == .orderedSame }
+            return NWProtocolWebSocket.Response(status: browser ? .reject : .accept, subprotocol: nil)
+        }
         params.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
         do {
@@ -251,11 +290,17 @@ final class DeckNetworkManager: ObservableObject {
             // so multiple Macs on the same LAN advertise distinct, identifiable Bonjour records.
             listener.service = NWListener.Service(name: Self.computerName, type: serviceType, txtRecord: txtRecord)
 
-            listener.stateUpdateHandler = { [weak self] state in
-                Task { @MainActor [weak self] in self?.handleListenerState(state) }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                Task { @MainActor in
+                    guard let self, let listener, self.listener === listener else { return }
+                    self.handleListenerState(state)
+                }
             }
-            listener.newConnectionHandler = { [weak self] connection in
-                Task { @MainActor [weak self] in self?.handleNewConnection(connection) }
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
+                Task { @MainActor in
+                    guard let self, let listener, self.listener === listener else { connection.cancel(); return }
+                    self.handleNewConnection(connection)
+                }
             }
             listener.serviceRegistrationUpdateHandler = { change in
                 switch change {
@@ -280,25 +325,23 @@ final class DeckNetworkManager: ObservableObject {
     }
 
     func disconnectDevice() {
-        guard case .connected = status, let connection = activeConnection, let clientID = activeClientID else { return }
-        requireApprovalOnReturn.insert(clientID)
-        activeConnection = nil
-        activeClientID = nil
-        lastAutoSwitchedPageID = nil
-        status = .waiting
-        connection.cancel()
+        guard let activePeer else { return }
+        preferredPhone = nil
+        close(activePeer)
+    }
+
+    func forgetDevice(_ clientID: String) {
+        if preferredPhone == clientID { preferredPhone = nil }
+        TrustedDeviceStore.shared.forget(clientID: clientID)
+        for peer in Array(peers.values) where peer.clientID == clientID { close(peer) }
+        refreshPhones()
     }
 
     func stop() {
         restartWorkItem?.cancel()
-        pendingConnection?.cancel()
-        pendingConnection = nil
-        pendingClientID = nil
-        activeConnection?.cancel()
-        activeConnection = nil
-        activeClientID = nil
         listener?.cancel()
         listener = nil
+        for peer in Array(peers.values) { close(peer) }
         status = .disconnected
     }
 
@@ -309,288 +352,171 @@ final class DeckNetworkManager: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    // MARK: - Listener state
-
     private func handleListenerState(_ state: NWListener.State) {
-        // NOTE: This is already called on @MainActor (via Task @MainActor in the
-        // stateUpdateHandler), but we still use DispatchQueue.main.async for the
-        // @Published mutations so they always land outside any active SwiftUI
-        // render pass — preventing the "Publishing changes from within view updates" warning.
         switch state {
-        case .ready:
-            debugLog("Listener ready (activeConnection == nil? \(activeConnection == nil))")
-            if activeConnection == nil && pendingConnection == nil {
-                DispatchQueue.main.async { [weak self] in self?.status = .waiting }
-            }
         case .failed(let error):
-            debugLog("Listener failed: \(error)")
             NSLog("MacDeck: listener failed: \(error)")
-            DispatchQueue.main.async { [weak self] in self?.status = .disconnected }
+            stop()
             scheduleRestart()
-        case .cancelled:
-            debugLog("Listener cancelled")
-            DispatchQueue.main.async { [weak self] in self?.status = .disconnected }
         default:
             break
         }
     }
-
-    // MARK: - Connections
 
     private func handleNewConnection(_ connection: NWConnection) {
-        debugLog("New connection from: \(deviceDisplayName(for: connection))")
-
-        // Two-stage handshake: Do NOT preempt activeConnection immediately.
-        // Instead, place in pendingConnection while awaiting HELLO handshake.
-        if let oldPending = pendingConnection, oldPending !== activeConnection {
-            oldPending.cancel()
-        }
-        pendingConnection = connection
-        pendingClientID = nil
-
-        connection.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor [weak self] in self?.handleConnectionState(state, for: connection) }
+        guard peers.count < 32 else { connection.cancel(); return }
+        let peer = Peer(connection)
+        peers[peer.id] = peer
+        connection.stateUpdateHandler = { [weak self, weak peer] state in
+            Task { @MainActor in
+                guard let self, let peer, self.peers[peer.id] != nil else { return }
+                switch state {
+                case .ready: self.receive(on: peer)
+                case .failed, .cancelled: self.close(peer)
+                default: break
+                }
+            }
         }
         connection.start(queue: queue)
-    }
-
-    private func handleConnectionState(_ state: NWConnection.State, for connection: NWConnection) {
-        switch state {
-        case .ready:
-            debugLog("Connection ready (\(deviceDisplayName(for: connection))); awaiting HELLO from client")
-            if activeConnection == nil {
-                DispatchQueue.main.async { [weak self] in self?.status = .awaitingHello }
-            }
-            receiveLoop(on: connection)
-        case .failed, .cancelled:
-            debugLog("Connection failed/cancelled (active? \(activeConnection === connection), pending? \(pendingConnection === connection))")
-            if pendingConnection === connection {
-                pendingConnection = nil
-                pendingClientID = nil
-            }
-            if activeConnection === connection {
-                activeConnection = nil
-                activeClientID = nil
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    if case .awaitingApproval = self.status {
-                        if self.pendingConnection == nil {
-                            self.status = .waiting
-                        }
-                    } else {
-                        self.status = .waiting
-                    }
-                }
-            } else if activeConnection == nil && pendingConnection == nil {
-                DispatchQueue.main.async { [weak self] in self?.status = .waiting }
-            }
-        default:
-            break
+        Task { @MainActor [weak self, weak peer] in
+            try? await Task.sleep(for: .seconds(5))
+            if let peer, peer.clientID == nil { self?.close(peer) }
         }
     }
 
-    nonisolated private func deviceDisplayName(for connection: NWConnection) -> String {
-        if case .hostPort(let host, _) = connection.endpoint {
-            return "\(host)"
+    private func close(_ peer: Peer) {
+        guard peers.removeValue(forKey: peer.id) != nil else { return }
+        if activePeer === peer {
+            activePeer = nil
+            lastAutoSwitchedPageID = nil
+            status = listener == nil ? .disconnected : .waiting
         }
-        return "Phone"
+        if pairingPhoneID == peer.id {
+            pairingPhoneID = nil
+            pairingCode = nil
+        }
+        peer.connection.cancel()
+        refreshPhones()
     }
 
-    // MARK: - Receiving
+    private func refreshPhones() {
+        nearbyPhones = peers.values.compactMap { peer in
+            guard let clientID = peer.clientID, activePeer !== peer else { return nil }
+            let address: String
+            if case .hostPort(let host, _) = peer.connection.endpoint { address = "\(host)" }
+            else { address = "" }
+            return NearbyPhone(id: peer.id, name: peer.name, address: address,
+                               trusted: TrustedDeviceStore.shared.secret(for: clientID) != nil)
+        }.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+    }
 
-    private func receiveLoop(on connection: NWConnection) {
-        connection.receiveMessage { [weak self] data, context, isComplete, error in
-            guard let self else { return }
-            if let data, !data.isEmpty {
-                if let s = String(data: data, encoding: .utf8) {
-                    self.debugLog("Received raw: \(s)")
-                } else {
-                    self.debugLog("Received \(data.count) bytes (non-UTF8)")
-                }
-                Task { @MainActor in self.handleIncoming(data, from: connection) }
-            }
-            if let error {
-                self.debugLog("Receive error on \(self.deviceDisplayName(for: connection)): \(error)")
-                Task { @MainActor in
-                    if self.pendingConnection === connection {
-                        self.pendingConnection = nil
-                        self.pendingClientID = nil
-                    }
-                    if self.activeConnection === connection {
-                        self.activeConnection?.cancel()
-                        self.activeConnection = nil
-                        self.activeClientID = nil
-                        self.status = .waiting
-                    }
-                }
-                return
-            }
-            // Only keep listening while this connection is still active or pending.
+    func selectPhone(_ id: UUID, pairAgain: Bool = false) {
+        guard let peer = peers[id], let clientID = peer.clientID, let nonce = peer.nonce,
+              peer !== activePeer, peer.session == nil else { return }
+        cancelPairing()
+        let remembered = pairAgain ? nil : TrustedDeviceStore.shared.secret(for: clientID)
+        let secret = remembered ?? SecureDeckSession.newSecret()
+        let hostNonce = SecureDeckSession.randomBytes()
+        peer.session = SecureDeckSession(secret: secret, clientNonce: nonce, hostNonce: hostNonce)
+        peer.secret = secret
+        pairingPhoneID = id
+        if remembered == nil {
+            let hex = secret.map { String(format: "%02X", $0) }
+            pairingCode = stride(from: 0, to: hex.count, by: 4)
+                .map { hex[$0..<$0 + 4].joined() }
+                .joined(separator: " ")
+        }
+        sendPlain(PairingChallenge(nonce: hostNonce, needsCode: remembered == nil), to: peer.connection)
+        Task { @MainActor [weak self, weak peer] in
+            try? await Task.sleep(for: .seconds(120))
+            if let peer, self?.pairingPhoneID == peer.id { self?.close(peer) }
+        }
+    }
+
+    func cancelPairing() {
+        if let id = pairingPhoneID, let peer = peers[id] { close(peer) }
+    }
+
+    private func receive(on peer: Peer) {
+        peer.connection.receiveMessage { [weak self, weak peer] data, context, _, error in
+            let info = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
+            let opcode = (info as? NWProtocolWebSocket.Metadata)?.opcode
             Task { @MainActor in
-                if self.activeConnection === connection || self.pendingConnection === connection {
-                    self.receiveLoop(on: connection)
+                guard let self, let peer, self.peers[peer.id] != nil else { return }
+                if error != nil || opcode == .close { self.close(peer); return }
+                if let data, opcode == .text || opcode == .binary {
+                    self.handleIncoming(data, isBinary: opcode == .binary, from: peer)
                 }
+                if self.peers[peer.id] != nil { self.receive(on: peer) }
             }
         }
     }
 
-    private func handleIncoming(_ data: Data, from connection: NWConnection) {
-        guard let command = try? JSONDecoder().decode(ClientCommand.self, from: data) else {
-            if let s = String(data: data, encoding: .utf8) {
-                // A short non-JSON string is almost certainly the WebSocket close-frame
-                // reason (e.g. "User disconnected" from OkHttp). Log it helpfully rather
-                // than as a "malformed message" and return — the .cancelled state event
-                // for this connection will arrive immediately after and do the real cleanup.
-                if !s.hasPrefix("{") && s.count < 256 {
-                    NSLog("MacDeck: WebSocket close reason received: \(s)")
-                } else {
-                    debugLog("Malformed incoming JSON: \(s)")
-                    NSLog("MacDeck: received malformed message: \(s)")
-                }
-            } else {
-                debugLog("Malformed incoming data (\(data.count) bytes)")
-                NSLog("MacDeck: received malformed message: <binary \(data.count) bytes>")
-            }
-            return
-        }
-
-        debugLog("Decoded command: \(command)")
-
-        switch command {
-        case .hello(let clientID, let deviceName, let protocolVersion, let gridRows):
-            handleHello(clientID: clientID, deviceName: deviceName, protocolVersion: protocolVersion, gridRows: gridRows, on: connection)
-            return
-        default:
-            break
-        }
-
-        // Only process application commands from the active authenticated connection
-        guard activeConnection === connection, case .connected = status else {
-            NSLog("MacDeck: ignoring command \(command) because connection is not the active .connected session")
-            return
-        }
-
-        switch command {
-        case .triggerSlot(let pageID, let slotIndex):
-            // The locked-screen page is fixed and not part of the user's
-            // editable page list, so it's resolved here rather than via
-            // pagesProvider — this is what lets the "Unlock Mac" tile (and
-            // the rest of the locked layout) work while the Mac is locked.
-            if pageID == LockedPageProvider.lockedPageID {
-                let lockedTiles = LockedPageProvider.lockedPage.tiles
-                guard slotIndex >= 0, slotIndex < lockedTiles.count,
-                      let tile = lockedTiles[slotIndex] else {
-                    NSLog("MacDeck: dropping invalid locked-page slot execution")
-                    return
-                }
-                actionEngine.execute(tile.tileType)
+    private func handleIncoming(_ data: Data, isBinary: Bool, from peer: Peer) {
+        if peer.clientID == nil {
+            guard !isBinary, let command = try? JSONDecoder().decode(ClientCommand.self, from: data),
+                  case .hello(let id, let name, let version, let rows, let nonce) = command else {
+                close(peer)
                 return
             }
-
-            guard let pages = pagesProvider?(),
-                  let page = pages.first(where: { $0.id == pageID }),
-                  slotIndex >= 0, slotIndex < page.tiles.count,
-                  let tile = page.tiles[slotIndex] else {
-                NSLog("MacDeck: dropping invalid trigger slot execution")
+            guard version == requiredProtocolVersion else {
+                sendPlain(ServerMessage.versionMismatch(requiredVersion: requiredProtocolVersion), to: peer.connection)
                 return
             }
-            actionEngine.execute(tile.tileType)
-        case .requestSync:
-            sendAllPages()
-        case .ping:
-            send(.pong, to: connection)
-        case .hello:
-            break // handled above
-        }
-    }
-
-    private func handleHello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, on connection: NWConnection) {
-        guard pendingConnection === connection else { return }
-        debugLog("HELLO from \(deviceName) id=\(clientID) proto=\(protocolVersion)")
-
-        onGridRowsChanged?(gridRows)
-
-        if protocolVersion != requiredProtocolVersion {
-            debugLog("Version mismatch: client=\(protocolVersion) required=\(requiredProtocolVersion)")
-            send(.versionMismatch(requiredVersion: requiredProtocolVersion), to: connection)
-            connection.cancel()
-            if pendingConnection === connection {
-                pendingConnection = nil
-                pendingClientID = nil
-            }
-            if activeConnection === connection {
-                activeConnection = nil
-                activeClientID = nil
-                status = .waiting
+            guard let uuid = UUID(uuidString: id), let nonce, nonce.count == 32,
+                  !name.isEmpty, name.utf8.count <= 256 else { close(peer); return }
+            let clientID = uuid.uuidString.lowercased()
+            peer.clientID = clientID
+            peer.name = name
+            peer.rows = (2...4).contains(rows) ? rows : 2
+            peer.nonce = nonce
+            refreshPhones()
+            sendPlain(ServerMessage.pairingPending, to: peer.connection)
+            if activePeer == nil, pairingPhoneID == nil, preferredPhone == clientID,
+               TrustedDeviceStore.shared.secret(for: clientID) != nil {
+                selectPhone(peer.id)
             }
             return
         }
 
-        if TrustedDeviceStore.shared.isTrusted(clientID: clientID), !requireApprovalOnReturn.contains(clientID) {
-            TrustedDeviceStore.shared.recordConnection(clientID: clientID)
-
-            // Safely promote this connection to activeConnection
-            if let old = activeConnection, old !== connection {
-                old.cancel()
+        guard isBinary, let session = peer.session, let plain = try? session.open(data) else {
+            close(peer)
+            return
+        }
+        if pairingPhoneID == peer.id {
+            guard plain == Data("pair".utf8), let clientID = peer.clientID, let secret = peer.secret else {
+                close(peer)
+                return
             }
-            activeConnection = connection
-            activeClientID = clientID
-            if pendingConnection === connection {
-                pendingConnection = nil
-                pendingClientID = nil
-            }
-
-            send(.pairingApproved, to: connection)
-            status = .connected(deviceName: deviceName)
-            debugLog("Pairing approved for trusted device \(deviceName); sending pages")
+            if let activePeer { close(activePeer) }
+            TrustedDeviceStore.shared.trust(clientID: clientID, deviceName: peer.name, secret: secret)
+            preferredPhone = clientID
+            pairingPhoneID = nil
+            pairingCode = nil
+            activePeer = peer
+            status = .connected(deviceName: peer.name)
+            refreshPhones()
+            onGridRowsChanged?(peer.rows)
+            send(.pairingApproved)
             sendAllPages()
             handleLockStateChange(RemoteUnlockManager.shared.isLocked)
-        } else {
-            debugLog("Awaiting approval for device \(deviceName) id=\(clientID)")
-            pendingConnection = connection
-            pendingClientID = clientID
-            send(.pairingPending, to: connection)
-            status = .awaitingApproval(clientID: clientID, deviceName: deviceName)
-        }
-    }
-
-    func approvePairing(clientID: String, deviceName: String) {
-        guard case .awaitingApproval(let currentClientID, _) = status, currentClientID == clientID else { return }
-        requireApprovalOnReturn.remove(clientID)
-        debugLog("Approving pairing for \(deviceName) id=\(clientID)")
-        TrustedDeviceStore.shared.trust(clientID: clientID, deviceName: deviceName)
-
-        if let pending = pendingConnection {
-            if let old = activeConnection, old !== pending {
-                old.cancel()
-            }
-            activeConnection = pending
-            activeClientID = clientID
-            pendingConnection = nil
-            pendingClientID = nil
+            return
         }
 
-        send(.pairingApproved)
-        status = .connected(deviceName: deviceName)
-        debugLog("Sending pages after approval")
-        sendAllPages()
-        handleLockStateChange(RemoteUnlockManager.shared.isLocked)
-    }
-
-    func denyPairing() {
-        guard case .awaitingApproval = status else { return }
-        debugLog("Denying pairing and closing connection")
-        if let pending = pendingConnection {
-            send(.pairingDenied, to: pending)
-            pending.cancel()
-            pendingConnection = nil
-            pendingClientID = nil
+        guard activePeer === peer, let command = try? JSONDecoder().decode(ClientCommand.self, from: plain) else {
+            close(peer)
+            return
         }
-        if let active = activeConnection {
-            let activeName = deviceDisplayName(for: active)
-            status = .connected(deviceName: activeName)
-        } else {
-            status = .waiting
+        switch command {
+        case .triggerSlot(let pageID, let slotIndex):
+            let isLocked = RemoteUnlockManager.shared.isLocked
+            guard isLocked == (pageID == LockedPageProvider.lockedPageID) else { return }
+            let page = isLocked ? LockedPageProvider.lockedPage : pagesProvider?().first { $0.id == pageID }
+            guard let page, page.tiles.indices.contains(slotIndex), let tile = page.tiles[slotIndex] else { return }
+            actionEngine.execute(tile.tileType)
+        case .requestSync: sendAllPages()
+        case .ping: send(.pong)
+        case .hello: close(peer)
         }
     }
 
@@ -609,7 +535,7 @@ final class DeckNetworkManager: ObservableObject {
         }
         let pagesToSend = populatedPages.isEmpty && !pages.isEmpty ? [pages[0]] : populatedPages
         debugLog("Broadcasting \(pagesToSend.count) page(s) to client")
-        // Protocol v1 Android understands shortcut presentation and triggers by page ID and slot.
+        // The phone renders integration tiles as shortcuts and sends page/slot IDs.
         let phonePages = pagesToSend.map { original in
             var page = original
             page.tiles = original.tiles.map { tile in
@@ -667,40 +593,32 @@ final class DeckNetworkManager: ObservableObject {
         onAutoSwitchPage?(targetID)
     }
 
-    func send(_ message: ServerMessage, to connection: NWConnection? = nil) {
-        guard let targetConnection = connection ?? activeConnection else { return }
-        let shouldLog = debugLogging
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            // Guard against sending on a connection that is no longer ready —
-            // prevents the "nw_connection_copy_protocol_metadata on unconnected
-            // nw_connection" log spam and avoids pointless send-on-cancelled errors.
-            guard targetConnection.state == .ready else {
-                self.debugLog("Skipping send — connection not ready (state: \(targetConnection.state))")
-                return
-            }
+    func send(_ message: ServerMessage) {
+        guard let peer = activePeer, let session = peer.session else { return }
+        let connection = peer.connection
+        queue.async {
+            guard connection.state == .ready else { return }
             do {
-                let data = try JSONEncoder().encode(message)
-                if shouldLog {
-                    if let s = String(data: data, encoding: .utf8) {
-                        let safeMessage = self.redacted(jsonString: s)
-                        self.debugLog("Sending: \(safeMessage)")
-                    } else {
-                        self.debugLog("Sending message (\(data.count) bytes)")
-                    }
-                }
-                let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
-                let context = NWConnection.ContentContext(identifier: "msg-\(UUID().uuidString)", metadata: [metadata])
-                targetConnection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
-                    self.debugLog("Send completed with error: \(String(describing: error))")
-                    if let error {
-                        NSLog("MacDeck: send failed: \(error)")
-                    }
-                })
+                let data = try session.seal(JSONEncoder().encode(message))
+                Self.sendFrame(data, opcode: .binary, on: connection)
             } catch {
-                NSLog("MacDeck: failed to encode message: \(error)")
+                connection.cancel()
             }
         }
+    }
+
+    private func sendPlain(_ message: some Encodable, to connection: NWConnection) {
+        guard let data = try? JSONEncoder().encode(message) else { return }
+        queue.async { Self.sendFrame(data, opcode: .text, on: connection) }
+    }
+
+    private nonisolated static func sendFrame(_ data: Data, opcode: NWProtocolWebSocket.Opcode,
+                                               on connection: NWConnection) {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: opcode)
+        let context = NWConnection.ContentContext(identifier: UUID().uuidString, metadata: [metadata])
+        connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
+            if error != nil { connection.cancel() }
+        })
     }
 
     private var broadcastWorkItem: DispatchWorkItem?

@@ -7,7 +7,7 @@ Turn an Android phone into a control surface for your Mac or PC — one tap, sub
 
 [![Latest release](https://img.shields.io/github/v/release/master-x9/MacDeck?style=for-the-badge&label=release&color=242529)](https://github.com/master-x9/MacDeck/releases/latest)
 [![Stars](https://img.shields.io/github/stars/master-x9/MacDeck?style=for-the-badge&color=242529)](https://github.com/master-x9/MacDeck/stargazers)
-[![Support MacDeck](https://img.shields.io/badge/Support%20MacDeck-242529?style=for-the-badge&logo=razorpay&logoColor=white)](https://macdeck.fun/)
+[![Support MacDeck](https://img.shields.io/badge/Support%20MacDeck-242529?style=for-the-badge&logo=razorpay&logoColor=white)](https://razorpay.com/payment-button/pl_U4vUQoRiH5pQbQ/view)
 
 [![macOS](https://img.shields.io/badge/macOS-26.5%2B%20%C2%B7%20Apple%20silicon-000?style=flat-square&logo=apple&logoColor=white)](#requirements)
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#requirements)
@@ -44,7 +44,7 @@ A writing deck might hold your notes app, a reference site, and a music control.
 | **OBS** | Scene tiles generated from your scene list, plus record, stream, replay buffer and mic controls. |
 | **App-triggered pages** | A page can surface itself when an app comes to the foreground — e.g. the recording deck when OBS activates. macOS only. |
 
-Custom icons, including animated GIFs, can be assigned to any tile. Layouts adapt to two, three or four rows based on the phone.
+Custom icons, including animated GIFs, can be assigned to any tile. The WinDeck editor shows two rows at a time. Its slot switcher opens slots 11–20 when the phone uses more rows or those slots contain saved tiles.
 
 ## Requirements
 
@@ -103,12 +103,12 @@ Compare against the hash on the release entry before opening anything.
 
 1. Start the host on your computer and leave it running.
 2. Open the Android app and pick your computer by name from discovery.
-3. Confirm the device name in the desktop prompt and click **Allow** / **Approve**.
+3. Open **Devices** on the computer, select your phone, and enter the displayed pairing code in the Android app.
 4. In the desktop editor, create a page — name it **Everyday**.
 5. Drag **Volume Up** from the tile library onto an empty slot, then **Sync to Phone**.
 6. Tap the tile on your phone. The volume moves. Add your most-used app to the next slot.
 
-**Disconnect** ends the session and keeps the pairing; the next connection needs desktop approval again. Revoke a phone entirely under *Trusted phones* in host settings.
+Choose **Disconnect** to end the session. Select the phone from **Devices** when you want to reconnect. Use **Forget** to remove its saved pairing.
 
 ## OBS integration
 
@@ -133,8 +133,8 @@ Maintainers: see [`release/README.md`](release/README.md).
 ## Security model
 
 - **LAN only.** WebSocket on TCP `62233`, discovery via Bonjour `_macdeck._tcp`. No cloud relay, no telemetry, no account.
-- **Plaintext WebSocket.** No TLS — fine for a trusted home network, not for hostile Wi-Fi. Encrypt at the network layer if that matters to you.
-- **Explicit pairing.** Each new phone must be approved on the desktop. Trusted devices are listed and revocable.
+- **Encrypted session.** MacDeck verifies the pairing code before sending pages or accepting commands. Each connection uses fresh session keys and authenticated encryption.
+- **Phone selection.** The desktop lists nearby phones waiting to connect. Choose a phone to pair or revoke a remembered phone in Devices.
 - **Local state.** Decks, trusted phones and settings stay on the host (`AppData/Roaming/WinDeck` on Windows, Application Support on macOS).
 
 ## Architecture
@@ -219,7 +219,7 @@ Full procedure in [`release/README.md`](release/README.md): bump the Mac build n
 | Symptom | Check |
 | --- | --- |
 | Phone can't find the computer | Host running? Same subnet? Guest Wi-Fi isolates clients. Discovery is Bonjour `_macdeck._tcp` on `62233` — confirm the firewall allows it. |
-| Pairing request never resolves | Bring the host window forward. Approval happens on the desktop before pages reach the phone. |
+| Pairing request never resolves | Open **Devices** on the desktop and select your phone. MacDeck 1.3.0 requires the matching Android app. |
 | Media, brightness or shortcut tiles do nothing | Grant Accessibility (macOS) and retry. On Windows, check the process isn't running unelevated against an elevated app. |
 | Discord tiles stay empty | Discord desktop open and in English, not tray-only. macOS also needs Accessibility. |
 | OBS page blank | WebSocket server enabled in OBS, matching port and password, `Save & Reconnect` pressed. |
@@ -234,7 +234,6 @@ Still stuck? [Open an issue](https://github.com/master-x9/MacDeck/issues) with h
 - Discord support depends on Discord's UI and is fragile across client updates.
 - No TLS, no internet-facing mode, no multi-host switching mid-session.
 - Android package ID is still `com.example.macdeck` (a rename would break in-place updates, so it's deferred).
-- The repo has no license file yet — see below.
 
 ## Contributing
 
@@ -246,7 +245,7 @@ Issues and pull requests are welcome. Keep changes small and testable; a "lazy s
 
 ## License
 
-No `LICENSE` file is currently committed, so default copyright applies. Adding MIT would make reuse unambiguous — drop in a `LICENSE` file and the badge above can point at it.
+MacDeck’s source code is licensed under [GNU AGPL v3.0 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. The Gradle wrapper uses [Apache-2.0](LICENSES/Apache-2.0.txt).
 
 ## Acknowledgements
 

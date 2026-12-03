@@ -5,6 +5,8 @@ and device pairing persistence in %APPDATA%/WinDeck/.
 """
 
 import os
+import tempfile
+from threading import RLock
 import sys
 import json
 import uuid
@@ -65,7 +67,7 @@ class BrowserPageProvider:
     browser_page_id = BROWSER_PAGE_ID
 
     @classmethod
-    def get_browser_page(cls) -> DeckPage:
+    def get_browser_page(cls, tabs=None) -> DeckPage:
         actions = [
             (0, BrowserControlAction.switchTab1),
             (1, BrowserControlAction.switchTab2),
@@ -80,11 +82,13 @@ class BrowserPageProvider:
         ]
         tiles: List[Optional[DeckTile]] = [None] * 20
         for slot, act in actions:
+            tab = (tabs or [])[slot] if slot < min(5, len(tabs or [])) else {}
             tiles[slot] = DeckTile(
                 id=str(uuid.uuid5(uuid.UUID(cls.browser_page_id), str(slot))).upper(),
                 slotIndex=slot,
                 tileType=TileType(type="browserControl", action=act.value),
-                iconData=get_icon(act.value),
+                iconData=tab.get("iconData") or get_icon(act.value),
+                customLabel=tab.get("title") or act.display_name,
             )
         return DeckPage(
             id=cls.browser_page_id,
@@ -97,55 +101,68 @@ class BrowserPageProvider:
 # -----------------------------------------------------------------------------
 # Trusted Device Store
 # -----------------------------------------------------------------------------
+def write_json_atomically(path, data):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                         dir=os.path.dirname(path)) as file:
+            temporary = file.name
+            json.dump(data, file)
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 class TrustedDeviceStore:
-    """Manages pairing approval and stored trusted mobile devices."""
+    """Remember phones that have proved possession of a pairing secret."""
 
     def __init__(self, storage_dir: str):
         self.file_path = os.path.join(storage_dir, "TrustedDevices.json")
         self.devices: List[Dict[str, Any]] = []
-        self.load()
+        self.preferred = None
+        try:
+            with open(self.file_path, encoding="utf-8") as file:
+                data = json.load(file)
+            if isinstance(data, dict):
+                self.devices = [d for d in data.get("devices", []) if d.get("secret")]
+                self.preferred = data.get("preferred")
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, AttributeError):
+            logger.warning("Could not load trusted devices")
 
-    def is_trusted(self, client_id: str) -> bool:
-        return any(d.get("clientID") == client_id for d in self.devices)
+    def secret(self, client_id):
+        entry = next((d for d in self.devices if d.get("clientID") == client_id), None)
+        if not entry:
+            return None
+        try:
+            secret = bytes.fromhex(entry["secret"])
+            return secret if len(secret) == 16 else None
+        except (ValueError, TypeError):
+            return None
 
-    def trust(self, client_id: str, device_name: str):
-        self.devices = [d for d in self.devices if d.get("clientID") != client_id]
-        self.devices.append({
+    def trust(self, client_id: str, device_name: str, secret: bytes):
+        self.devices = [d for d in self.devices if d.get("clientID") != client_id] + [{
             "clientID": client_id,
             "deviceName": device_name,
             "lastConnected": datetime.now(timezone.utc).isoformat(),
-        })
+            "secret": secret.hex(),
+        }]
+        self.preferred = client_id
         self.save()
-        logger.info(f"Trusted device: {device_name} ({client_id})")
 
     def forget(self, client_id: str):
         self.devices = [d for d in self.devices if d.get("clientID") != client_id]
+        if self.preferred == client_id:
+            self.preferred = None
         self.save()
-
-    def record_connection(self, client_id: str):
-        for d in self.devices:
-            if d.get("clientID") == client_id:
-                d["lastConnected"] = datetime.now(timezone.utc).isoformat()
-                self.save()
-                break
-
-    def load(self):
-        if os.path.exists(self.file_path):
-            try:
-                with open(self.file_path, "r", encoding="utf-8") as f:
-                    self.devices = json.load(f)
-            except Exception as e:
-                logger.error(f"Error loading TrustedDevices.json: {e}")
-                self.devices = []
-        else:
-            self.devices = []
 
     def save(self):
         try:
-            with open(self.file_path, "w", encoding="utf-8") as f:
-                json.dump(self.devices, f, indent=2)
-        except Exception as e:
-            logger.error(f"Error saving TrustedDevices.json: {e}")
+            write_json_atomically(self.file_path, {"devices": self.devices, "preferred": self.preferred})
+        except OSError:
+            logger.warning("Could not save trusted devices")
 
 
 # -----------------------------------------------------------------------------
@@ -156,6 +173,7 @@ class PageStore:
 
     def __init__(self, action_engine=None, storage_dir=None):
         self.storage_dir = get_storage_dir(storage_dir)
+        self.save_lock = RLock()
         self.pages_file = os.path.join(self.storage_dir, "pages.json")
         self.settings_file = os.path.join(self.storage_dir, "settings.json")
         self.trusted_devices = TrustedDeviceStore(self.storage_dir)
@@ -167,6 +185,7 @@ class PageStore:
         self.show_browser_control_page: bool = True
 
         self.browser_active = False
+        self.browser_tabs = []
         self.running_apps = []
         self.live_pages = {}
         self.grid_rows = 2
@@ -239,7 +258,7 @@ class PageStore:
                     slotIndex=idx,
                     tileType=TileType(type="app", name=app["name"], bundleIdentifier=app["bundleIdentifier"]),
                     customLabel=app["name"][:12],
-                    iconData=get_icon("app"),
+                    iconData=app.get("iconData") or get_icon("app"),
                 )
         return DeckPage(
             id=RUNNING_APPS_PAGE_ID,
@@ -253,7 +272,7 @@ class PageStore:
         """Returns all pages: dynamic pages (if enabled) followed by user pages."""
         pages_list: List[DeckPage] = []
         if self.show_browser_control_page and self.browser_active:
-            pages_list.append(BrowserPageProvider.get_browser_page())
+            pages_list.append(BrowserPageProvider.get_browser_page(self.browser_tabs))
         if self.show_running_apps_page:
             pages_list.append(self.get_running_apps_page())
         pages_list.extend(p for p in self.live_pages.values()
@@ -387,20 +406,16 @@ class PageStore:
                 logger.error(f"Failed to load settings.json: {e}")
 
     def save(self):
-        try:
-            pages_data = [p.to_dict() for p in self.pages]
-            with open(self.pages_file, "w", encoding="utf-8") as f:
-                json.dump(pages_data, f, indent=2)
-
-            settings = {
-                "showRunningAppsPage": self.show_running_apps_page,
-                "showBrowserControlPage": self.show_browser_control_page,
-                "showOBS": self.show_obs,
-                "showDiscord": self.show_discord,
-                "obsPort": self.obs_port,
-                "selectedPageID": self.selected_page_id,
-            }
-            with open(self.settings_file, "w", encoding="utf-8") as f:
-                json.dump(settings, f, indent=2)
-        except Exception as e:
-            logger.error(f"Failed to save WinDeck state: {e}")
+        with self.save_lock:
+            try:
+                write_json_atomically(self.pages_file, [p.to_dict() for p in self.pages])
+                write_json_atomically(self.settings_file, {
+                    "showRunningAppsPage": self.show_running_apps_page,
+                    "showBrowserControlPage": self.show_browser_control_page,
+                    "showOBS": self.show_obs,
+                    "showDiscord": self.show_discord,
+                    "obsPort": self.obs_port,
+                    "selectedPageID": self.selected_page_id,
+                })
+            except OSError as error:
+                logger.error("Failed to save WinDeck state: %s", error)

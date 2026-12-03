@@ -1,0 +1,114 @@
+"""Release safety checks; no signing keys or platform tools required."""
+import hashlib
+import json
+import plistlib
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).with_name("prepare-updates.py")
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.notes = self.root / "notes.txt"
+        self.notes.write_text("Release notes")
+        self.out = self.root / "out"
+
+    def run_release(self, *arguments):
+        with patch.object(sys, "argv", [str(SCRIPT), "release-2026.11", str(self.notes),
+                                       "--out", str(self.out), *map(str, arguments)]):
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+
+    def windows_zip(self, identity="WinDeck"):
+        path = self.root / "portable.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("WinDeck.exe", "launcher")
+            archive.writestr(".portable", "")
+            archive.writestr("current/sq.version", f'<package xmlns="urn:nuspec"><metadata>'
+                             f'<id>{identity}</id><version>1.2.2</version></metadata></package>')
+        return path
+
+    def mac_app(self):
+        app = self.root / "Original.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+            SUPublicEDKey="public-key", CFBundleVersion="7", CFBundleShortVersionString="1.2.2",
+            LSMinimumSystemVersion="26.5")))
+        return app
+
+    def test_scoop_hash_version_and_tag_are_from_artifacts(self):
+        package = self.windows_zip()
+        self.run_release("--windows-zip", package)
+        result = json.loads((self.out / "MacDeck-scoop/bucket/windeck.json").read_text())
+        self.assertEqual(result["version"], "1.2.2")
+        artifact = result["architecture"]["64bit"]
+        self.assertIn("/release-2026.11/WinDeck-win-Portable.zip", artifact["url"])
+        self.assertEqual(artifact["hash"], hashlib.sha256(package.read_bytes()).hexdigest())
+        self.assertEqual(result["bin"], "WinDeck.exe")
+        self.assertEqual(result["license"], "AGPL-3.0-only")
+        self.assertNotIn("installer", result)
+
+    def test_reject_wrong_windows_identity(self):
+        with self.assertRaisesRegex(SystemExit, "identity"):
+            self.run_release("--windows-zip", self.windows_zip("AnotherApp"))
+        self.assertFalse((self.out / "MacDeck-scoop").exists())
+
+    def test_sign_and_verify_before_packaging_same_staged_app(self):
+        app = self.mac_app()
+        calls = []
+
+        def run(command, **kwargs):
+            command = list(map(str, command))
+            calls.append(command)
+            if command[0] == "ditto" and command[1] != "-c":
+                Path(command[-1]).mkdir()
+            elif command[0] == "codesign" and "--sign" in command:
+                bundled = Path(command[-1]) / "Contents/Resources/LICENSE"
+                self.assertEqual(bundled.read_bytes(), (SCRIPT.parents[1] / "LICENSE").read_bytes())
+            elif command[0] == "ditto" or command[0] == "hdiutil":
+                Path(command[-1]).write_bytes(b"packaged signed app")
+
+        with patch("subprocess.check_output", side_effect=["public-key", "signature"]), \
+                patch("subprocess.run", side_effect=run):
+            self.run_release("--app", app)
+        sign, verify, archive, dmg = calls[1:5]
+        self.assertEqual(sign[:5], ["codesign", "--force", "--deep", "--sign", "-"])
+        self.assertEqual(verify[:4], ["codesign", "--verify", "--deep", "--strict"])
+        self.assertEqual(sign[-1], verify[-1])
+        self.assertEqual(verify[-1], archive[-2])
+        self.assertEqual(str(Path(sign[-1]).parent), dmg[dmg.index("-srcfolder") + 1])
+        self.assertNotEqual(sign[-1], str(app))
+        cask = (self.out / "homebrew-macdeck/Casks/macdeck.rb").read_text()
+        self.assertIn('version "1.2.2"', cask)
+        self.assertIn('/release-2026.11/MacDeck.dmg', cask)
+        self.assertIn('MacOSVersion.new("26.5")', cask)
+        self.assertIn(hashlib.sha256((self.out / "MacDeck.dmg").read_bytes()).hexdigest(), cask)
+
+    def test_signing_failure_stops_release(self):
+        with patch("subprocess.check_output", return_value="public-key"), \
+                patch("subprocess.run", side_effect=[None, subprocess.CalledProcessError(1, "codesign")]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_release("--app", self.mac_app())
+        self.assertFalse((self.out / "MacDeck-update.zip").exists())
+        self.assertFalse((self.out / "homebrew-macdeck").exists())
+
+    def test_invalid_apk_signature_stops_release(self):
+        apk = self.root / "unsigned.apk"
+        apk.write_bytes(b"unsigned")
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "apksigner")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_release("--apk", apk)
+        self.assertFalse((self.out / "android-update.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

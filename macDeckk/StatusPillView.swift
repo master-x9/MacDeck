@@ -46,14 +46,14 @@ struct StatusPillView: View {
     private var dotColor: Color {
         switch status {
         case .disconnected: return .red
-        case .waiting, .awaitingApproval: return .orange
-        case .awaitingHello, .connected: return .green
+        case .waiting: return .orange
+        case .connected: return .green
         }
     }
 
     private var isPulsing: Bool {
         switch status {
-        case .waiting, .awaitingApproval: return true
+        case .waiting: return true
         default: return false
         }
     }
@@ -64,10 +64,6 @@ struct StatusPillView: View {
             return "Disconnected"
         case .waiting:
             return "Searching for Phone…"
-        case .awaitingHello:
-            return "Handshake…"
-        case .awaitingApproval(_, let deviceName):
-            return "Approve \(deviceName)"
         case .connected(let deviceName):
             return deviceName.isEmpty ? "Connected" : deviceName
         }

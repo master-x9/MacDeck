@@ -38,7 +38,32 @@ final class AppUpdates {
     let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main,
                              userDriver: UpdatePrompt(hostBundle: .main, delegate: nil), delegate: nil)
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
+    static let releaseNotes = """
+    • Choose a phone from Devices and pair it using an encrypted connection.
+    • Custom icons survive a restart, and sidebar previews show two rows.
+    • Start at Login keeps the connection, running apps and browser tiles live with the editor closed.
+    • OBS and Discord are labeled Beta. Support opens the donation page.
+
+    Update the Android app before pairing again.
+    """
+    private let versionKey = "MacDeckLastReleaseNotesVersion"
     private var startupError: Error?
+    var shouldShowReleaseNotes: Bool {
+        UserDefaults.standard.string(forKey: versionKey) != Self.version
+    }
+
+    private init() {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: versionKey) == nil,
+           defaults.string(forKey: "MacDeckHostUUID") == nil {
+            markReleaseNotesSeen()
+        }
+    }
+
+    func markReleaseNotesSeen() {
+        UserDefaults.standard.set(Self.version, forKey: versionKey)
+    }
+
     func start() {
         do {
             try updater.start()

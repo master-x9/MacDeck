@@ -62,7 +62,8 @@ data class HelloCommand(
     val clientID: String,
     val deviceName: String,
     val protocolVersion: Int = 1,
-    val gridRows: Int = 2
+    val gridRows: Int = 2,
+    val nonce: String = ""
 ) : ClientCommand()
 
 @Serializable
@@ -142,5 +143,6 @@ data class DiscoveredMac(
     val name: String,     // Localized computer name from TXT record (or service name fallback)
     val hostId: String,   // Persistent UUID from TXT record (empty string if not present)
     val host: String,
-    val port: Int
+    val port: Int,
+    val serviceName: String = name
 )

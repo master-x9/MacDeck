@@ -13,6 +13,8 @@ import json
 class SystemControlAction(str, Enum):
     brightnessUp = "brightnessUp"
     brightnessDown = "brightnessDown"
+    kbBrightnessUp = "kbBrightnessUp"
+    kbBrightnessDown = "kbBrightnessDown"
     playPause = "playPause"
     nextTrack = "nextTrack"
     previousTrack = "previousTrack"
@@ -33,6 +35,8 @@ class SystemControlAction(str, Enum):
         names = {
             "brightnessUp": "Bright",
             "brightnessDown": "Dim",
+            "kbBrightnessUp": "KB Bright",
+            "kbBrightnessDown": "KB Dim",
             "playPause": "Play",
             "nextTrack": "Next",
             "previousTrack": "Previous",
@@ -164,6 +168,7 @@ class DeckTile:
     id: str = field(default_factory=lambda: str(uuid.uuid4()).upper())
     customLabel: Optional[str] = None
     iconData: Optional[str] = None  # Base64 encoded PNG
+    customIcon: bool = False
 
     @property
     def label(self) -> str:
@@ -179,6 +184,8 @@ class DeckTile:
             d["customLabel"] = self.customLabel
         if self.iconData is not None:
             d["iconData"] = self.iconData
+        if self.customIcon:
+            d["customIcon"] = True
         return d
 
     @classmethod
@@ -189,6 +196,7 @@ class DeckTile:
             tileType=TileType.from_dict(data.get("tileType", {})),
             customLabel=data.get("customLabel"),
             iconData=data.get("iconData"),
+            customIcon=bool(data.get("customIcon", False)),
         )
 
 

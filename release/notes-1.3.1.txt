@@ -1,0 +1,5 @@
+Choose a phone in Devices, enter the desktop pairing code on that phone, and send commands over an encrypted connection. Android 1.3.0 or later is required. Existing phones need to pair once after upgrading.
+Custom icons stay saved after reopening. Desktop sidebar previews show two rows, and the editor displays “Made With ❤️ in India”.
+OBS and Discord have Beta options. Support opens the donation page.
+On macOS, Start at Login keeps the connection and live app and browser tiles running with the editor closed.
+WinDeck identifies the connected phone in Devices and shows when its phone service goes offline.
