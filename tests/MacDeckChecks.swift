@@ -25,6 +25,10 @@ struct MacDeckChecks {
         for name in ["RunningApps", "BrowserControl", "Discord", "OBS"] {
             UserDefaults.standard.set(false, forKey: "phonedeck.show\(name)Page")
         }
+        if CommandLine.arguments.contains("--editor-host") {
+            try await checkEditor(home)
+            return
+        }
         if CommandLine.arguments.contains("--stream-deck") {
             let bridge = StreamDeckBridge(port: UInt16(CommandLine.arguments.last!)!)
             bridge.enabled = true
@@ -639,6 +643,63 @@ struct MacDeckChecks {
             precondition((network.actionError == nil) == (scene == "Intro" || scene == "Cancelled"))
         }
         precondition(!obs.isConnected)
+    }
+
+    @MainActor
+    static func checkEditor(_ home: URL) async throws {
+        precondition(FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path == home.resolvingSymlinksInPath().path)
+        let store = PageStore()
+        let child = DeckPage(name: "Child", pageNumber: 2)
+        let link = DeckTile(slotIndex: 0, tileType: .pageLink(pageID: child.id, name: child.name), keyColor: "teal", span: "large")
+        let text = DeckTile(slotIndex: 1, tileType: .tool(DeckTool(kind: .text, target: "private text", option: "copy")), customLabel: "Copy")
+        var page = DeckPage(name: "Work", pageNumber: 1)
+        page.tiles[0] = link
+        page.tiles[1] = text
+        page.tiles[2] = DeckTile(slotIndex: 2, tileType: .shortcut(name: "MACRO|3|1048576"))
+        page.tiles[3] = DeckTile(slotIndex: 3, tileType: .systemControl(action: .unlockMac))
+        store.pages = [page, child]
+        let bridge = store.streamDeck
+        let editor = bridge.editor!
+        let network = DeckNetworkManager()
+        network.pagesProvider = { store.allPages }
+        network.openLocalPage = { store.selectedPageID = $0 }
+        network.observeIntegrations(in: store)
+        let path = home.appendingPathComponent("Library/Caches/com.jk.MacDeck/editor/keys.sock")
+        editor.start()
+        defer { bridge.stop(); store.flushPendingSave() }
+        func wait(_ condition: () -> Bool) async throws {
+            let limit = ContinuousClock.now + .seconds(6)
+            while !condition() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(15)) }
+            precondition(condition(), editor.status)
+        }
+        try await wait { bridge.pages.count == 3 }
+        let first = bridge.pages[0]
+        precondition(first.name == "Stream Deck" && first.tiles[7]?.id == link.id && first.tiles[7]?.span == nil)
+        precondition(first.tiles[7]?.keyColor == nil && store.pages[0].tiles[0]?.keyColor == "teal")
+        precondition(first.tiles[7]?.slotIndex == 7 && !bridge.isMCPPage(first.id))
+        precondition(bridge.pages[1].tiles[0]?.id == text.id && bridge.pages[2].tiles[0]?.id == text.id)
+        precondition(bridge.pages.allSatisfy { $0.pageNumber < 0 && $0.hasKeys(rows: 2) })
+        store.gridRows = 3
+        precondition(bridge.pages.count == 2 && bridge.pages[0].id == first.id && bridge.pages[0].tiles[10]?.id == text.id)
+        network.trigger(pageID: first.id, slot: 7, tileID: link.id)
+        precondition(store.selectedPageID == child.id)
+        let manager = RemoteUnlockManager.shared
+        _ = manager.perform(NSSelectorFromString("handleScreenLocked:"), with: NSNotification(name: .init("lock"), object: nil))
+        try await wait { bridge.pages.isEmpty }
+        _ = manager.perform(NSSelectorFromString("handleScreenUnlocked:"), with: NSNotification(name: .init("unlock"), object: nil))
+        try await wait { bridge.pages.count == 2 }
+        let restored = bridge.pages[0].id
+        store.pages[0].tiles[0] = DeckTile(slotIndex: 0, tileType: .systemControl(action: .mute))
+        precondition(bridge.pages[0].id == restored && bridge.pages[0].tiles[7] == nil)
+        try await wait { bridge.pages.isEmpty && bridge.editorStatus.contains("connected") }
+        try "ok".write(to: home.appendingPathComponent("removed"), atomically: true, encoding: .utf8)
+        try await wait { bridge.editorStatus.contains("Waiting") }
+        bridge.stop()
+        precondition(!FileManager.default.fileExists(atPath: path.path))
+        try "keep".write(to: path, atomically: true, encoding: .utf8)
+        editor.start()
+        let kept = try String(contentsOf: path, encoding: .utf8)
+        precondition(kept == "keep" && editor.status.contains("Can’t open"))
     }
 
     @MainActor

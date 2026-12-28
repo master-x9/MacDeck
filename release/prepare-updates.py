@@ -67,6 +67,16 @@ if args.app:
         resources = app / "Contents/Resources"
         resources.mkdir(parents=True, exist_ok=True)
         shutil.copy2(project / "LICENSE", resources / "LICENSE")
+        plugin = project / "plugins/com.jk.macdeck.sdPlugin"
+        installer = resources / "com.jk.macdeck.streamDeckPlugin"
+        with zipfile.ZipFile(installer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in ("manifest.json", "plugin.js", "inspector.js", "inspector.html",
+                         "images/action.svg", "images/key.svg", "images/plugin.png", "images/plugin@2x.png"):
+                source = plugin / name
+                if not source.resolve().is_relative_to(plugin.resolve()):
+                    raise SystemExit("Unexpected plugin content")
+                archive.write(source, f"{plugin.name}/{name}")
+        shutil.copy2(installer, args.out / installer.name)
         sparkle_license = project / "Vendor/Sparkle/LICENSE"
         if sparkle_license.exists():
             shutil.copy2(sparkle_license, resources / "Sparkle-LICENSE")

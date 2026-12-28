@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.jk.macdeck",
+  "Name": "MacDeck",
+  "Category": "MacDeck",
+  "CategoryIcon": "images/action",
+  "Author": "MacDeck",
+  "Description": "Arrange saved MacDeck keys in Stream Deck and use them on your paired Android phone.",
+  "Version": "1.0.1.0",
+  "SDKVersion": 2,
+  "Icon": "images/plugin",
+  "CodePath": "plugin.js",
+  "Nodejs": {
+    "Version": "24"
+  },
+  "Software": {
+    "MinimumVersion": "7.6"
+  },
+  "OS": [
+    {
+      "Platform": "mac",
+      "MinimumVersion": "26.5"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.jk.macdeck.phone",
+      "Name": "MacDeck Key",
+      "Icon": "images/action",
+      "Tooltip": "Choose a saved MacDeck key and tap it on the phone’s Stream Deck page.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "inspector.html",
+      "States": [
+        {
+          "Image": "images/key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    }
+  ]
+}

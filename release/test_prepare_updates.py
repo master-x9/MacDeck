@@ -76,6 +76,14 @@ class ReleaseTests(unittest.TestCase):
             elif command[0] == "codesign" and "--sign" in command:
                 bundled = Path(command[-1]) / "Contents/Resources/LICENSE"
                 self.assertEqual(bundled.read_bytes(), (SCRIPT.parents[1] / "LICENSE").read_bytes())
+                installer = bundled.with_name("com.jk.macdeck.streamDeckPlugin")
+                self.assertEqual(installer.read_bytes(), (self.out / installer.name).read_bytes())
+                with zipfile.ZipFile(installer) as archive:
+                    plugin = SCRIPT.parents[1] / "plugins/com.jk.macdeck.sdPlugin"
+                    self.assertEqual(set(archive.namelist()), {p.relative_to(plugin.parent).as_posix()
+                        for p in plugin.rglob("*") if p.is_file() and not p.name.startswith(".")})
+                    for name in archive.namelist():
+                        self.assertEqual(archive.read(name), (plugin.parent / name).read_bytes())
             elif command[0] == "ditto" or command[0] == "hdiutil":
                 Path(command[-1]).write_bytes(b"packaged signed app")
 

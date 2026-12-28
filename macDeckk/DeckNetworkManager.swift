@@ -702,7 +702,7 @@ final class DeckNetworkManager: ObservableObject {
             return
         }
         actionError = nil
-        if let streamDeck, streamDeck.pages.contains(where: { $0.id == pageID }) {
+        if let streamDeck, streamDeck.isMCPPage(pageID) {
             Task { [weak peer = activePeer] in
                 guard !fromPhone || (peer != nil && activePeer === peer) else { return }
                 do { try await streamDeck.press(key.id) }

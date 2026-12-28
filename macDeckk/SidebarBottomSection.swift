@@ -355,6 +355,7 @@ struct SidebarBottomSection: View {
 
 private struct StreamDeckSettings: View {
     @ObservedObject var bridge: StreamDeckBridge
+    @State private var installFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -367,11 +368,32 @@ private struct StreamDeckSettings: View {
             }
             .font(.system(size: 12))
             if bridge.enabled {
-                Text(bridge.status).font(.callout.weight(.medium))
-                Text("In Stream Deck → Preferences → AI, turn on HTTP (port 29001) and MCP Deck. If the switch is dimmed, connect a compatible device or Stream Deck Mobile Pro to unlock Virtual Stream Deck.")
+                Text(bridge.editorStatus).font(.callout.weight(.medium))
+                if bridge.editor?.connected == false,
+                   let installer = Bundle.main.url(forResource: "com.jk.macdeck", withExtension: "streamDeckPlugin") {
+                    Button("Install MacDeck Key…") {
+                        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.elgato.StreamDeck") else {
+                            installFailed = true
+                            return
+                        }
+                        NSWorkspace.shared.open([installer], withApplicationAt: app, configuration: .init()) { _, error in
+                            Task { @MainActor in installFailed = error != nil }
+                        }
+                    }.controlSize(.small)
+                    if installFailed {
+                        Link("Get Stream Deck for Mac", destination: URL(string: "https://www.elgato.com/downloads")!)
+                    }
+                }
+                Text("In Stream Deck, drag MacDeck Key onto the grid and choose a saved key. Tap the dots on your phone to open Stream Deck.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Link("Elgato setup guide", destination: URL(string: "https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/")!)
-                    .font(.caption)
+                DisclosureGroup("Optional MCP Deck") {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(bridge.status)
+                        Text("For other Elgato actions, enable HTTP on port 29001 and MCP Deck in Stream Deck 8 → Preferences → AI. Elgato may require a compatible device or Mobile Pro for MCP Deck.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Link("Elgato setup guide", destination: URL(string: "https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/")!)
+                    }
+                }.font(.caption)
             }
         }
     }

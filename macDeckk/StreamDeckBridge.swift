@@ -1,10 +1,11 @@
 import Foundation
 import Combine
 
-/// Stream Deck 8 exposes only actions placed on its MCP Deck for execution.
+/// Saved keys arranged in the editor and Elgato's optional executable MCP Deck.
 @MainActor
 final class StreamDeckBridge: ObservableObject {
     @Published private(set) var pages: [DeckPage] = []
+    @Published private(set) var editorStatus = ""
     @Published private(set) var status = ""
     @Published var enabled = UserDefaults.standard.bool(forKey: "macdeck.streamDeck") {
         didSet {
@@ -18,15 +19,36 @@ final class StreamDeckBridge: ObservableObject {
     private var poll: Task<Void, Never>?
     private var connection: StreamDeckConnection?
     private var targets: [UUID: String] = [:]
+    private var mcpPages: [DeckPage] = []
+    let editor: StreamDeckEditor?
 
-    init(port: UInt16 = 29001) {
+    init(port: UInt16 = 29001, editor: StreamDeckEditor? = nil) {
         endpoint = URL(string: "http://127.0.0.1:\(port)/mcp")!
+        self.editor = editor
+        editor?.onChange = { [weak self] in self?.publishPages() }
         if enabled { updateConnection() }
+    }
+
+    func isMCPPage(_ id: UUID) -> Bool { mcpPages.contains { $0.id == id } }
+
+    private func publishPages() {
+        if let editor, editorStatus != editor.status { editorStatus = editor.status }
+        var next = editor?.pages ?? []
+        if next.isEmpty {
+            next = mcpPages
+        } else {
+            for var page in mcpPages {
+                page.name = page.name.replacingOccurrences(of: "Stream Deck", with: "MCP Deck")
+                next.append(page)
+            }
+        }
+        if pages != next { pages = next }
     }
 
     private func updateConnection() {
         stop()
         guard enabled else { return }
+        editor?.start()
         status = "Connecting…"
         poll = Task { [weak self] in
             while !Task.isCancelled, self != nil {
@@ -41,12 +63,14 @@ final class StreamDeckBridge: ObservableObject {
         poll = nil
         connection?.close()
         connection = nil
+        editor?.stop()
         clearKeys()
     }
 
     private func clearKeys() {
         targets.removeAll()
-        if !pages.isEmpty { pages = [] }
+        mcpPages = []
+        publishPages()
     }
 
     func refresh() async {
@@ -61,7 +85,7 @@ final class StreamDeckBridge: ObservableObject {
             for (index, item) in list.enumerated() {
                 let slot = index % 10
                 let number = index / 10
-                let old = pages.indices.contains(number) ? pages[number] : nil
+                let old = mcpPages.indices.contains(number) ? mcpPages[number] : nil
                 if slot == 0 {
                     let name = number == 0 ? "Stream Deck" : "Stream Deck \(number + 1)"
                     next.append(DeckPage(id: old?.id ?? UUID(), name: name, pageNumber: -10 - number))
@@ -77,7 +101,8 @@ final class StreamDeckBridge: ObservableObject {
                 next[number].tiles[slot] = key
             }
             targets = actions
-            if pages != next { pages = next }
+            mcpPages = next
+            publishPages()
             let text = list.isEmpty ? "Connected · Add keys to MCP Deck." : "Connected · \(list.count) \(list.count == 1 ? "key" : "keys")"
             if status != text { status = text }
         } catch is StreamDeckConnection.NoDeck {

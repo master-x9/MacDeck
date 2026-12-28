@@ -1,6 +1,8 @@
 The Mac editor is back in charcoal and pink. Window keys show their positions, Desktop toggles Show Desktop, and recorded shortcuts include held modifiers. Record older keys again if they lost a modifier. System Stats now shows recent activity and memory used and left.
 
-Elgato actions require Virtual Stream Deck access through a compatible device or Stream Deck Mobile Pro. Turn on MCP Deck and HTTP in Stream Deck 8 preferences under AI, add actions to MCP Deck, then enable Stream Deck in MacDeck Settings. Other local clients can also edit profiles while HTTP is on.
+On Mac, install the MacDeck Key plugin in Stream Deck and enable Stream Deck in MacDeck Settings. Drag MacDeck Key onto the grid, choose a saved key and tap the page dots on Android. No hardware or Mobile Pro is needed for these keys.
+
+Other Elgato actions still require an eligible MCP Deck. For that option, enable MCP Deck and HTTP in Stream Deck 8 preferences under AI. Other local clients can also edit profiles while HTTP is on.
 
 Edit a page on your computer without switching the phone. New pages join the phone menu when you add a visible key. Choose Show on Phone to switch to the page you’re editing.
 

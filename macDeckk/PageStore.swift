@@ -21,7 +21,7 @@ final class PageStore: ObservableObject {
     let browserMonitor = BrowserMonitor()
     let obsMonitor = OBSControlManager.shared
     let discordMonitor = DiscordControlManager.shared
-    let streamDeck = StreamDeckBridge()
+    let streamDeck = StreamDeckBridge(editor: StreamDeckEditor())
     private var cancellables = Set<AnyCancellable>()
 
     @Published var pages: [DeckPage] {
@@ -233,6 +233,10 @@ final class PageStore: ObservableObject {
             .store(in: &cancellables)
 
         DiscordCalls.shared.enabled = showDiscordPage
+        Publishers.CombineLatest3($pages, $gridRows.removeDuplicates(), RemoteUnlockManager.shared.$isLocked.removeDuplicates())
+            .sink { [weak streamDeck] pages, rows, locked in
+                streamDeck?.editor?.update(locked ? [] : pages, rows: rows)
+            }.store(in: &cancellables)
         streamDeck.$pages.dropFirst().sink { [weak self] pages in
             guard let self else { return }
             if self.streamDeck.pages.contains(where: { $0.id == self.selectedPageID }),

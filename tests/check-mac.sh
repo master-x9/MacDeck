@@ -14,3 +14,6 @@ export CFFIXED_USER_HOME="$scratch" HOME="$scratch"
 if [[ " $* " == *" --transport "* ]]; then
     PYTHONPATH="$PWD/windows:$PWD/windows/tests" "${PYTHON:-python3}" -B tests/mac-loopback.py "$scratch"
 fi
+if [[ " $* " == *" --editor "* ]]; then
+    "${PYTHON:-python3}" -B tests/check-editor.py "$scratch/check"
+fi

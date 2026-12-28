@@ -37,3 +37,13 @@ The host fills keys from left to right. A 10-key phone shows the first 10 action
 The validator rejects unknown fields and action kinds. Scripts, local executable paths, arbitrary keystrokes, pointer input, unlock operations, access tokens and Home Assistant endpoints are outside this format. Configure personal actions in **Tools** after installation. Never put a secret in a pack, including in its website URLs.
 
 The six built-in examples share the [catalog](../macDeckk/DeckCatalog.json). Copy a single object from that array if you want a larger starting point.
+
+## Stream Deck for macOS
+
+[MacDeck Key](com.jk.macdeck.sdPlugin) is a separate Elgato action for Stream Deck 7.6 or later on a Mac that runs MacDeck. Stream Deck supplies its Node.js runtime. Use Node.js 24 for local tests. From the repository root, with the Mac build dependencies and the Python transport test environment available, run
+
+    tests/check-mac.sh --editor --transport
+    npx --yes --package @elgato/cli@1.10.8 streamdeck pack plugins/com.jk.macdeck.sdPlugin -o build
+    open build/com.jk.macdeck.streamDeckPlugin
+
+Follow the [phone setup instructions](../README.md#arrange-macdeck-keys-in-stream-deck-on-mac). Stream Deck stores only the saved key ID in the plugin’s per-key settings. No server port, access token, action script or custom driver is required. A key shows **Choose key** until assigned, **Offline** when MacDeck is disconnected and **Reassign** when the saved key is unavailable.

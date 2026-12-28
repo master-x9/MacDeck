@@ -43,7 +43,7 @@ final class AppUpdates {
     • Record shortcuts with held modifiers. Record any older shortcuts that lost their modifiers again.
     • Desktop toggles Show Desktop. Window keys show the part of the screen they fill.
     • System Stats shows live graphs and how much memory is used and left.
-    • With Virtual Stream Deck access, connect Stream Deck 8 in Settings to use MCP Deck actions.
+    • Arrange saved keys with the MacDeck Key plugin in Stream Deck, then tap them on Android. MCP Deck is optional.
     • Tap the dots on Android for pages and settings. Turn off Show key names for icons only.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"

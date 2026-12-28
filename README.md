@@ -75,7 +75,17 @@ On Mac, enable **Privacy & Security → Accessibility** for simulated input and 
 
 In **Edit → Shortcuts**, click the recorder and press the full key combination, then choose **Assign to Slot**. Re-record older keys if a modifier was missing. Grant MacDeck Accessibility access for shortcuts. A phone tap sends the shortcut to the active app, or to the app you last used if MacDeck is in front. **Desktop** toggles macOS Show Desktop. When working in another full-screen app, keep MacDeck in a regular window with Accessibility access. Tap **Desktop** once to reveal the desktop and again to return to the full-screen app. Switching to a different app cancels that return.
 
-### Use Elgato actions on Mac
+### Arrange MacDeck keys in Stream Deck on Mac
+
+**MacDeck Key** works with the Stream Deck desktop editor and a paired Android phone, including when the editor has no connected hardware. It needs neither Mobile Pro nor the HTTP server. Keep Stream Deck and MacDeck running on the same Mac.
+
+1. In MacDeck **Settings**, enable **Stream Deck** and choose **Install MacDeck Key…**. You can also open **com.jk.macdeck.streamDeckPlugin** in Stream Deck. See [building the plugin](plugins/README.md#stream-deck-for-macos) if you have the source.
+2. In Stream Deck, choose a profile. From **Actions → MacDeck**, drag **MacDeck Key** onto an empty slot. Select a saved MacDeck key under **Phone key**. Give keys recognizable names in MacDeck to make them easy to find.
+3. On Android, tap the page dots and choose **Stream Deck**. The page follows the visible editor layout without taking you away from a different phone page. Extra rows or columns continue on additional pages. Only assigned MacDeck keys appear.
+
+Moving a saved key preserves its link. Replacing or removing it in MacDeck can require choosing the key again. The plugin receives names, positions, key IDs and rendered thumbnails of placed keys through a local socket. It sends the layout back to MacDeck. Taps run on the host through the existing paired connection. The plugin does not register a physical device. Close Stream Deck or turn off the integration to remove its live pages without changing saved decks.
+
+### Other Elgato actions through MCP Deck
 
 Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/articles/35492041288337-Elgato-Stream-Deck-How-to-Add-and-Remove-a-Virtual-Device-Virtual-Stream-Deck). If **Enable MCP Deck** is dimmed, connect a supported device or Stream Deck Mobile Pro. The MacDeck phone app itself does not register as USB hardware.
 
@@ -83,7 +93,7 @@ Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/ar
 2. Select **MCP Deck** in Stream Deck and add the actions you want paired phones to run. Give each key a short title.
 3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Select a page from the phone’s dots or use **Show on Phone**.
 
-Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, ten per page, up to 32. Empty pages stay hidden. To remove the live pages, turn off the integration in MacDeck. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
+Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, ten per page, up to 32. The page is called **MCP Deck** when both integrations have keys. Empty pages stay hidden. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
 
 ### Size, gestures and backup
 
