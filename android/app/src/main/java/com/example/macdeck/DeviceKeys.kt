@@ -102,6 +102,8 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
                 val composite = if (cover != null && coverTransform != null) {
                     val saved = canvas.nativeCanvas.saveLayerAlpha(0f, 0f, size.width, size.height, (255 * panel.brightness).toInt())
                     canvas.nativeCanvas.drawBitmap(cover, coverTransform, paint)
+                    // Cover the low-resolution glyph and keep the white vector legible on light artwork.
+                    drawCircle(Color(0xEE080808), radius = size.minDimension * .31f)
                     saved
                 } else null
                 canvas.nativeCanvas.drawBitmap(bitmap, transform, paint)

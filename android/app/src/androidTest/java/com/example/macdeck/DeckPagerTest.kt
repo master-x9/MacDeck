@@ -10,6 +10,7 @@ import android.util.Base64
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -489,6 +490,24 @@ class DeckPagerTest {
         assertNull(panel.faces[0].value)
         panel.applyArtwork(overlay(pause))
         assertEquals(Color.RED, panel.faces[0].value?.bitmap?.getPixel(0, 0))
+    }
+
+    @Test fun playbackGlyphKeepsContrastOnAWhiteCover() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val cover = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val glyph = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        Canvas(glyph).drawCircle(72f, 72f, 16f, Paint().apply { color = Color.WHITE })
+        panel.tiles[0].value = cover
+        panel.faces[0].value = DeckDisplay.Face(glyph, null, 12, "bottom", "#ffffff", true)
+        compose.setContent { DeviceKey(panel, 0, true, true, androidx.compose.ui.Modifier) }
+        val pixels = compose.onNodeWithContentDescription("Stream Deck key 1").captureToImage().toPixelMap()
+        val y = pixels.height / 2
+        val x = pixels.width / 2
+        val side = minOf(pixels.width, pixels.height)
+        assertTrue(pixels[x, y].red > .9f)
+        assertTrue(pixels[x + side / 5, y].red < .2f)
+        assertTrue(pixels[x + side * 2 / 5, y].red > .9f)
     }
 
     @Test fun liveKeyScalingKeepsOrientationAndDoesNotOverwriteAnEarlierFrame() {
