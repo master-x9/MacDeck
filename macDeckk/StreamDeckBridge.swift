@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 /// Saved keys arranged in the editor and Elgato's optional executable MCP Deck.
 @MainActor
@@ -121,6 +122,20 @@ final class StreamDeckBridge: ObservableObject {
         }
     }
 
+    func artwork(clientID: String, rows: Int, slots: Int) async -> [StreamDeckArtwork] {
+        guard enabled, let client = connection, (1...0x7fff).contains(slots), !RemoteUnlockManager.shared.isLocked else { return [] }
+        // Match Android's UUID.nameUUIDFromBytes prefix. This is only the keypad name.
+        let suffix = Insecure.MD5.hash(data: Data(clientID.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
+        let product = rows == 2 ? "154/MN" : "185/MC"
+        guard let panel = try? await client.visiblePanel(ending: "[4057/\(product)\(suffix)]"),
+              connection === client, !Task.isCancelled else { return [] }
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.elgato.StreamDeck/ProfilesV3")
+        return await Task.detached(priority: .userInitiated) {
+            panel.artwork(root: root, rows: rows, slots: slots)
+        }.value
+    }
+
     func press(_ key: UUID) async throws {
         guard enabled, !RemoteUnlockManager.shared.isLocked, let client = connection,
               let id = targets[key] else { throw DeckError("Stream Deck key unavailable.") }
@@ -180,6 +195,24 @@ private final class StreamDeckConnection {
                 .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }.first { !$0.isEmpty }
             return (id, String((title ?? "Action").prefix(48)))
         }
+    }
+
+    func visiblePanel(ending: String) async throws -> StreamDeckPanel? {
+        guard generation != nil else { return nil }
+        let result = try await tool("device_list", [:])
+        guard let devices = result["devices"] as? [[String: Any]],
+              let device = devices.compactMap({ $0["id"] as? String }).first(where: { $0.hasSuffix(ending) }) else { return nil }
+        let layer = try await tool("layer_get_visible", ["device_id": device])
+        guard let id = layer["id"] as? String, let layerID = UUID(uuidString: id),
+              let keys = layer["actions"] as? [[String: Any]], keys.count <= 32 else { return nil }
+        let actions: [StreamDeckPanel.Key] = keys.compactMap {
+            guard $0["controller"] as? String == "Keypad", $0["plugin_missing"] as? Bool != true,
+                  let value = $0["id"] as? String, let action = UUID(uuidString: value),
+                  let column = $0["col"] as? Int, let row = $0["row"] as? Int,
+                  let state = $0["current_state"] as? Int else { return nil }
+            return .init(id: action, column: column, row: row, state: state)
+        }
+        return StreamDeckPanel(device: device, id: layerID, keys: actions)
     }
 
     func press(_ id: String) async throws {

@@ -165,7 +165,7 @@ data class TriggerSlotCommand(
 
 @Serializable
 @SerialName("PAGE_VISIBLE")
-data class PageVisibleCommand(val pageID: String?) : ClientCommand()
+data class PageVisibleCommand(val pageID: String?, val artwork: Long? = null, val slots: Int? = null) : ClientCommand()
 
 @Serializable
 data class KeyInput(val kind: String, val dx: Int, val dy: Int) {
@@ -211,6 +211,17 @@ data class VersionMismatch(
 @Serializable
 @SerialName("pong")
 class PongMessage : ServerMessage()
+
+@Serializable
+data class StreamDeckArtwork(
+    val slot: Int, val image: String, val title: String? = null, val fontSize: Int = 11,
+    val alignment: String = "bottom", val color: String = "#ffffff", val overlay: Boolean = false,
+    val meter: Boolean = false
+)
+
+@Serializable
+@SerialName("keyArtwork")
+data class KeyArtwork(val revision: Long, val keys: List<StreamDeckArtwork>) : ServerMessage()
 
 @Serializable
 @SerialName("error")

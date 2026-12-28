@@ -83,6 +83,32 @@ On Mac, enable **Privacy & Security → Accessibility** for simulated input and 
 
 In **Edit → Shortcuts**, click the recorder and press the full key combination, then choose **Assign to Slot**. Re-record older keys if a modifier was missing. Grant MacDeck Accessibility access for shortcuts. A phone tap sends the shortcut to the active app, or to the app you last used if MacDeck is in front. **Desktop** toggles macOS Show Desktop. When working in another full-screen app, keep MacDeck in a regular window with Accessibility access. Tap **Desktop** once to reveal the desktop and again to return to the full-screen app. Switching to a different app cancels that return.
 
+### Use Android as a Stream Deck network device
+
+Pair Android with MacDeck on your computer first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
+
+1. On the phone, tap the page name or dots, open **Settings**, choose **Neo** or **Classic**, enable **Stream Deck device** and tap **Save**.
+2. Keep MacDeck open on the phone. In Stream Deck, open the device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery stalls, enter the phone IP shown in MacDeck Settings.
+3. Select the connected device in the editor and drag an action to a key. On the phone, tap **Elgato** at the bottom right to use it. Tap **MacDeck** to return to the page you left. The phone remembers your choice. Both views share one connection and the switch uses no key slots.
+
+The switch appears when **Stream Deck device** is on and a saved MacDeck page is available. Choose any profile in Stream Deck. Both views use square keys. The **MacDeck** button also works while the editor is reconnecting.
+
+For sharper plugin icons on macOS, enable **Stream Deck** in MacDeck Settings and **MCP Deck** and **HTTP** under Stream Deck 8 → Preferences → AI. Enabling HTTP lets other local clients read and edit your profiles. MacDeck reads artwork for the visible keys from your local profiles and installed plugins, then sends it over the paired connection.
+
+- Discord, Spotify and other supported keys can use original vectors rendered at 448 × 448 or larger PNGs. The phone checks each image against the live key before using it. **Show key names** can hide titles drawn by MacDeck. Labels baked into images stay visible.
+- For Native Hardware Monitor’s default CPU and RAM area charts, the phone redraws the live trace and percentage when it can verify the reading against the graph.
+- With HTTP off, or when an image or reading cannot be matched, the phone displays the live 72 × 72 or 96 × 96 key from Stream Deck. That includes changing album artwork and queue text.
+
+| Android layout | Device in Stream Deck | Controls |
+| --- | --- | --- |
+| Classic · 5 × 3 | Stream Deck Module 15 | 15 keys |
+| Neo · 4 × 2 | Stream Deck Neo | 8 keys, infobar and two page buttons |
+| 5 × 4 | MacDeck only | 20 keys |
+
+Changing layouts keeps a separate Stream Deck profile for each model. Only the selected model connects. The editor may retain the other as offline. Elgato uses the same device type for both Neo colors.
+
+Use a trusted private Wi-Fi network. MacDeck limits the device ports to the paired computer’s IPv4 address. The [network dock](https://help.elgato.com/hc/en-us/articles/48368666101905-Elgato-Network-Dock-for-Stream-Deck-Setup-Guide) protocol carries key images and key events in plaintext. Leaving the phone app, locking the host or turning off **Stream Deck device** in Settings closes the ports. If your router blocks multicast, pair by IP or connect your computer to the phone’s hotspot. The protocol reference is [DeckBridge](https://github.com/lukasMega/DeckBridge). This independent implementation was tested with Stream Deck 8 on macOS and can be affected by desktop updates.
+
 ### Arrange MacDeck keys in Stream Deck on Mac
 
 **MacDeck Key** works with the Stream Deck desktop editor and a paired Android phone, including when the editor has no connected hardware. It needs neither Mobile Pro nor the HTTP server. Keep Stream Deck and MacDeck running on the same Mac.
@@ -93,7 +119,7 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 
 Moving a saved key preserves its link. Replacing or removing it in MacDeck can require choosing the key again. The plugin receives names, positions, key IDs and rendered thumbnails of placed keys through a local socket. It sends the layout back to MacDeck. Taps run on the host through the existing paired connection. The plugin does not register a physical device. Close Stream Deck or turn off the integration to remove its live pages without changing saved decks.
 
-### Other Elgato actions through MCP Deck
+### Optional MCP Deck integration
 
 Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/articles/35492041288337-Elgato-Stream-Deck-How-to-Add-and-Remove-a-Virtual-Device-Virtual-Stream-Deck). If **Enable MCP Deck** is dimmed, connect a supported device or Stream Deck Mobile Pro. The MacDeck phone app itself does not register as USB hardware.
 
@@ -326,7 +352,7 @@ Issues and pull requests are welcome. Keep changes small and testable; a "lazy s
 
 ## License
 
-MacDeck’s source code is licensed under [GNU AGPL v3.0 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. The Gradle wrapper uses [Apache-2.0](LICENSES/Apache-2.0.txt).
+MacDeck’s source code is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). The Gradle wrapper and JmDNS use [Apache-2.0](LICENSES/Apache-2.0.txt). The Android app includes notices for [DeckBridge](android/app/src/main/assets/DeckBridge-LICENSE.txt) and [SLF4J](android/app/src/main/assets/SLF4J-LICENSE.txt). Release source archives are available with the [GitHub releases](https://github.com/master-x9/MacDeck/releases).
 
 ## Acknowledgements
 

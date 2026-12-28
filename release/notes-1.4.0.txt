@@ -2,9 +2,11 @@ The Mac editor is back in charcoal and pink. Window keys show their positions, D
 
 In Android Settings, choose Neo for eight keys in a 4 × 2 grid with a page strip and arrows, or Classic for 15 keys in a 5 × 3 grid. Neo keeps keys 9 and 10 on a second screen. To edit them on the computer, select Classic. The 20-key layout remains available.
 
-On Mac, install the MacDeck Key plugin in Stream Deck and enable Stream Deck in MacDeck Settings. Drag MacDeck Key onto the grid, choose a saved key and tap the page name or dots on Android. No hardware or Mobile Pro is needed for these keys.
+To use your phone as a Stream Deck, enable Stream Deck device in Android Settings and save. In Stream Deck 8, choose Add Network Device, select MacDeck and pair. Classic appears as Stream Deck Module 15 and Neo as Stream Deck Neo. Both accept actions directly from the editor. Keep the phone app open on trusted Wi-Fi. Device images and key events use the unencrypted network dock protocol.
 
-Other Elgato actions still require an eligible MCP Deck. For that option, enable MCP Deck and HTTP in Stream Deck 8 preferences under AI. Other local clients can also edit profiles while HTTP is on.
+Tap Elgato in the lower right to use your current Stream Deck profile. Tap MacDeck to return to the page you left. The phone remembers your choice and leaves all keys free. Both views use square keys. Discord and Spotify can use vector icons installed with their plugins on Mac. Native Hardware Monitor’s CPU and RAM area charts get sharper traces and percentages when the phone can verify the reading. Other keys keep their live images.
+
+On Mac, enable Stream Deck in MacDeck Settings and MCP Deck and HTTP in Stream Deck 8 for sharper original key images and titles when available. Other local clients can also edit profiles while HTTP is on. Live images still work without HTTP. To arrange saved MacDeck keys inside Stream Deck, install the optional MacDeck Key plugin.
 
 Edit a page on your computer without switching the phone. New pages join the phone menu when you add a visible key. Choose Show on Phone to switch to the page you’re editing.
 

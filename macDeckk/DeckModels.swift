@@ -499,9 +499,21 @@ nonisolated struct DeckPage: Identifiable, Codable, Hashable, Sendable {
 
 // MARK: - Wire protocol (Mac <-> Phone JSON payloads)
 
+nonisolated struct StreamDeckArtwork: Codable, Sendable {
+    let slot: Int
+    let image: Data
+    let title: String?
+    let fontSize: Int
+    let alignment: String
+    let color: String
+    var overlay: Bool? = nil
+    var meter: Bool? = nil
+}
+
 /// Messages the Mac host sends down to the phone client.
 nonisolated enum ServerMessage: Codable, Sendable {
     case pageSync([DeckPage], partial: Bool = false)
+    case keyArtwork(Int64, [StreamDeckArtwork])
     case switchToPage(pageID: UUID)
     case pong
     case error(message: String)
@@ -511,7 +523,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
     case versionMismatch(requiredVersion: Int)
     case lockStateChanged(isLocked: Bool)
 
-    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, message, requiredVersion, isLocked, partial, reportsPage }
+    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, message, requiredVersion, isLocked, partial, reportsPage, revision, keys }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -519,6 +531,8 @@ nonisolated enum ServerMessage: Codable, Sendable {
         let type = rawType.uppercased()
 
         switch type {
+        case "KEYARTWORK":
+            self = .keyArtwork(try c.decode(Int64.self, forKey: .revision), try c.decode([StreamDeckArtwork].self, forKey: .keys))
         case "PAGE_SYNC", "PAGESYNC":
             let pages = try c.decode([DeckPage].self, forKey: c.contains(.page) ? .page : .pages)
             self = .pageSync(pages, partial: try c.decodeIfPresent(Bool.self, forKey: .partial) ?? false)
@@ -557,6 +571,10 @@ nonisolated enum ServerMessage: Codable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .keyArtwork(let revision, let keys):
+            try c.encode("keyArtwork", forKey: .type)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(keys, forKey: .keys)
         case .pageSync(let pages, let partial):
             // Encode once, under "page" — the key the phone clients actually
             // read (non-optional field, no fallback). Writing an identical
@@ -594,7 +612,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
 /// Messages the phone client sends up to the Mac host.
 nonisolated enum ClientCommand: Codable {
     case triggerSlot(pageID: UUID, slotIndex: Int, tileID: UUID? = nil)
-    case pageVisible(UUID?)
+    case pageVisible(UUID?, artwork: Int64? = nil, slots: Int? = nil)
     case keyInput(pageID: UUID, slotIndex: Int, tileID: UUID, input: KeyInput)
     case setLevel(pageID: UUID, slotIndex: Int, tileID: UUID, value: Int)
     case requestSync
@@ -602,7 +620,7 @@ nonisolated enum ClientCommand: Codable {
     case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?,
                supportsIconReuse: Bool = false, reportsPage: Bool = false)
 
-    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage }
+    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, artwork, slots }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -614,7 +632,10 @@ nonisolated enum ClientCommand: Codable {
                 slotIndex: try c.decode(Int.self, forKey: .slotIndex),
                 tileID: try c.decodeIfPresent(UUID.self, forKey: .tileID)
             )
-        case "PAGE_VISIBLE": self = .pageVisible(try c.decodeIfPresent(UUID.self, forKey: .pageID))
+        case "PAGE_VISIBLE":
+            self = .pageVisible(try c.decodeIfPresent(UUID.self, forKey: .pageID),
+                                artwork: try c.decodeIfPresent(Int64.self, forKey: .artwork),
+                                slots: try c.decodeIfPresent(Int.self, forKey: .slots))
         case "KEY_INPUT":
             self = .keyInput(pageID: try c.decode(UUID.self, forKey: .pageID),
                              slotIndex: try c.decode(Int.self, forKey: .slotIndex),
@@ -654,9 +675,11 @@ nonisolated enum ClientCommand: Codable {
             try c.encode(pageID, forKey: .pageID)
             try c.encode(slotIndex, forKey: .slotIndex)
             try c.encodeIfPresent(tileID, forKey: .tileID)
-        case .pageVisible(let id):
+        case .pageVisible(let id, let artwork, let slots):
             try c.encode("PAGE_VISIBLE", forKey: .command)
             try c.encode(id, forKey: .pageID)
+            try c.encodeIfPresent(artwork, forKey: .artwork)
+            try c.encodeIfPresent(slots, forKey: .slots)
         case .keyInput(let pageID, let slot, let id, let input):
             try c.encode("KEY_INPUT", forKey: .command)
             try c.encode(pageID, forKey: .pageID)

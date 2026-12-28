@@ -1,6 +1,12 @@
 package com.example.macdeck
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
+import android.util.Base64
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -12,6 +18,7 @@ import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.runner.RunWith
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class DeckPagerTest {
@@ -23,9 +30,15 @@ class DeckPagerTest {
     private val state = mutableStateOf(AppUiState.Paired(listOf(page)))
     private val rows = mutableStateOf(2)
     private val presses = mutableListOf<String>()
-    private val seen = mutableListOf<String>()
+    private val seen = mutableListOf<String?>()
     private val levels = mutableListOf<Int>()
     private val inputs = mutableListOf<KeyInput>()
+
+    private fun squareKey(node: SemanticsNodeInteraction) {
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.width > 0)
+        assertEquals(bounds.width, bounds.height, 1f)
+    }
 
     private fun currentPage(name: String) {
         val pages = state.value.pages.screens(rows.value)
@@ -212,11 +225,14 @@ class DeckPagerTest {
         var saved: Pair<String, Int>? = null
         var allowPortrait = false
         var showNames = true
-        compose.setContent { SettingsDialog("My phone", 2, false, true, {}, { name, count, portrait, names ->
+        var device = false
+        compose.setContent { SettingsDialog("My phone", 2, false, true, {}, { name, count, portrait, names, enabled ->
+            device = enabled
             saved = name to count
             allowPortrait = portrait
             showNames = names
         }, {}, {}, {}) }
+        compose.onNodeWithText("Stream Deck device").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithText("Allow portrait").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithText("Allow portrait").assertIsOn()
         compose.onNodeWithText("Show key names").performScrollTo().assertIsOn().performClick()
@@ -224,7 +240,7 @@ class DeckPagerTest {
         compose.onNodeWithText("20").performScrollTo().performClick()
         compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait); assertTrue(showNames) }
         compose.onNodeWithText("Save").performClick()
-        compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait); assertFalse(showNames) }
+        compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait); assertFalse(showNames); assertTrue(device) }
     }
 
     @Test fun aHostSwitchCanReachANewPageAfterInitialComposition() {
@@ -354,6 +370,187 @@ class DeckPagerTest {
         currentPage("Main · 2")
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(page)) }
         currentPage("Main")
+    }
+
+    @Test fun nativeKeysReleaseOnCancelAndTheEditorDoesNotStealTheChosenPage() {
+        val neo = DeckDisplay(DeckModel.NEO)
+        val device = mutableStateOf<DeckDisplay?>(null)
+        val elgato = mutableStateOf(false)
+        compose.setContent {
+            DeckPager(state.value, 2, rememberDeckImages(), { _, _, _ -> fail("Unexpected MacDeck tap") },
+                { state.value = state.value.copy(targetPageID = null) }, {}, {},
+                onVisible = { seen.add(it) }, display = device.value, deviceStatus = "Connecting",
+                preferElgato = elgato.value, onDeckChange = { elgato.value = it })
+        }
+        currentPage("Main")
+        compose.runOnIdle { device.value = neo }
+        currentPage("Main")
+        compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performClick()
+        val key = compose.onNodeWithContentDescription("Stream Deck key 8")
+        squareKey(key)
+        key.assertIsDisplayed().performTouchInput { down(center) }
+        assertEquals(128, neo.events.tryReceive().getOrNull())
+        key.performTouchInput { cancel() }
+        assertEquals(0, neo.events.tryReceive().getOrNull())
+        compose.onNodeWithContentDescription("Previous Stream Deck page").performClick()
+        compose.onNodeWithContentDescription("Next Stream Deck page").performTouchInput { click() }
+        assertEquals(listOf(256, 0, 512, 0), List(4) { neo.events.tryReceive().getOrNull() })
+        compose.runOnIdle { assertNull(seen.last()) }
+        compose.runOnIdle { state.value = state.value.copy(targetPageID = page.id) }
+        key.assertIsDisplayed()
+        compose.runOnIdle {
+            assertNull(state.value.targetPageID)
+            device.value = null
+        }
+        compose.onNodeWithText("Waiting for Stream Deck").assertIsDisplayed()
+        compose.runOnIdle { device.value = neo }
+        key.assertIsDisplayed()
+        compose.onNodeWithContentDescription("Switch to MacDeck").performClick()
+        compose.onNodeWithText("Play").assertIsDisplayed()
+        compose.runOnIdle { device.value = null }
+        currentPage("Main")
+        compose.runOnIdle { device.value = DeckDisplay(DeckModel.NEO) }
+        compose.onNodeWithText("Play").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("main", seen.last()) }
+        compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performClick()
+        key.assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(isDisconnected = true) }
+        key.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Switch to MacDeck").assertDoesNotExist()
+    }
+
+    @Test fun oneTapSwitchRestoresTheExactMacDeckPageAndNeverSendsAKey() {
+        val elgato = mutableStateOf(false)
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val other = page.copy(id = "other", name = "Work", pageNumber = 2)
+        state.value = AppUiState.Paired(listOf(page, other))
+        rows.value = 3
+        compose.setContent {
+            DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail("Unexpected MacDeck tap") },
+                {}, {}, {}, display = panel, preferElgato = elgato.value, onDeckChange = { elgato.value = it })
+        }
+        choose("Work")
+        currentPage("Work")
+        squareKey(compose.onNodeWithText("Level"))
+        repeat(2) {
+            compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performTouchInput { click() }
+            squareKey(compose.onNodeWithContentDescription("Stream Deck key 15").assertIsDisplayed())
+            compose.onNodeWithContentDescription("Switch to MacDeck").performTouchInput { click() }
+            currentPage("Work")
+        }
+        assertTrue(panel.events.tryReceive().isFailure)
+    }
+
+    @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val region = DeckImages.Region(0, 72, 72)
+        fun image(size: Int, color: Int, type: Bitmap.CompressFormat): ByteArray {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(color)
+            val out = ByteArrayOutputStream()
+            assertTrue(bitmap.compress(type, 98, out))
+            return out.toByteArray()
+        }
+        fun draw(color: Int) = panel.draw(region, image(72, color, Bitmap.CompressFormat.JPEG))
+        fun original(color: Int, size: Int = 144): KeyArtwork {
+            val png = Base64.encodeToString(image(size, color, Bitmap.CompressFormat.PNG), Base64.NO_WRAP)
+            return KeyArtwork(panel.revision, listOf(StreamDeckArtwork(0, png, "Mute")))
+        }
+        draw(Color.RED)
+        assertEquals(1, panel.changedSince(0))
+        val red = original(Color.RED)
+        assertEquals(144, panel.tiles[0].value?.width)
+        panel.applyArtwork(original(Color.BLUE))
+        panel.applyArtwork(original(Color.RED, 72))
+        assertNull(panel.faces[0].value)
+        panel.applyArtwork(red)
+        assertEquals(144, panel.faces[0].value?.bitmap?.width)
+        assertEquals(0, panel.changedSince(0))
+        draw(Color.RED)
+        assertEquals(red.revision, panel.revision)
+        assertNotNull(panel.faces[0].value)
+        draw(Color.BLUE)
+        assertNull(panel.faces[0].value)
+        draw(Color.RED)
+        panel.applyArtwork(red)
+        assertNull(panel.faces[0].value)
+        panel.applyArtwork(original(Color.RED))
+        assertEquals("Mute", panel.faces[0].value?.title)
+    }
+
+    @Test fun liveKeyScalingKeepsOrientationAndDoesNotOverwriteAnEarlierFrame() {
+        val scaler = KeyScaler(4)
+        val image = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.BLACK)
+        image.setPixel(0, 3, Color.RED)
+        image.setPixel(3, 0, Color.BLUE)
+        val first = scaler.scale(image)
+        image.eraseColor(Color.WHITE)
+        assertEquals(Color.WHITE, scaler.scale(image).getPixel(4, 4))
+        assertEquals(Color.RED, first.getPixel(0, first.height - 1))
+        assertEquals(Color.BLUE, first.getPixel(first.width - 1, 0))
+        assertEquals(Color.BLACK, first.getPixel(0, 0))
+        val gauge = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+        gauge.eraseColor(Color.BLACK)
+        for (x in 20..45) for (y in 10..15) gauge.setPixel(x, y, Color.GREEN)
+        val output = KeyScaler(72).scale(gauge)
+        assertEquals(288, output.width)
+        assertEquals(Color.GREEN, output.getPixel(126, 51))
+        assertEquals(Color.BLACK, output.getPixel(126, 70))
+    }
+
+    @Test fun nativeMeterRequiresDistinctTextAndACorroboratingGraph() {
+        for (n in listOf(72, 96)) {
+            val reference = Bitmap.createBitmap(n * 5, n / 4 * 21, Bitmap.Config.ARGB_8888)
+            val image = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+                textSize = n / 4f
+                color = Color.WHITE
+            }
+            val chart = Canvas(reference)
+            val panel = Canvas(image)
+            val pixels = IntArray(n * n)
+            val background = Color.rgb(26, 26, 26)
+            reference.eraseColor(background)
+            for (v in 0..100) {
+                chart.drawText("$v%", (v % 5 + .5f) * n, (v / 5) * (n / 4) + n * 30 / 144f, ink)
+            }
+            val meter = MonitorKey(n, reference)
+            assertNull(meter.percentage(pixels, 0))
+            image.eraseColor(background)
+            panel.drawText("25%", n / 2f, n * 30 / 144f + (n * 20 + 72) / 144, ink)
+            image.getPixels(pixels, 0, n, 0, 0, n, n)
+            assertEquals(25, meter.percentage(pixels, 25))
+            assertNull(meter.percentage(pixels, 90))
+            assertNull(meter.render(image))
+            val duplicate = IntArray(n * n / 4)
+            reference.getPixels(duplicate, 0, n, 0, n / 4 * 5, n, n / 4)
+            reference.setPixels(duplicate, 0, n, n, n / 4 * 5, n, n / 4)
+            assertNull(MonitorKey(n, reference).percentage(pixels, 25))
+        }
+    }
+
+    @Test fun moduleRunsWithoutSavedPagesAndKeepsHeldKeysIndependent() {
+        val device = DeckDisplay(DeckModel.CLASSIC)
+        compose.setContent {
+            DeckPager(AppUiState.Paired(hasSnapshot = true), 3, rememberDeckImages(),
+                { _, _, _ -> fail("Unexpected MacDeck tap") }, {}, {}, {}, display = device)
+        }
+        compose.onNodeWithContentDescription("Stream Deck key 15").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Stream Deck key 16").assertDoesNotExist()
+        assertEquals(1 shl 14, device.events.tryReceive().getOrNull())
+        assertEquals(0, device.events.tryReceive().getOrNull())
+        compose.runOnIdle {
+            device.key(0, true)
+            device.key(0, true)
+            device.key(1, true)
+            device.key(0, false)
+            device.key(1, false)
+            assertEquals(listOf(1, 3, 2, 0), List(4) { device.events.tryReceive().getOrNull() })
+            assertTrue(device.events.tryReceive().isFailure)
+        }
     }
 
     @Test fun neoLockScreenKeepsVolumeAndMediaWithoutExposingSettings() {

@@ -1,0 +1,83 @@
+package com.example.macdeck
+
+import android.graphics.Bitmap
+import android.graphics.Color
+
+// Keep photography smooth. For high-contrast gauges and glyphs, refine edges at 4×
+// without guessing a digit or substituting a different computer reading.
+internal class KeyScaler(private val side: Int) {
+    private val pixels = IntArray(16 * side * side)
+    private val rows = IntArray(8 * side * side)
+    private val levels = ByteArray(pixels.size)
+
+    fun scale(image: Bitmap): Bitmap {
+        require(image.width == side && image.height == side)
+        image.getPixels(pixels, 0, side, 0, 0, side, side)
+        var dark = 0
+        var bright = 0
+        for (i in 0 until side * side step 3) {
+            val level = peak(pixels[i])
+            if (level <= 45) dark++
+            if (level >= 140) bright++
+        }
+        var width = side
+        expandAndTranspose(pixels, rows, width, width)
+        expandAndTranspose(rows, pixels, width, width * 2)
+        width *= 2
+        if (dark * 5 > side * side && bright > side / 3) {
+            expandAndTranspose(pixels, rows, width, width)
+            expandAndTranspose(rows, pixels, width, width * 2)
+            width *= 2
+            sharpen(width)
+        }
+        return Bitmap.createBitmap(pixels, width, width, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun peak(c: Int) = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+
+    private fun sharpen(width: Int) {
+        for (i in pixels.indices) levels[i] = peak(pixels[i]).toByte()
+        fun level(index: Int) = levels[index].toInt() and 255
+        for (y in 3 until width - 3) {
+            val row = y * width
+            for (i in row + 3 until row + width - 3) {
+                val v = level(i)
+                val l = level(i - 3)
+                val r = level(i + 3)
+                val t = level(i - 3 * width)
+                val b = level(i + 3 * width)
+                val low = minOf(minOf(l, r), minOf(t, b))
+                val high = maxOf(maxOf(l, r), maxOf(t, b))
+                if (high - low < 72 || v <= low || v >= high) continue
+                val gain = ((2 * v - (l + r + t + b) / 4).coerceIn(low, high) shl 8) / v
+                val c = pixels[i]
+                pixels[i] = Color.rgb(Color.red(c) * gain shr 8, Color.green(c) * gain shr 8, Color.blue(c) * gain shr 8)
+            }
+        }
+    }
+
+    private fun expandAndTranspose(src: IntArray, dst: IntArray, side: Int, height: Int) {
+        for (y in 0 until height) {
+            val base = y * side
+            for (x in 0 until side) {
+                val left = src[base + (x - 1).coerceAtLeast(0)]
+                val center = src[base + x]
+                val right = src[base + (x + 1).coerceAtMost(side - 1)]
+                val index = 2 * x * height + y
+                dst[index] = quarter(right, center, left, src[base + (x - 2).coerceAtLeast(0)])
+                dst[index + height] = quarter(left, center, right, src[base + (x + 2).coerceAtMost(side - 1)])
+            }
+        }
+    }
+
+    // Slightly sharpen the quarter-pixel samples to compensate for JPEG and the final bilinear fit.
+    private fun quarter(a: Int, b: Int, c: Int, d: Int): Int {
+        if (a == b && b == c && c == d) return b
+        fun channel(shift: Int): Int {
+            val sum = -13 * (a ushr shift and 255) + 119 * (b ushr shift and 255) +
+                27 * (c ushr shift and 255) - 5 * (d ushr shift and 255)
+            return ((sum + 64) shr 7).coerceIn(0, 255)
+        }
+        return Color.rgb(channel(16), channel(8), channel(0))
+    }
+}

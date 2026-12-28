@@ -30,6 +30,7 @@ val bundleProjectLicense by tasks.registering(BundleProjectLicense::class) {
 
 android {
     namespace = "com.example.macdeck"
+    sourceSets["main"].assets.directories.add(rootProject.file("../LICENSES").path)
     compileSdk = 36
     buildToolsVersion = "37.0.0"
 
@@ -37,7 +38,7 @@ android {
         applicationId = "com.example.macdeck"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10
+        versionCode = 11
         versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -99,6 +100,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.okhttp)
+    implementation(libs.jmdns)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)

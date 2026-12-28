@@ -41,10 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.ViewCompat
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,23 +95,22 @@ internal fun FullScreenGrid(
     modifier: Modifier = Modifier,
     onLevel: (Int, DeckTile, Int) -> Unit = { _, _, _ -> },
     onInput: (Int, DeckTile, KeyInput) -> Unit = { _, _, _ -> },
-    showNames: Boolean = true
+    showNames: Boolean = true,
+    display: DeckDisplay? = null
 ) {
-    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 7.dp).padding(top = 7.dp),
+    val cutout = WindowInsets.displayCutout.asPaddingValues()
+    val margin = maxOf(7.dp, cutout.calculateStartPadding(LocalLayoutDirection.current),
+        cutout.calculateEndPadding(LocalLayoutDirection.current))
+    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = margin).padding(top = maxOf(7.dp, cutout.calculateTopPadding())),
         contentAlignment = Alignment.Center) {
         val portrait = maxHeight > maxWidth
         val columns = if (portrait) gridRows else deckColumns(gridRows)
         val rows = if (portrait) deckColumns(gridRows) else gridRows
         val gap = (minOf(maxWidth, maxHeight) * 0.022f).coerceIn(5.dp, 12.dp)
-        val cellWidth = ((maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(1.dp)
-        val cellHeight = ((maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(1.dp)
-        val side = minOf(cellWidth, cellHeight)
-        val density = LocalDensity.current
-        val cutouts = ViewCompat.getRootWindowInsets(LocalView.current)?.displayCutout?.boundingRects.orEmpty()
-        val padding = WindowInsets.displayCutout.asPaddingValues()
-        val start = padding.calculateStartPadding(LocalLayoutDirection.current)
-        val end = padding.calculateEndPadding(LocalLayoutDirection.current)
-        Box(Modifier.size((cellWidth + gap) * columns - gap, (cellHeight + gap) * rows - gap)) {
+        val side = minOf((maxWidth - gap * (columns - 1)) / columns,
+            (maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(1.dp)
+        val step = side + gap
+        Box(Modifier.size(step * columns - gap, step * rows - gap)) {
             val cells = remember(columns, rows, page.tiles.map { it?.span ?: if (it != null) "single" else null }) {
                 page.cells(columns, rows)
             }
@@ -122,20 +118,15 @@ internal fun FullScreenGrid(
                 val slot = cell.index
                 val tile = page.tiles.getOrNull(slot)
                 val column = cell.position % columns
-                val top = (cellHeight + gap) * (cell.position / columns)
-                val height = (cellHeight + gap) * cell.height - gap
-                val width = (cellWidth + gap) * cell.width - gap
-                val size = Modifier.offset((cellWidth + gap) * column, top).size(width, height)
-                if (tile == null) {
+                val size = Modifier.offset(step * column, step * (cell.position / columns))
+                    .size(step * cell.width - gap, step * cell.height - gap)
+                if (display != null) {
+                    DeviceKey(display, slot, enabled, showNames, size)
+                } else if (tile == null) {
                     Box(size.background(Color(0xFF101113), RoundedCornerShape(side * 0.145f)))
                 } else key(slot, tile.id, tile.tileType, tile.gestureLabels, tile.control) {
-                    val contentSide = minOf(cellWidth * cell.width, cellHeight * cell.height, side * 1.65f)
-                    // Only the edge key beside the camera needs clearance, not its whole column.
-                    val edge = maxOf(if (column == 0) start else 0.dp, if (column + cell.width == columns) end else 0.dp)
-                    val camera = if (edge > 0.dp && cutouts.any { rect ->
-                        with(density) { rect.bottom.toDp() > top + 7.dp && rect.top.toDp() < top + height + 7.dp }
-                    }) minOf(edge, width / 4) else 0.dp
-                    GridTile(tile, contentSide, images, enabled, showNames, size, camera,
+                    val contentSide = side * minOf(cell.width.toFloat(), cell.height.toFloat(), 1.65f)
+                    GridTile(tile, contentSide, images, enabled, showNames, size,
                         { onLevel(slot, tile, it) }, { onInput(slot, tile, KeyInput(it)) }) {
                         onTileClick(slot, tile)
                     }
@@ -148,7 +139,7 @@ internal fun FullScreenGrid(
 @Composable
 private fun GridTile(
     tile: DeckTile, side: Dp, images: ImageLoader, enabled: Boolean, showNames: Boolean, modifier: Modifier,
-    camera: Dp, onLevel: (Int) -> Unit, onGesture: (String) -> Unit, onClick: () -> Unit
+    onLevel: (Int) -> Unit, onGesture: (String) -> Unit, onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -277,19 +268,16 @@ private fun GridTile(
                 },
                 onDoubleClick = if ("double" in bindings) ({ gesture("double") }) else null,
                 onClick = { click() }
-            ).then(if (camera > 0.dp) Modifier.recalculateWindowInsets() else Modifier),
+            ),
         contentAlignment = Alignment.Center
     ) {
         val captionSize = (side.value * 0.087f).coerceIn(9f, 13f).sp
         val volume = tile.tileType is SystemControlTile && tile.tileType.action in volumeActions
         val caption = if (tile.progress != null && tile.detail != null) tile.detail else tile.label.takeIf { showNames }
         val inset = (side * 0.04f).coerceIn(2.dp, 10.dp)
-        val safe = if (camera > 0.dp) Modifier.displayCutoutPadding() else Modifier
         Column(Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = inset),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().weight(1f).then(
-                if (tile.tileType is SystemControlTile && tile.hasCustomIcon == false) Modifier else safe
-            ), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 when {
                     tile.adjustable -> LevelGauge(preview ?: currentLevel, tile.control == "dial",
                         tile.isActive && preview == null, side)
@@ -315,18 +303,18 @@ private fun GridTile(
             }
             if (caption != null) {
                 Spacer(Modifier.height(2.dp))
-                BasicText(caption, modifier = safe, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                BasicText(caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = Color(0xFFEBEDEF), fontWeight = FontWeight.Medium, lineHeight = captionSize * 1.12f),
                     autoSize = TextAutoSize.StepBased(8.sp, captionSize))
             }
         }
         if (tile.isActive) {
-            Box(Modifier.align(Alignment.TopStart).then(safe).padding((side * 0.095f).coerceIn(6.dp, 16.dp))
+            Box(Modifier.align(Alignment.TopStart).padding((side * 0.095f).coerceIn(6.dp, 16.dp))
                 .size((side * 0.06f).coerceIn(5.dp, 9.dp)).background(Color.White, RoundedCornerShape(50)))
         }
         if (bindings.isNotEmpty()) {
             Icon(Icons.Default.TouchApp, "Gesture shortcuts", tint = SecondaryText,
-                modifier = Modifier.align(Alignment.TopEnd).then(safe).padding((side * 0.073f).coerceIn(6.dp, 16.dp)).size((side * 0.14f).coerceIn(11.dp, 20.dp)))
+                modifier = Modifier.align(Alignment.TopEnd).padding((side * 0.073f).coerceIn(6.dp, 16.dp)).size((side * 0.14f).coerceIn(11.dp, 20.dp)))
         }
         if (pressed) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.12f)))
     }

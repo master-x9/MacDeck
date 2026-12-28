@@ -86,6 +86,12 @@ class MacDeckTest {
         assertTrue(encoded.contains("\"reportsPage\":true"))
         val pause = clientJson.encodeToString(ClientCommand.serializer(), PageVisibleCommand(null))
         assertEquals(PageVisibleCommand(null), clientJson.decodeFromString<ClientCommand>(pause))
+        val request = PageVisibleCommand(null, 199, 5)
+        val encodedRequest = clientJson.encodeToString(ClientCommand.serializer(), request)
+        assertEquals(request, clientJson.decodeFromString<ClientCommand>(encodedRequest))
+        assertEquals("199", Json.parseToJsonElement(encodedRequest).jsonObject["artwork"]?.jsonPrimitive?.content)
+        val answer = """{"type":"keyArtwork","revision":199,"keys":[{"slot":7,"image":"YWJj","title":"Mute"}]}"""
+        assertEquals(KeyArtwork(199, listOf(StreamDeckArtwork(7, "YWJj", "Mute"))), json.decodeFromString<ServerMessage>(answer))
     }
 
     @Test fun expandingKeysNeverHideAssignedSlotsInEitherOrientation() {

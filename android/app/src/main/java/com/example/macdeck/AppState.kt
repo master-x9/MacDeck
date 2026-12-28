@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.core.content.edit
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +74,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var allowPortrait: Boolean = prefs.getBoolean("allow_portrait", false)
         private set
     var showKeyNames: Boolean = prefs.getBoolean("show_key_names", true)
+        private set
+    var streamDeckEnabled = prefs.getBoolean("network_deck", false)
+        private set
+    var preferElgato by mutableStateOf(prefs.getBoolean("elgato_view", false))
+        private set
+
+    fun selectElgato(selected: Boolean) {
+        preferElgato = selected
+        prefs.edit { putBoolean("elgato_view", selected) }
+    }
+
+    internal var networkDeck by mutableStateOf<NetworkDeck?>(null)
         private set
 
     /** hostId of the Mac the user last intentionally connected to. */
@@ -144,6 +159,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
+        refreshNetworkDeck()
         if (visible) {
             if (_uiState.value is AppUiState.EnterAddress) return
             if (activeMac == null) reconnectOrDiscover() else visiblePage?.let(::pageVisible)
@@ -161,6 +177,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearConnection() {
+        stopNetworkDeck()
         connectionGeneration++
         cancelAddressRetry()
         discoverySettle?.cancel()
@@ -170,6 +187,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeMac = null
         visiblePage = null
         lockGeneration++
+    }
+
+    private fun stopNetworkDeck() {
+        networkDeck?.close()
+        networkDeck = null
+    }
+
+    private fun refreshNetworkDeck() {
+        val state = _uiState.value as? AppUiState.Paired
+        val mac = activeMac
+        val model = DeckModel.entries.firstOrNull { it.rows == gridRows }
+        if (!visible || !streamDeckEnabled || state == null || !state.hasSnapshot || state.isLocked ||
+            state.isDisconnected || model == null || mac == null || localComputer(mac.host) == null) {
+            stopNetworkDeck()
+        } else if (networkDeck == null) {
+            networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID)).apply { start(mac.host) }
+        }
     }
 
     // ---------------------------------------------------------------------------
@@ -349,8 +383,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             is ErrorMessage -> paired { it.copy(error = message.message) }
+            is KeyArtwork -> networkDeck?.applyArtwork(message)
             is PongMessage -> Unit
         }
+        if (message is PageSync || message is LockStateChanged || message is PairingDenied ||
+            message is VersionMismatch || message is PairingApproved) refreshNetworkDeck()
     }
 
     private fun paired(update: (AppUiState.Paired) -> AppUiState.Paired) {
@@ -362,9 +399,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (it.targetPageID == id) it.copy(targetPageID = null) else it
     }
 
-    fun pageVisible(id: String) {
+    fun pageVisible(id: String?) {
         val paired = _uiState.value as? AppUiState.Paired ?: return
-        if (!paired.isLocked && !paired.isDisconnected && paired.pages.any { it.id == id }) {
+        if (!paired.isLocked && !paired.isDisconnected && (id == null || paired.pages.any { it.id == id })) {
             visiblePage = id
             if (visible) webSocketManager?.pageVisible(id)
         }
@@ -412,9 +449,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (index == LockedPage.UNLOCK_SLOT_INDEX) authenticate(send) else send()
     }
 
+    fun requestArtwork(revision: Long, slots: Int) {
+        if (visible && visiblePage == null && networkDeck?.display != null) webSocketManager?.pageVisible(null, revision, slots)
+    }
+
     fun requestSync() { webSocketManager?.requestSync() }
 
-    fun updateSettings(input: String, rows: Int, portrait: Boolean, names: Boolean) {
+    fun updateSettings(input: String, rows: Int, portrait: Boolean, names: Boolean, device: Boolean) {
         val name = input.trim()
         if (name.isEmpty() || name.length > 64 || rows !in 2..4) return
         if (allowPortrait != portrait || showKeyNames != names) {
@@ -425,7 +466,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 putBoolean("show_key_names", names)
             }
         }
-        if (deviceName == name && gridRows == rows) return
+        if (streamDeckEnabled != device) {
+            streamDeckEnabled = device
+            prefs.edit { putBoolean("network_deck", device) }
+        }
+        if (deviceName == name && gridRows == rows) return refreshNetworkDeck()
         deviceName = name
         gridRows = rows
         prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }

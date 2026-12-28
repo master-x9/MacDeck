@@ -205,6 +205,8 @@ final class DeckNetworkManager: ObservableObject {
         var reportsPage = false
         var lastPages: [DeckPage] = []
         var visiblePage: UUID?
+        var artworkRequest: Task<Void, Never>?
+        var nextArtwork = ContinuousClock.now
         var nonce: Data?
         var session: SecureDeckSession?
         var secret: Data?
@@ -468,6 +470,7 @@ final class DeckNetworkManager: ObservableObject {
         guard peers.removeValue(forKey: peer.id) != nil else { return }
         let resume = activePeer === peer || (pairingPhoneID == peer.id && pairingCode == nil)
         if activePeer === peer {
+            peer.artworkRequest?.cancel()
             for id in remoteRuns { running[id]?.cancel() }
             for request in mixing.values where request.remote { request.task.cancel() }
             unlockTask?.cancel()
@@ -613,10 +616,24 @@ final class DeckNetworkManager: ObservableObject {
                 return
             }
             trigger(pageID: pageID, slot: slot, tileID: sent.id, fromPhone: true)
-        case .pageVisible(let id):
-            guard !RemoteUnlockManager.shared.isLocked, id != peer.visiblePage else { return }
+        case .pageVisible(let id, let revision, let slots):
+            guard !RemoteUnlockManager.shared.isLocked else { return }
+            if id == nil, let revision, peer.reportsPage, let client = peer.clientID, let streamDeck,
+               peer.nextArtwork <= .now, peer.rows == 2 || peer.rows == 3 {
+                peer.nextArtwork = .now + .milliseconds(500)
+                peer.artworkRequest?.cancel()
+                peer.artworkRequest = Task { [weak self, weak peer] in
+                    guard let peer else { return }
+                    let keys = await streamDeck.artwork(clientID: client, rows: peer.rows, slots: slots ?? 0x7fff)
+                    guard !keys.isEmpty, !Task.isCancelled, self?.activePeer === peer,
+                          peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
+                    self?.send(.keyArtwork(revision, keys))
+                }
+            }
+            guard id != peer.visiblePage else { return }
             if let id {
                 guard let page = peer.lastPages.first(where: { $0.id == id }) else { return }
+                peer.artworkRequest?.cancel()
                 if page.pageNumber > 0, let client = peer.clientID {
                     lastPhonePage = (client, id)
                 }
@@ -1001,6 +1018,7 @@ final class DeckNetworkManager: ObservableObject {
         guard let peer = activePeer else { return }
         send(.lockStateChanged(isLocked: isLocked))
         if isLocked {
+            peer.artworkRequest?.cancel()
             peer.lastPages = []
             peer.visiblePage = nil
             phonePageID = nil

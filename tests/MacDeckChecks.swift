@@ -260,6 +260,7 @@ struct MacDeckChecks {
         let wire = try JSONEncoder().encode(ServerMessage.pageSync([phone]))
         precondition(!String(decoding: wire, as: UTF8.self).contains("Private action"))
         try checkWire(page: page)
+        try checkStreamDeckArtwork(in: home)
         try checkArtwork()
         try await checkIndependentDisplays()
         precondition(["10.0.0.2", "172.31.0.1", "192.168.0.9", "169.254.2.3"].allSatisfy(DeckNetworkManager.isLocalAddress))
@@ -540,8 +541,12 @@ struct MacDeckChecks {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))
-        guard case .pageVisible(nil) = try decoder.decode(ClientCommand.self, from: pause) else {
+        guard case .pageVisible(nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
             preconditionFailure("Background pause lost")
+        }
+        let live = Data(#"{"command":"PAGE_VISIBLE","pageID":null,"artwork":199,"slots":5}"#.utf8)
+        guard case .pageVisible(nil, 199, 5) = try decoder.decode(ClientCommand.self, from: live) else {
+            preconditionFailure("Missing Stream Deck frame revision")
         }
         let key = page.tiles[2]!
         let command = ClientCommand.triggerSlot(pageID: page.id, slotIndex: 2, tileID: key.id)
@@ -552,6 +557,83 @@ struct MacDeckChecks {
         let change = try JSONEncoder().encode(ServerMessage.switchToPage(pageID: page.id))
         guard case .switchToPage(page.id) = try decoder.decode(ServerMessage.self, from: change) else {
             preconditionFailure("Page switch lost")
+        }
+    }
+
+    static func checkStreamDeckArtwork(in home: URL) throws {
+        let root = home.resolvingSymlinksInPath().appendingPathComponent("ProfilesV3")
+        let folder = root.appendingPathComponent("Fixture.sdProfile")
+        let layerID = UUID(), action = UUID()
+        let layer = folder.appendingPathComponent("Profiles/\(layerID)")
+        let images = layer.appendingPathComponent("Images")
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let icon = SystemControlAction.mute.phoneGlyph!
+        try icon.write(to: images.appendingPathComponent("key.png"))
+        try icon.write(to: root.appendingPathComponent("outside.png"))
+        try FileManager.default.createSymbolicLink(at: images.appendingPathComponent("link.png"),
+                                                  withDestinationURL: root.appendingPathComponent("outside.png"))
+        try JSONSerialization.data(withJSONObject: ["Device": ["UUID": "test"]])
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        let states = [["Image": "Images/key.png", "Title": "Mute"], ["Image": "Images/link.png"],
+                      ["Image": "Images/../../../../outside.png"]]
+        let key: [String: Any] = ["ActionID": action.uuidString, "States": states, "Settings": ["Secret": "private"]]
+        let controller: [String: Any] = ["Type": "Keypad", "Actions": ["2,1": key]]
+        try JSONSerialization.data(withJSONObject: ["Controllers": [controller]])
+            .write(to: layer.appendingPathComponent("manifest.json"))
+        func read(_ state: Int, device: String = "test", id: UUID = action, rows: Int = 3) -> [StreamDeckArtwork] {
+            StreamDeckPanel(device: device, id: layerID, keys: [.init(id: id, column: 2, row: 1, state: state)])
+                .artwork(root: root, rows: rows)
+        }
+        let result = read(0)
+        precondition(result.count == 1 && result[0].slot == 7 && result[0].image == icon && result[0].title == "Mute")
+        precondition(read(0, rows: 2).first?.slot == 6 && read(0, rows: 4).isEmpty)
+        precondition(read(0, id: UUID()).isEmpty && read(0, device: "other").isEmpty)
+        precondition((1...3).allSatisfy { read($0).isEmpty })
+        let data = try JSONEncoder().encode(ServerMessage.keyArtwork(199, result))
+        precondition(!String(decoding: data, as: UTF8.self).contains("private"))
+        guard case .keyArtwork(199, let keys) = try JSONDecoder().decode(ServerMessage.self, from: data),
+              keys.first?.image == icon else { preconditionFailure("Lost original key artwork") }
+        let vectors = root.deletingLastPathComponent().appendingPathComponent("Plugins/com.elgato.spotify.sdPlugin/imgs/volume")
+        try FileManager.default.createDirectory(at: vectors, withIntermediateDirectories: true)
+        let svg = vectors.appendingPathComponent("down.svg")
+        try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><circle cx="72" cy="72" r="45"/></svg>"#.utf8).write(to: svg)
+        let volume: [String: Any] = ["ActionID": action.uuidString, "UUID": "com.elgato.spotify.volume", "States": [[String: Any]()],
+                                     "Settings": ["volumeStep": -10, "Secret": "private"]]
+        let controls: [String: Any] = ["Type": "Keypad", "Actions": ["2,1": volume]]
+        try JSONSerialization.data(withJSONObject: ["Controllers": [controls]])
+            .write(to: layer.appendingPathComponent("manifest.json"))
+        let plugin = read(0)
+        precondition(plugin.count == 1 && plugin[0].title == "-10" && NSBitmapImageRep(data: plugin[0].image)?.pixelsWide == 448)
+        let panel = StreamDeckPanel(device: "test", id: layerID, keys: [.init(id: action, column: 2, row: 1, state: 0)])
+        precondition(panel.artwork(root: root, rows: 3, slots: 1).isEmpty)
+        try Data(#"<svg width="144" height="144"><image href="file:///example"/></svg>"#.utf8).write(to: svg)
+        precondition(read(0).isEmpty)
+        func writePlugin(_ type: String, style: [String: Any] = [:]) throws {
+            let key: [String: Any] = ["ActionID": action.uuidString, "UUID": type, "States": [style],
+                                      "Settings": ["graphStyle": "area"]]
+            let control: [String: Any] = ["Type": "Keypad", "Actions": ["2,1": key]]
+            try JSONSerialization.data(withJSONObject: ["Controllers": [control]])
+                .write(to: layer.appendingPathComponent("manifest.json"))
+        }
+        try writePlugin("com.nativehardwaremonitor.cpu", style: ["Title": "CPU", "TitleAlignment": "top"])
+        for rows in [2, 3] {
+            let n = rows == 2 ? 96 : 72
+            let meter = read(0, rows: rows)
+            precondition(meter.count == 1 && meter[0].meter == true && meter[0].title == "CPU")
+            let sheet = NSBitmapImageRep(data: meter[0].image)!
+            precondition(sheet.pixelsWide == 5 * n && sheet.pixelsHigh == 21 * n / 4)
+        }
+        try writePlugin("com.elgato.streamdeck.page.previous")
+        precondition(read(0).count == 1)
+        let custom = root.deletingLastPathComponent().appendingPathComponent("Plugins/local.sample.sdPlugin")
+        try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
+        try icon.write(to: custom.appendingPathComponent("lamp@2x.png"))
+        try writePlugin("local.sample.light")
+        for image in ["lamp", "../lamp", "link"] {
+            let action: [String: Any] = ["UUID": "local.sample.light", "States": [["Image": image]]]
+            try JSONSerialization.data(withJSONObject: ["Actions": [action]])
+                .write(to: custom.appendingPathComponent("manifest.json"))
+            precondition(read(0).first?.image == (image == "lamp" ? icon : nil))
         }
     }
 

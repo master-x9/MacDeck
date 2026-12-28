@@ -172,7 +172,9 @@ class MainActivity : FragmentActivity() {
                     color = Chassis
                 ) {
                     val deck = uiState as? AppUiState.Paired
-                    val insets = if (deck != null && (deck.isLocked || deck.pages.isNotEmpty()))
+                    val networkDeck = viewModel.networkDeck
+                    val display = networkDeck?.display
+                    val insets = if (deck != null && (deck.isLocked || deck.pages.isNotEmpty() || display != null))
                         WindowInsets.displayCutout.only(WindowInsetsSides.Vertical) else WindowInsets.displayCutout
                     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
                         when (val state = uiState) {
@@ -264,11 +266,16 @@ class MainActivity : FragmentActivity() {
                                         }
                                     )
                                     !state.hasSnapshot -> InfoScreen("Loading your deck…", "")
-                                    state.pages.isEmpty() -> InfoScreen("Add your first key",
-                                        "Add a key on your computer in the first " + viewModel.gridRows * 5 +
+                                    state.pages.isEmpty() && networkDeck == null -> InfoScreen("Add your first key",
+                                        "Add a key on your computer in the first " + viewModel.gridRows * deckColumns(viewModel.gridRows) +
                                             " slots. Your page will appear here.", busy = false)
                                     else -> DeckPager(
                                         state, viewModel.gridRows, images,
+                                        display = display,
+                                        deviceStatus = networkDeck?.status,
+                                        preferElgato = viewModel.preferElgato,
+                                        onDeckChange = viewModel::selectElgato,
+                                        onArtwork = viewModel::requestArtwork,
                                         showNames = viewModel.showKeyNames,
                                         onTileClick = { pageID, index, key ->
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -301,7 +308,7 @@ class MainActivity : FragmentActivity() {
                         val searching = uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
                             uiState is AppUiState.SelectingMac
                         val paired = uiState as? AppUiState.Paired
-                        if (paired != null && !paired.isLocked && paired.pages.isEmpty()) {
+                        if (paired != null && !paired.isLocked && paired.pages.isEmpty() && display == null) {
                             TextButton(onClick = viewModel::requestSync, enabled = !paired.isDisconnected,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
                                 Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
@@ -317,7 +324,7 @@ class MainActivity : FragmentActivity() {
                         val locked = paired?.isLocked == true
                         LaunchedEffect(locked) { if (locked) showSettings = false }
                         if (uiState !is AppUiState.EnterAddress && uiState !is AppUiState.EnterPairingCode &&
-                            (paired == null || (!locked && paired.pages.isEmpty()))) {
+                            (paired == null || (!locked && paired.pages.isEmpty() && display == null))) {
                             IconButton(
                                 onClick = { showSettings = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
@@ -333,6 +340,8 @@ class MainActivity : FragmentActivity() {
                                 currentGridRows = viewModel.gridRows,
                                 allowPortrait = viewModel.allowPortrait,
                                 showKeyNames = viewModel.showKeyNames,
+                                streamDeckEnabled = viewModel.streamDeckEnabled,
+                                deviceStatus = if (display != null) display.model.product + " connected" else networkDeck?.status,
                                 onDismiss = { showSettings = false },
                                 onCheckUpdates = {
                                     showSettings = false
@@ -342,8 +351,8 @@ class MainActivity : FragmentActivity() {
                                     showSettings = false
                                     viewModel.chooseAnotherComputer()
                                 },
-                                onSave = { newName, newRows, portrait, names ->
-                                    viewModel.updateSettings(newName, newRows, portrait, names)
+                                onSave = { newName, newRows, portrait, names, device ->
+                                    viewModel.updateSettings(newName, newRows, portrait, names, device)
                                     showSettings = false
                                     requestedOrientation = if (viewModel.allowPortrait) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                                         else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -502,15 +511,18 @@ fun SettingsDialog(
     allowPortrait: Boolean,
     showKeyNames: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int, Boolean, Boolean) -> Unit,
+    onSave: (String, Int, Boolean, Boolean, Boolean) -> Unit,
     onReset: () -> Unit,
     onCheckUpdates: () -> Unit,
-    onChooseComputer: () -> Unit
+    onChooseComputer: () -> Unit,
+    streamDeckEnabled: Boolean = false,
+    deviceStatus: String? = null
 ) {
     var name by rememberSaveable { mutableStateOf(currentName) }
     var gridRows by rememberSaveable { mutableIntStateOf(currentGridRows) }
     var portrait by rememberSaveable { mutableStateOf(allowPortrait) }
     var names by rememberSaveable { mutableStateOf(showKeyNames) }
+    var device by rememberSaveable { mutableStateOf(streamDeckEnabled) }
     var showConfirmReset by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
@@ -523,7 +535,7 @@ fun SettingsDialog(
                         fontWeight = FontWeight.Bold)
                     TextButton(onClick = onDismiss) { Text("Cancel", color = SecondaryText) }
                     Button(enabled = name.isNotBlank() && name.length <= 64,
-                        onClick = { onSave(name, gridRows, portrait, names) }) { Text("Save", fontWeight = FontWeight.Bold) }
+                        onClick = { onSave(name, gridRows, portrait, names, device) }) { Text("Save", fontWeight = FontWeight.Bold) }
                 }
                 BoxWithConstraints(Modifier.weight(1f, fill = false)) {
                     val wide = maxWidth >= 530.dp
@@ -573,6 +585,14 @@ fun SettingsDialog(
                     }
                     val actions: @Composable () -> Unit = {
                         Column {
+                            if (gridRows != 4) {
+                                SettingsSwitch("Stream Deck device", device) { device = it }
+                                if (device) {
+                                    val status = deviceStatus?.takeIf { gridRows == currentGridRows }
+                                    Text(status ?: "Save, then choose Add Network Device in Stream Deck. Use trusted Wi-Fi only. Key images and presses are unencrypted.",
+                                        color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                             SettingsSwitch("Allow portrait", portrait) { portrait = it }
                             SettingsSwitch("Show key names", names) { names = it }
                             SettingsAction("Choose a computer", Icons.Default.Computer, onClick = onChooseComputer)

@@ -4,6 +4,8 @@ Build on the [existing deck](DECK-PLAN.md). A phone should show the current stat
 
 All three priorities are implemented in the current source. [Set up the tools](README.md#use-the-new-tools) or [make a plugin](plugins/README.md). These are local preview builds. The downloads for the last published release still contain the earlier code.
 
+The Android app also works as a [Stream Deck network device](README.md#use-android-as-a-stream-deck-network-device) in Neo and Classic layouts. In that mode Stream Deck owns the key artwork, profiles and actions.
+
 ## P0 · Everyday keys
 
 - Add pasteable text, including multiline snippets. Keep the content out of the phone payload. Check foreground focus, clipboard behavior and missing permissions.
