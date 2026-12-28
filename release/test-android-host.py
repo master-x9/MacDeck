@@ -18,6 +18,8 @@ sys.path.insert(0, str(root / 'windows'))
 from network import NetworkManager
 from page_store import PageStore
 
+APPLICATION_ID = "com.example.macdeck.preview" if "--preview" in sys.argv else "com.example.macdeck"
+
 
 def shell(*args):
     return subprocess.check_output(["adb", "shell", *args], timeout=20, text=True).strip()
@@ -56,7 +58,7 @@ def tap(label, rotation=None):
             package, text = item.get("package"), item.get("text", "")
             if item.get("enabled") != "true":
                 continue
-            notes = label == "Connect by IP" and package == "com.example.macdeck" and text.lower() == "done"
+            notes = label == "Connect by IP" and package == APPLICATION_ID and text.lower() == "done"
             if not notes and label not in (text, item.get("content-desc"), item.get("class")):
                 continue
             x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
@@ -95,7 +97,7 @@ async def exercise_release(host, main, folder):
     async def command(*args):
         await asyncio.to_thread(shell, *args)
 
-    launch = ("am", "start", "-W", "-n", "com.example.macdeck/.MainActivity")
+    launch = ("am", "start", "-W", "-n", f"{APPLICATION_ID}/com.example.macdeck.MainActivity")
     await command("settings", "put", "system", "accelerometer_rotation", "0")
     await command("settings", "put", "system", "user_rotation", "0")
     await command(*launch)
@@ -114,11 +116,12 @@ async def exercise_release(host, main, folder):
     await command("settings", "put", "system", "user_rotation", "1")
     await asyncio.to_thread(tap, "Back", 1)
     await wait_until(lambda: host.visible_page == main.id)
-    await command("am", "force-stop", "com.example.macdeck")
+    await command("am", "force-stop", APPLICATION_ID)
     await wait_until(lambda: host.active_phone is None)
     await command(*launch)
     await wait_until(lambda: host.visible_page == main.id and host.connected_client_id == client)
-    print("Optimized APK paired by IP, changed folders, rotated and reconnected without a second code.")
+    await command("am", "force-stop", APPLICATION_ID)
+    print(APPLICATION_ID, "paired by IP, changed folders, rotated and reconnected without a second code.")
 
 
 async def run(directory):

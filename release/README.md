@@ -10,7 +10,7 @@ CI signs disposable copies of the original 1.0 and Preview 1.3.1 APKs and both c
 VERIFY_ONLY=1 bash release/check-android.sh MacDeck-Preview-1.4.0.apk MacDeck-Preview-1.3.1.apk
 ```
 
-The original Android app uses `com.example.macdeck` and its own update feed. The `--apk` option checks the SHA-256 signer fingerprint from the [original distribution](https://github.com/master-x9/MacDeck/releases/tag/2026.11.27.2) before preparing that feed. Preview uses `com.example.macdeck.preview` and updates by installing the next matching preview APK. Never put a Preview APK or a CI test APK in the original channel.
+The original Android app uses `com.example.macdeck` and its own update feed. The `--apk` option checks the SHA-256 signer fingerprint from the [original distribution](https://github.com/master-x9/MacDeck/releases/tag/2026.11.27.2) before preparing that feed. Preview uses `com.example.macdeck.preview` and updates by installing the next matching preview APK. It omits the package-install permission and the update file provider. The emulator jobs test pairing, rotation and trusted reconnect on both optimized APKs. Never put a Preview APK or a CI test APK in the original channel.
 
 ## Keep the same Mac signing identity across updates
 

@@ -69,6 +69,18 @@ jobs:
       - name: Build the APKs once for every device
         working-directory: android
         run: bash gradlew :app:assembleRelease :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Only the regular APK can request installation of updates
+        working-directory: android/app/build/outputs/apk
+        run: |
+          for variant in release preview; do
+            "$ANDROID_HOME/build-tools/37.0.0/aapt" dump xmltree "$variant/app-$variant-unsigned.apk" AndroidManifest.xml > "$RUNNER_TEMP/$variant.txt"
+          done
+          grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/release.txt"
+          grep -q 'com.example.macdeck.updates' "$RUNNER_TEMP/release.txt"
+          if grep -Eq 'REQUEST_INSTALL_PACKAGES|com\.example\.macdeck\.preview\.updates' "$RUNNER_TEMP/preview.txt"; then
+            echo 'Preview unexpectedly includes the installer permission or provider.'
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Android-test-apks
@@ -135,5 +147,7 @@ jobs:
           done
           bash release/check-android.sh preview.apk baseline.apk
           bash release/check-android.sh release.apk legacy.apk
-      - name: Pair the optimized APK, rotate and reconnect
-        run: '"$RUNNER_TEMP/host/bin/python" -B release/test-android-host.py --installed'
+      - name: Pair both optimized APKs, rotate and reconnect
+        run: |
+          "$RUNNER_TEMP/host/bin/python" -B release/test-android-host.py --installed
+          "$RUNNER_TEMP/host/bin/python" -B release/test-android-host.py --installed --preview
