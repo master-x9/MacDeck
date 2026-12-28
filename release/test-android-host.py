@@ -23,18 +23,37 @@ def shell(*args):
     return subprocess.check_output(["adb", "shell", *args], timeout=20, text=True).strip()
 
 
-def tap(label):
-    visible = []
+def screen():
+    file = "/data/local/tmp/macdeck_ui.xml"
+    result = shell("uiautomator", "dump", file)
+    if "dumped" not in result.lower():
+        return ET.Element("hierarchy")
+    try:
+        return ET.fromstring(shell("cat", file))
+    finally:
+        shell("rm", file)
+
+
+def describe(ui):
+    # Report labels and field lengths only. Never put the pairing code in an Actions log.
+    labels = []
+    for item in ui.iter("node"):
+        text = item.get("text") or item.get("content-desc", "")
+        if item.get("class") == "android.widget.EditText":
+            text = f"input length {len(text)}"
+        if text:
+            labels.append(re.sub(r"[0-9a-f]{8,}", "…", text[:50], flags=re.I))
+    return ui.get("rotation"), labels[:18]
+
+
+def tap(label, rotation=None):
     for _ in range(8):
-        result = shell("uiautomator", "dump", "/sdcard/macdeck-ui.xml")
-        if "dumped" not in result.lower():
-            time.sleep(0.5)
+        ui = screen()
+        if rotation is not None and ui.get("rotation") != str(rotation):
+            time.sleep(0.3)
             continue
-        visible = []
-        for item in ET.fromstring(shell("cat", "/sdcard/macdeck-ui.xml")).iter("node"):
+        for item in ui.iter("node"):
             package, text = item.get("package"), item.get("text", "")
-            if text and item.get("class") != "android.widget.EditText":
-                visible.append((package, re.sub(r"[0-9a-f]{8,}", "…", text[:50], flags=re.I)))
             if item.get("enabled") != "true":
                 continue
             notes = label == "Connect by IP" and package == "com.example.macdeck" and text.lower() == "done"
@@ -49,12 +68,22 @@ def tap(label):
                 break
             return
         time.sleep(0.3)
-    raise AssertionError(f"Missing accessible control {label}. Visible labels {visible[:15]}")
+    raise AssertionError(f"Missing accessible control {label}. Screen {describe(ui)}")
 
 
 def enter(text):
     tap("android.widget.EditText")
+    # Let the input method finish opening so it cannot swallow the first keystrokes.
+    for _ in range(4):
+        if any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true"
+               for n in screen().iter("node")):
+            break
+    else:
+        raise AssertionError("Input did not receive focus")
     shell("input", "text", text)
+    ui = screen()
+    if not any(n.get("class") == "android.widget.EditText" and n.get("text") == text for n in ui.iter("node")):
+        raise AssertionError(f"Input was not accepted. Screen {describe(ui)}")
 
 
 async def exercise_release(host, main, folder):
@@ -80,10 +109,10 @@ async def exercise_release(host, main, folder):
     await asyncio.to_thread(tap, "Pair")
     await wait_until(lambda: host.visible_page == main.id)
     client = host.connected_client_id
-    await asyncio.to_thread(tap, "Studio")
+    await asyncio.to_thread(tap, "Studio", 0)
     await wait_until(lambda: host.visible_page == folder.id)
     await command("settings", "put", "system", "user_rotation", "1")
-    await asyncio.to_thread(tap, "Back")
+    await asyncio.to_thread(tap, "Back", 1)
     await wait_until(lambda: host.visible_page == main.id)
     await command("am", "force-stop", "com.example.macdeck")
     await wait_until(lambda: host.active_phone is None)
@@ -111,6 +140,7 @@ async def run(directory):
                 try:
                     await exercise_release(host, main, folder)
                 except Exception:
+                    print("Visible screen", describe(screen()))
                     print("Host status", host.status, "folder selected", store.selected_page_id == folder.id,
                           "folder visible", host.visible_page == folder.id)
                     raise

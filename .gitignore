@@ -17,6 +17,9 @@ test_*.swift
 
 /Vendor/Sparkle/
 /release/out/
+/android/app/release/
+/android/app/preview/
+*.p12
 *.jks
 *.keystore
 keystore.properties

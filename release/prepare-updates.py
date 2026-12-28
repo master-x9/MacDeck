@@ -17,7 +17,7 @@ parser.add_argument("notes", type=Path)
 parser.add_argument("--app", type=Path)
 parser.add_argument("--apk", type=Path)
 parser.add_argument("--windows-zip", type=Path, help="Velopack WinDeck-win-Portable.zip")
-parser.add_argument("--identity", default="-", help="Mac codesign identity (default: ad-hoc)")
+parser.add_argument("--identity", help="Mac codesign identity. Defaults to the configured local key or '-' for ad-hoc.")
 parser.add_argument("--out", type=Path, required=True)
 args = parser.parse_args()
 if not re.fullmatch(r"[A-Za-z0-9._-]+", args.tag) or not (args.apk or args.app or args.windows_zip):
@@ -43,6 +43,16 @@ if args.apk:
     android_version = int(package[1]), package[2]
 
 if args.app:
+    pin = Path.home() / "Library/Application Support/MacDeck Signing/identity.sha1"
+    identity = args.identity
+    requirement = []
+    if identity is None and pin.exists():
+        identity = pin.read_text().strip()
+        if not re.fullmatch(r"[0-9A-F]{40}", identity):
+            raise SystemExit("Invalid MacDeck signing identity. Restore the original signing fingerprint.")
+        requirement = ["-R", f'=identifier "com.jk.MacDeck" and certificate leaf = H"{identity}"']
+    elif identity is None:
+        identity = "-"
     project = Path(__file__).resolve().parents[1]
     bins = project / "Vendor/Sparkle/bin"
     info = plistlib.loads((args.app / "Contents/Info.plist").read_bytes())
@@ -60,9 +70,12 @@ if args.app:
         sparkle_license = project / "Vendor/Sparkle/LICENSE"
         if sparkle_license.exists():
             shutil.copy2(sparkle_license, resources / "Sparkle-LICENSE")
-        subprocess.run(["codesign", "--force", "--deep", "--sign", args.identity,
+        subprocess.run(["codesign", "--force", "--deep", "--sign", identity,
                         "--preserve-metadata=identifier,entitlements,flags,runtime", app], check=True)
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", *requirement, app], check=True)
+        entitlements = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", app]))
+        if entitlements.get("com.apple.security.get-task-allow"):
+            raise SystemExit("Debug entitlement get-task-allow is enabled. Rebuild the MacDeck Release target.")
         subprocess.run(["ditto", "-c", "-k", "--keepParent", app, package], check=True)
         (Path(staging) / "Applications").symlink_to("/Applications")
         subprocess.run(["hdiutil", "create", "-ov", "-volname", "MacDeck", "-srcfolder", staging,

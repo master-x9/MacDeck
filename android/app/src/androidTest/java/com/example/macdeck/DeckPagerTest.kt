@@ -43,7 +43,14 @@ class DeckPagerTest {
         val connect = compose.onNodeWithText("Connect")
         field.performTextInput("example.com")
         connect.assertIsNotEnabled()
+        field.performImeAction()
+        compose.runOnIdle { assertNull(chosen) }
         field.performTextReplacement("10.0.2.2")
+        field.performImeAction()
+        compose.runOnIdle {
+            assertEquals(localComputer("10.0.2.2"), chosen)
+            chosen = null
+        }
         connect.assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(localComputer("10.0.2.2"), chosen) }
     }

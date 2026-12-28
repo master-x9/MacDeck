@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -187,6 +191,9 @@ class MainActivity : FragmentActivity() {
                                 var submitted by remember(state.hostName) { mutableStateOf(false) }
                                 var manual by remember(state.hostName) { mutableStateOf(false) }
                                 val validCode = Regex("[0-9a-fA-F]{32}").matches(code.filterNot(Char::isWhitespace))
+                                fun pair() {
+                                    if (validCode && !submitted) submitted = viewModel.submitPairingCode(code)
+                                }
                                 AlertDialog(
                                     onDismissRequest = viewModel::chooseAnotherComputer,
                                     title = { Text("Pair with ${state.hostName}") },
@@ -199,14 +206,16 @@ class MainActivity : FragmentActivity() {
                                                 onValueChange = { code = it },
                                                 label = { Text("Code shown on the computer") },
                                                 singleLine = true,
-                                                enabled = !submitted
+                                                enabled = !submitted,
+                                                keyboardOptions = connectionKeyboard,
+                                                keyboardActions = KeyboardActions(onGo = { pair() })
                                             )
                                         }
                                     },
                                     confirmButton = {
                                         TextButton(
                                             enabled = !submitted && (!manual || validCode),
-                                            onClick = { if (manual) submitted = viewModel.submitPairingCode(code) else scanPairingQR() }
+                                            onClick = { if (manual) pair() else scanPairingQR() }
                                         ) { Text(if (submitted) "Verifying…" else if (manual) "Pair" else "Scan QR") }
                                     },
                                     dismissButton = {
@@ -319,6 +328,10 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private val connectionKeyboard = KeyboardOptions(
+    keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go, autoCorrectEnabled = false
+)
+
 @Composable
 internal fun AddressDialog(state: AppUiState.EnterAddress, connect: (DiscoveredMac) -> Unit, cancel: () -> Unit) {
     var address by remember(state) { mutableStateOf(state.initial) }
@@ -335,6 +348,8 @@ internal fun AddressDialog(state: AppUiState.EnterAddress, connect: (DiscoveredM
                     value = address, onValueChange = { address = it },
                     label = { Text("Computer IP address") },
                     placeholder = { Text("192.168.1.10") },
+                    keyboardOptions = connectionKeyboard,
+                    keyboardActions = KeyboardActions(onGo = { computer?.let(connect) }),
                     isError = address.isNotBlank() && computer == null,
                     singleLine = true
                 )

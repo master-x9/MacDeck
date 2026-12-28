@@ -12,7 +12,7 @@ if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -u):rw" /dev/kvm; fi
 export ANDROID_AVD_HOME
 ANDROID_AVD_HOME="$(mktemp -d "$RUNNER_TEMP/macdeck-avd.XXXXXXXX")"
 avdmanager create avd -n macdeck-check -k "$image" <<<no
-echo "disk.dataPartition.size=3072M" >> "$ANDROID_AVD_HOME/macdeck-check.avd/config.ini"
+printf 'disk.dataPartition.size=3072M\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/macdeck-check.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -avd macdeck-check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'tail -60 "$RUNNER_TEMP/emulator.log"' ERR
@@ -27,6 +27,7 @@ done
 adb shell input keyevent KEYCODE_WAKEUP
 if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 adb shell settings put system screen_off_timeout 1800000
+adb shell settings put secure show_ime_with_hard_keyboard 0
 # Dismiss the one-time full-screen tutorial on the disposable device.
 adb shell settings put secure immersive_mode_confirmations confirmed
 for field in window_animation_scale transition_animation_scale animator_duration_scale; do

@@ -24,7 +24,8 @@ class ReleaseTests(unittest.TestCase):
         self.out = self.root / "out"
 
     def run_release(self, *arguments):
-        with patch.object(sys, "argv", [str(SCRIPT), "release-2026.11", str(self.notes),
+        with patch.object(Path, "home", return_value=self.root), \
+                patch.object(sys, "argv", [str(SCRIPT), "release-2026.11", str(self.notes),
                                        "--out", str(self.out), *map(str, arguments)]):
             runpy.run_path(str(SCRIPT), run_name="__main__")
 
@@ -78,7 +79,7 @@ class ReleaseTests(unittest.TestCase):
             elif command[0] == "ditto" or command[0] == "hdiutil":
                 Path(command[-1]).write_bytes(b"packaged signed app")
 
-        with patch("subprocess.check_output", side_effect=["public-key", "signature"]), \
+        with patch("subprocess.check_output", side_effect=["public-key", plistlib.dumps({}), "signature"]), \
                 patch("subprocess.run", side_effect=run):
             self.run_release("--app", app)
         sign, verify, archive, dmg = calls[1:5]
@@ -94,6 +95,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('MacOSVersion.new("26.5")', cask)
         self.assertIn(hashlib.sha256((self.out / "MacDeck.dmg").read_bytes()).hexdigest(), cask)
 
+    def test_debug_permission_stops_release(self):
+        entitlements = plistlib.dumps({"com.apple.security.get-task-allow": True})
+        with patch("subprocess.check_output", side_effect=["public-key", entitlements]), patch("subprocess.run"):
+            with self.assertRaisesRegex(SystemExit, "get-task-allow"):
+                self.run_release("--app", self.mac_app())
+        self.assertFalse((self.out / "MacDeck-update.zip").exists())
+
     def test_signing_failure_stops_release(self):
         with patch("subprocess.check_output", return_value="public-key"), \
                 patch("subprocess.run", side_effect=[None, subprocess.CalledProcessError(1, "codesign")]):
@@ -101,6 +109,23 @@ class ReleaseTests(unittest.TestCase):
                 self.run_release("--app", self.mac_app())
         self.assertFalse((self.out / "MacDeck-update.zip").exists())
         self.assertFalse((self.out / "homebrew-macdeck").exists())
+
+    def test_pinned_identity_must_match_before_packaging(self):
+        app = self.mac_app()
+        pin = self.root / "Library/Application Support/MacDeck Signing/identity.sha1"
+        pin.parent.mkdir(parents=True)
+        pin.write_text("-")
+        with self.assertRaisesRegex(SystemExit, "signing identity"):
+            self.run_release("--app", app)
+        pin.write_text("AB" * 20 + "\n")
+        with patch("subprocess.check_output", return_value="public-key"), \
+                patch("subprocess.run", side_effect=[None, None, subprocess.CalledProcessError(1, "codesign")]) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_release("--app", app)
+        self.assertEqual(run.call_args_list[1].args[0][4], "AB" * 20)
+        self.assertIn('=identifier "com.jk.MacDeck" and certificate leaf = H"' + "AB" * 20 + '"',
+                      run.call_args.args[0])
+        self.assertFalse((self.out / "MacDeck-update.zip").exists())
 
     def test_only_original_channel_signer_can_create_a_feed(self):
         apk = self.root / "candidate.apk"
