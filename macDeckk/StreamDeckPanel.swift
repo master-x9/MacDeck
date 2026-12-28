@@ -36,8 +36,10 @@ nonisolated struct StreamDeckPanel: Sendable {
                 let slot = key.row * columns + key.column
                 if name.isEmpty {
                     let plugins = root.deletingLastPathComponent().appendingPathComponent("Plugins")
-                    guard let icon = Self.pluginIcon(plugins, action, key.state, slot, rows), icon.image.count <= remaining else { return nil }
-                    remaining -= icon.image.count
+                    guard let icon = Self.pluginIcon(plugins, action, key.state, slot, rows) else { return nil }
+                    let size = icon.image.count + (icon.alternate?.count ?? 0)
+                    guard size <= remaining else { return nil }
+                    remaining -= size
                     return icon
                 }
                 guard name.hasPrefix("Images/"), !name.dropFirst(7).contains("/"), !name.contains("\0"),
@@ -64,6 +66,7 @@ nonisolated struct StreamDeckPanel: Sendable {
         var overlay = false
         var path: String?
         var png: Data?
+        var alternate: Data?
         switch type {
         case "com.elgato.streamdeck.page.previous", "com.elgato.streamdeck.page.next",
              "com.elgato.streamdeck.profile.backtoparent":
@@ -97,7 +100,10 @@ nonisolated struct StreamDeckPanel: Sendable {
             switch settings?["multimediaCommand"] as? String {
             case "previousTrack": path = spotify + "playback/previous"
             case "nextTrack": path = spotify + "playback/next"
-            case "togglePlayPause": path = spotify + "playback/play"
+            case "togglePlayPause":
+                // Spotify uses a single action state for both glyphs.
+                path = spotify + "playback/play"
+                alternate = image(plugins.appendingPathComponent(spotify + "playback/pause.svg"))
             default: return nil
             }
             overlay = true
@@ -111,7 +117,7 @@ nonisolated struct StreamDeckPanel: Sendable {
         }
         return StreamDeckArtwork(slot: slot, image: png, title: title, fontSize: style["FontSize"] as? Int ?? 12,
             alignment: style["TitleAlignment"] as? String ?? "bottom", color: style["TitleColor"] as? String ?? "#ffffff",
-            overlay: overlay)
+            overlay: overlay, alternate: alternate)
     }
 
     private static func navigation(_ type: String) -> Data? {

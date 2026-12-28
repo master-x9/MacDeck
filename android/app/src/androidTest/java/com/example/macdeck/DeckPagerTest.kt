@@ -434,7 +434,9 @@ class DeckPagerTest {
         squareKey(compose.onNodeWithText("Level"))
         repeat(2) {
             compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performTouchInput { click() }
-            squareKey(compose.onNodeWithContentDescription("Stream Deck key 15").assertIsDisplayed())
+            for (slot in 1..15) {
+                squareKey(compose.onNodeWithContentDescription("Stream Deck key $slot").assertIsDisplayed())
+            }
             compose.onNodeWithContentDescription("Switch to MacDeck").performTouchInput { click() }
             currentPage("Work")
         }
@@ -476,6 +478,17 @@ class DeckPagerTest {
         assertNull(panel.faces[0].value)
         panel.applyArtwork(original(Color.RED))
         assertEquals("Mute", panel.faces[0].value?.title)
+        val play = red.keys.single()
+        val pause = original(Color.BLUE).keys.single().image
+        fun overlay(alternate: String) = KeyArtwork(panel.revision, listOf(play.copy(overlay = true, alternate = alternate)))
+        draw(Color.BLUE)
+        panel.applyArtwork(overlay(pause))
+        assertEquals(Color.BLUE, panel.faces[0].value?.bitmap?.getPixel(0, 0))
+        draw(Color.RED)
+        panel.applyArtwork(overlay(play.image))
+        assertNull(panel.faces[0].value)
+        panel.applyArtwork(overlay(pause))
+        assertEquals(Color.RED, panel.faces[0].value?.bitmap?.getPixel(0, 0))
     }
 
     @Test fun liveKeyScalingKeepsOrientationAndDoesNotOverwriteAnEarlierFrame() {
@@ -525,10 +538,18 @@ class DeckPagerTest {
             assertEquals(25, meter.percentage(pixels, 25))
             assertNull(meter.percentage(pixels, 90))
             assertNull(meter.render(image))
+            image.eraseColor(background)
+            ink.color = Color.rgb(255, 68, 68)
+            panel.drawText("86%", n / 2f, n * 30 / 144f + (n * 20 + 72) / 144, ink)
+            val jpeg = ByteArrayOutputStream().apply { image.compress(Bitmap.CompressFormat.JPEG, 60, this) }.toByteArray()
+            android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size).getPixels(pixels, 0, n, 0, 0, n, n)
+            assertEquals(86, meter.percentage(pixels, 84))
+            assertNull(meter.percentage(pixels, 66))
+            // Give 25 and 86 identical glyphs. Even a matching endpoint must not break a tie.
             val duplicate = IntArray(n * n / 4)
-            reference.getPixels(duplicate, 0, n, 0, n / 4 * 5, n, n / 4)
-            reference.setPixels(duplicate, 0, n, n, n / 4 * 5, n, n / 4)
-            assertNull(MonitorKey(n, reference).percentage(pixels, 25))
+            reference.getPixels(duplicate, 0, n, n, n / 4 * 17, n, n / 4)
+            reference.setPixels(duplicate, 0, n, 0, n / 4 * 5, n, n / 4)
+            assertNull(MonitorKey(n, reference).percentage(pixels, 86))
         }
     }
 

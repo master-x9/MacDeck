@@ -508,6 +508,7 @@ nonisolated struct StreamDeckArtwork: Codable, Sendable {
     let color: String
     var overlay: Bool? = nil
     var meter: Bool? = nil
+    var alternate: Data? = nil
 }
 
 /// Messages the Mac host sends down to the phone client.

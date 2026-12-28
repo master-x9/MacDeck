@@ -608,13 +608,22 @@ struct MacDeckChecks {
         precondition(panel.artwork(root: root, rows: 3, slots: 1).isEmpty)
         try Data(#"<svg width="144" height="144"><image href="file:///example"/></svg>"#.utf8).write(to: svg)
         precondition(read(0).isEmpty)
-        func writePlugin(_ type: String, style: [String: Any] = [:]) throws {
+        func writePlugin(_ type: String, style: [String: Any] = [:], settings: [String: Any] = ["graphStyle": "area"]) throws {
             let key: [String: Any] = ["ActionID": action.uuidString, "UUID": type, "States": [style],
-                                      "Settings": ["graphStyle": "area"]]
+                                      "Settings": settings]
             let control: [String: Any] = ["Type": "Keypad", "Actions": ["2,1": key]]
             try JSONSerialization.data(withJSONObject: ["Controllers": [control]])
                 .write(to: layer.appendingPathComponent("manifest.json"))
         }
+        let playback = vectors.deletingLastPathComponent().appendingPathComponent("playback")
+        try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
+        for (name, radius) in [("play", 40), ("pause", 12)] {
+            let glyph = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"144\" height=\"144\"><circle cx=\"72\" cy=\"72\" r=\"\(radius)\"/></svg>"
+            try Data(glyph.utf8).write(to: playback.appendingPathComponent(name + ".svg"))
+        }
+        try writePlugin("com.elgato.spotify.player-control", settings: ["multimediaCommand": "togglePlayPause"])
+        let toggle = read(0)
+        precondition(toggle.count == 1 && toggle[0].overlay == true && toggle[0].alternate != nil && toggle[0].alternate != toggle[0].image)
         try writePlugin("com.nativehardwaremonitor.cpu", style: ["Title": "CPU", "TitleAlignment": "top"])
         for rows in [2, 3] {
             let n = rows == 2 ? 96 : 72

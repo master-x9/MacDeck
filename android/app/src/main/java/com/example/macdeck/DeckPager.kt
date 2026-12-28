@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import com.example.macdeck.ui.theme.Ice
 import com.example.macdeck.ui.theme.Panel
 import com.example.macdeck.ui.theme.SecondaryText
@@ -162,7 +163,8 @@ internal fun DeckPager(
                 switch -> 38.dp
                 else -> 22.dp
             }
-            BoxWithConstraints(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
+            // Keep the page picker's expanded touch area out of the bottom row.
+            BoxWithConstraints(Modifier.fillMaxWidth().height(height).clipToBounds(), contentAlignment = Alignment.Center) {
                 val compact = switch && maxWidth < 590.dp
                 val room = if (compact) Modifier.fillMaxWidth().padding(end = 104.dp) else Modifier
                 Box(room, contentAlignment = Alignment.Center) {

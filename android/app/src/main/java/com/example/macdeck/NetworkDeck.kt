@@ -131,31 +131,40 @@ internal class DeckDisplay(val model: DeckModel) {
         }
     }
 
+    private fun decodeArtwork(encoded: String, meter: Boolean): Bitmap? {
+        if (encoded.length > 350000) return null
+        val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return null }
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        if (size.outMimeType != "image/png") return null
+        if (meter) {
+            if (size.outWidth != model.pixels * 5 || size.outHeight != model.pixels / 4 * 21) return null
+        } else if (size.outWidth !in 97..512 || size.outHeight != size.outWidth) return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
     fun applyArtwork(message: KeyArtwork) {
         if (message.keys.size > model.keys || message.revision > revision) return
         for (key in message.keys) {
             val i = key.slot
-            if (i !in faces.indices || key.image.length > 350000 || (key.title?.length ?: 0) > 256) continue
+            if (i !in faces.indices || (key.title?.length ?: 0) > 256) continue
+            if (key.meter && (key.overlay || key.title !in listOf("CPU", "RAM"))) continue
+            if (key.alternate != null && !key.overlay) continue
             val raw = synchronized(this) {
                 if (changed[i] > message.revision || faces[i].value != null) null else tiles[i].value
             } ?: continue
-            val bytes = try { Base64.decode(key.image, Base64.DEFAULT) } catch (_: IllegalArgumentException) { continue }
-            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
-            if (size.outMimeType != "image/png") continue
-            if (key.meter) {
-                if (key.overlay || key.title !in listOf("CPU", "RAM") ||
-                    size.outWidth != model.pixels * 5 || size.outHeight != model.pixels / 4 * 21) continue
-            } else if (size.outWidth !in 97..512 || size.outHeight != size.outWidth) continue
-            val art = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            val art = decodeArtwork(key.image, key.meter) ?: continue
             val monitor = if (key.meter) MonitorKey(model.pixels, art) else null
             val bitmap = if (monitor != null) {
                 val jpeg = synchronized(this) { frames[i] } ?: continue
                 val frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: continue
                 monitor.render(frame) ?: continue
             } else {
-                if (!matchesKey(raw, art, key)) continue
-                art
+                val first = art.takeIf { matchesKey(raw, it, key) }
+                val other = key.alternate?.let { decodeArtwork(it, false) }?.takeIf { matchesKey(raw, it, key) }
+                // Bright album art can match both masks. Keep the live image if ambiguous.
+                if (first != null && other != null) continue
+                first ?: other ?: continue
             }
             synchronized(this) {
                 if (tiles[i].value === raw) faces[i].value = Face(bitmap, key.title, key.fontSize, key.alignment, key.color, key.overlay, monitor)

@@ -216,7 +216,7 @@ class PongMessage : ServerMessage()
 data class StreamDeckArtwork(
     val slot: Int, val image: String, val title: String? = null, val fontSize: Int = 11,
     val alignment: String = "bottom", val color: String = "#ffffff", val overlay: Boolean = false,
-    val meter: Boolean = false
+    val meter: Boolean = false, val alternate: String? = null
 )
 
 @Serializable
