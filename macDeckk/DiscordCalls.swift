@@ -4,7 +4,7 @@ import ApplicationServices
 import Combine
 import OSLog
 
-nonisolated enum DiscordCallButton: String, Codable, CaseIterable {
+nonisolated enum DiscordCallButton: String, Codable, CaseIterable, Sendable {
     case deafen, undeafen, toggleDeafen, share, stopShare, openDiscord
     case mute, unmute, cameraOn, cameraOff, disconnect, answer, decline, showCall, toggleMute
 
@@ -142,7 +142,7 @@ final class DiscordCalls: ObservableObject {
 
     private init() {
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor [weak self] in self?.refresh() }
         }
     }
 
@@ -213,15 +213,15 @@ final class DiscordCalls: ObservableObject {
             if button == .answer { icon = Self.badged(.init(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil), badge: "☎") }
             result.tiles[slot] = DeckTile(slotIndex: slot, tileType: .discordControl(action: .call(button)), customLabel: button.label, iconData: icon)
         }
-        for (index, entry) in snapshot.entries.enumerated() {
+        for (index, entry) in snapshot.entries.prefix(DeckPage.slotCount - 5).enumerated() {
             let image = entry.artworkURL.flatMap { sidebarArt.object(forKey: $0 as NSURL) }
             let icon = Self.sidebarIcon(entry, image: image)
             result.tiles[5 + index] = DeckTile(slotIndex: 5 + index, tileType: .discordControl(action: .sidebar(entry.key)), customLabel: entry.name, iconData: icon)
         }
-        page = result
+        page = result.retainingKeyIDs(from: page)
         sidebarTask = Task {
             var windows: [SCWindow]?
-            for (index, entry) in snapshot.entries.enumerated() {
+            for (index, entry) in snapshot.entries.prefix(DeckPage.slotCount - 5).enumerated() {
                 guard !Task.isCancelled else { return }
                 if let url = entry.artworkURL, sidebarArt.object(forKey: url as NSURL) != nil { continue }
                 var photo: NSImage?

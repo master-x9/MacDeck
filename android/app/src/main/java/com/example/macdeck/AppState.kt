@@ -2,14 +2,11 @@ package com.example.macdeck
 
 import android.app.Application
 import android.content.Context
-import android.util.Log
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,6 +15,7 @@ import java.util.UUID
 
 sealed class AppUiState {
     object Searching : AppUiState()
+    object DiscoveryFailed : AppUiState()
     /** Multiple Macs found and no preferred one is on the network — let the user pick. */
     data class SelectingMac(val macs: List<DiscoveredMac>) : AppUiState()
     data class Connecting(val hostName: String) : AppUiState()
@@ -25,7 +23,13 @@ sealed class AppUiState {
     data class EnterPairingCode(val hostName: String) : AppUiState()
     data class PairingDenied(val hostName: String) : AppUiState()
     data class VersionMismatch(val requiredVersion: Int) : AppUiState()
-    data class Paired(val pages: List<DeckPage>, val isDisconnected: Boolean = false, val isLocked: Boolean = false) : AppUiState()
+    data class Paired(
+        val pages: List<DeckPage> = emptyList(),
+        val isDisconnected: Boolean = false,
+        val isLocked: Boolean = false,
+        val targetPageID: String? = null,
+        val error: String? = null
+    ) : AppUiState()
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -35,30 +39,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<AppUiState>(AppUiState.Searching)
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
-    private val _scrollToPage = MutableSharedFlow<String>(replay = 0)
-    val scrollToPage: SharedFlow<String> = _scrollToPage.asSharedFlow()
-
     private var clientID: String = prefs.getString("client_id", null) ?: run {
         val newID = UUID.randomUUID().toString()
-        prefs.edit().putString("client_id", newID).apply()
+        prefs.edit { putString("client_id", newID) }
         newID
     }
 
     var deviceName: String = prefs.getString("device_name", android.os.Build.MODEL) ?: android.os.Build.MODEL
         private set
 
-    var gridRows: Int = prefs.getInt("grid_rows", 2)
+    var gridRows: Int = prefs.getInt("grid_rows", 2).coerceIn(2, 4)
         private set
 
     /** hostId of the Mac the user last intentionally connected to. */
     private var preferredHostId: String = prefs.getString("preferred_host_id", "") ?: ""
 
-    private var discoveryManager: DiscoveryManager? = null
     private var webSocketManager: WebSocketManager? = null
-    private var lastPairedPages: List<DeckPage> = emptyList()
+    private var lockGeneration = 0
 
-    /** Live list of every MacDeck service currently visible on the network. */
-    private val discoveredMacs = mutableListOf<DiscoveredMac>()
+    private var chooseManually = false
 
     /** serviceName (Bonjour instance name) → DiscoveredMac, so lost events can remove by name. */
     private val macByServiceName = mutableMapOf<String, DiscoveredMac>()
@@ -66,25 +65,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** The Mac we are currently connected / connecting to. */
     private var activeMac: DiscoveredMac? = null
     private var visible = false
+    private var visiblePage: String? = null
     private var connectionGeneration = 0
     private var discoverySettle: Job? = null
 
-    init {
-        discoveryManager = DiscoveryManager(
-            application,
-            onServiceResolved = { mac -> onMacFound(mac) },
-            onServiceLost = { serviceName -> onMacLost(serviceName) }
-        )
+    private val discoveryManager = DiscoveryManager(application,
+        onServiceResolved = { mac ->
+            macByServiceName[mac.serviceName] = mac
+            if (discoverySettle?.isActive != true) {
+                discoverySettle = viewModelScope.launch {
+                    delay(800)
+                    if (visible && activeMac == null) evaluateDiscoveredMacs()
+                }
+            }
+        },
+        onServiceLost = { name ->
+            macByServiceName.remove(name)
+            if (visible && activeMac == null) evaluateDiscoveredMacs()
+        },
+        onFailure = {
+            discoverySettle?.cancel()
+            _uiState.value = AppUiState.DiscoveryFailed
+        }
+    )
+
+    private var scanningGeneration: Int? = null
+
+    fun beginPairingScan() {
+        scanningGeneration = connectionGeneration
+    }
+
+    fun finishPairingScan(payload: String?): Boolean {
+        val current = scanningGeneration == connectionGeneration
+        scanningGeneration = null
+        if (!current || payload == null || !payload.startsWith("MACDECK:2:")) return false
+        return submitPairingCode(payload.removePrefix("MACDECK:2:"))
     }
 
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
         if (visible) {
-            if (activeMac == null) startDiscovery()
+            if (activeMac == null) startDiscovery() else visiblePage?.let(::pageVisible)
         } else {
-            discoveryManager?.stopDiscovery()
+            if (visiblePage != null) webSocketManager?.pageVisible(null)
+            discoveryManager.stopDiscovery()
             // A device-credential prompt can cover the activity during remote unlock.
-            if (_uiState.value !is AppUiState.Paired) clearConnection()
+            if (_uiState.value !is AppUiState.Paired && scanningGeneration != connectionGeneration) clearConnection()
         }
     }
 
@@ -95,81 +121,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         webSocketManager?.disconnect()
         webSocketManager = null
         activeMac = null
-        lastPairedPages = emptyList()
+        visiblePage = null
+        lockGeneration++
     }
 
     // ---------------------------------------------------------------------------
     // Discovery events
     // ---------------------------------------------------------------------------
 
-    private fun onMacFound(mac: DiscoveredMac) {
-        viewModelScope.launch {
-            if (!visible || activeMac != null) return@launch
-            // Deduplicate by hostId (if present) or by host:port.
-            val existing = discoveredMacs.indexOfFirst {
-                (mac.hostId.isNotEmpty() && it.hostId == mac.hostId) ||
-                (it.host == mac.host && it.port == mac.port)
-            }
-            if (existing >= 0) {
-                discoveredMacs[existing] = mac   // refresh metadata
-            } else {
-                discoveredMacs.add(mac)
-            }
-            // Keep reverse index by name (service instance name used by NSD lost events).
-            macByServiceName[mac.serviceName] = mac
-
-            Log.d(TAG, "Macs on network: ${discoveredMacs.map { it.name }}")
-            if (discoverySettle?.isActive != true) {
-                discoverySettle = viewModelScope.launch {
-                    delay(800)
-                    if (visible && activeMac == null) evaluateDiscoveredMacs()
-                }
-            }
-        }
-    }
-
-    private fun onMacLost(serviceName: String) {
-        viewModelScope.launch {
-            val removed = macByServiceName.remove(serviceName)
-            if (removed != null) {
-                discoveredMacs.removeAll { it.hostId == removed.hostId && it.name == removed.name }
-                Log.d(TAG, "Mac left: ${removed.name} — remaining: ${discoveredMacs.map { it.name }}")
-            }
-
-            if (visible && activeMac == null) evaluateDiscoveredMacs()
-        }
-    }
-
-    /**
-     * Decide what to do given the current list of discovered Macs:
-     *  - 0 Macs  → stay in Searching
-     *  - 1 Mac   → connect automatically
-     *  - N Macs, preferred one present → connect to it automatically
-     *  - N Macs, no preferred match   → show SelectingMac picker
-     */
     private fun evaluateDiscoveredMacs() {
-        // Don't disrupt an active connection.
-        val state = _uiState.value
-        if (state is AppUiState.Connecting ||
-            state is AppUiState.PairingPending || state is AppUiState.EnterPairingCode ||
-            (state is AppUiState.Paired && !state.isDisconnected)) return
-
+        val computers = macByServiceName.values.distinctBy { it.hostId.ifEmpty { "${it.host}:${it.port}" } }
+        val preferred = computers.firstOrNull { preferredHostId.isNotEmpty() && it.hostId == preferredHostId }
         when {
-            discoveredMacs.isEmpty() -> {
-                _uiState.value = AppUiState.Searching
-            }
-            discoveredMacs.size == 1 -> {
-                connectToMac(discoveredMacs.first())
-            }
-            else -> {
-                // Multiple Macs: check for the preferred one.
-                val preferred = discoveredMacs.find { it.hostId == preferredHostId }
-                if (preferred != null) {
-                    connectToMac(preferred)
-                } else {
-                    _uiState.value = AppUiState.SelectingMac(discoveredMacs.toList())
-                }
-            }
+            computers.isEmpty() -> _uiState.value = AppUiState.Searching
+            chooseManually -> _uiState.value = AppUiState.SelectingMac(computers)
+            preferred != null -> connectToMac(preferred)
+            computers.size == 1 -> connectToMac(computers.first())
+            else -> _uiState.value = AppUiState.SelectingMac(computers)
         }
     }
 
@@ -177,25 +145,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Connection management
     // ---------------------------------------------------------------------------
 
-    private fun startDiscovery() {
+    fun startDiscovery() {
         if (!visible) return
-        discoveredMacs.clear()
+        discoveryManager.stopDiscovery()
+        discoverySettle?.cancel()
         macByServiceName.clear()
         _uiState.value = AppUiState.Searching
-        discoveryManager?.startDiscovery()
+        discoveryManager.startDiscovery()
     }
 
     fun connectToMac(mac: DiscoveredMac) {
         if (!visible) return
         clearConnection()
         val generation = connectionGeneration
+        chooseManually = false
         activeMac = mac
         _uiState.value = AppUiState.Connecting(mac.name)
-        discoveryManager?.stopDiscovery()
+        discoveryManager.stopDiscovery()
         val codeKey = "pairing_code." + mac.hostId
         webSocketManager = WebSocketManager(
             clientID = clientID,
-            deviceName = deviceName.take(80),
+            deviceName = deviceName.trim().take(64).ifEmpty { "Android" },
             gridRows = gridRows,
             savedCode = mac.hostId.takeIf { it.isNotEmpty() }?.let { pairing.getString(codeKey, null) },
             onMessage = { message -> viewModelScope.launch {
@@ -206,7 +176,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } },
             onPaired = { code -> viewModelScope.launch {
                 if (generation == connectionGeneration && mac.hostId.isNotEmpty()) {
-                    pairing.edit().putString(codeKey, code).apply()
+                    pairing.edit { putString(codeKey, code) }
                 }
             } },
             onDisconnected = { viewModelScope.launch {
@@ -234,95 +204,128 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun submitPairingCode(code: String): Boolean = webSocketManager?.submitCode(code) == true
 
     fun chooseAnotherComputer() {
+        chooseManually = true
         clearConnection()
         preferredHostId = ""
-        prefs.edit().remove("preferred_host_id").apply()
+        prefs.edit { remove("preferred_host_id") }
         startDiscovery()
     }
 
-    private suspend fun handleServerMessage(message: ServerMessage, hostName: String) {
+    private fun handleServerMessage(message: ServerMessage, hostName: String) {
         when (message) {
             is PairingPending -> _uiState.value = AppUiState.PairingPending(hostName)
             is PairingApproved -> {
                 // Save this Mac as preferred now that pairing succeeded.
                 activeMac?.hostId?.takeIf { it.isNotEmpty() }?.let { id ->
                     preferredHostId = id
-                    prefs.edit().putString("preferred_host_id", id).apply()
+                    prefs.edit { putString("preferred_host_id", id) }
                 }
-                val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
-                _uiState.value = AppUiState.Paired(lastPairedPages, isLocked = isLocked)
-                webSocketManager?.requestSync()
+                // Both hosts push the first snapshot as soon as pairing succeeds.
+                _uiState.value = AppUiState.Paired()
             }
             is PairingDenied -> _uiState.value = AppUiState.PairingDenied(hostName)
             is VersionMismatch -> {
                 _uiState.value = AppUiState.VersionMismatch(message.requiredVersion)
                 webSocketManager?.disconnect()
             }
-            is PageSync -> {
-                lastPairedPages = message.page
-                val isLocked = (_uiState.value as? AppUiState.Paired)?.isLocked ?: false
-                _uiState.value = AppUiState.Paired(message.page, isLocked = isLocked)
+            is PageSync -> paired { if (it.isLocked) it else it.copy(pages = message.page) }
+            is SwitchToPage -> paired {
+                if (it.isLocked || message.pageID == LockedPage.ID) it else it.copy(targetPageID = message.pageID)
             }
-            is SwitchToPage -> {
-                _scrollToPage.emit(message.pageID)
-            }
-            is LockStateChanged -> {
-                val current = _uiState.value
-                if (current is AppUiState.Paired) {
-                    Log.d(TAG, "Lock state: ${current.isLocked} → ${message.isLocked}")
-                    _uiState.value = current.copy(isLocked = message.isLocked)
+            is LockStateChanged -> paired {
+                if (it.isLocked == message.isLocked) it else {
+                    lockGeneration++
+                    visiblePage = null
+                    it.copy(isLocked = message.isLocked, pages = emptyList(), targetPageID = null, error = null)
                 }
             }
-            is ErrorMessage -> Log.e(TAG, "Server Error: ${message.message}")
-            is PongMessage  -> Log.d(TAG, "Pong received")
-            else -> {}
+            is ErrorMessage -> paired { it.copy(error = message.message) }
+            is PongMessage -> Unit
         }
     }
 
-    // ---------------------------------------------------------------------------
-    // Public actions
-    // ---------------------------------------------------------------------------
-
-    fun triggerSlot(pageID: String, index: Int) {
-        webSocketManager?.triggerSlot(pageID, index)
+    private fun paired(update: (AppUiState.Paired) -> AppUiState.Paired) {
+        val current = _uiState.value as? AppUiState.Paired ?: return
+        if (!current.isDisconnected) _uiState.value = update(current)
     }
 
-    fun requestSync() {
-        Log.d(TAG, "Manually requesting sync")
-        webSocketManager?.requestSync()
+    fun pageSwitchHandled(id: String) = paired {
+        if (it.targetPageID == id) it.copy(targetPageID = null) else it
     }
 
-    fun updateDeviceName(name: String) {
+    fun pageVisible(id: String) {
+        val paired = _uiState.value as? AppUiState.Paired ?: return
+        if (!paired.isLocked && !paired.isDisconnected && paired.pages.any { it.id == id }) {
+            visiblePage = id
+            if (visible) webSocketManager?.pageVisible(id)
+        }
+    }
+
+    fun clearError() = paired { it.copy(error = null) }
+
+    private fun currentKey(pageID: String, index: Int, tile: DeckTile): DeckTile? {
+        val current = _uiState.value as? AppUiState.Paired ?: return null
+        if (current.isDisconnected || current.isLocked || index !in 0 until gridRows * 5) return null
+        val key = current.pages.find { it.id == pageID }?.tiles?.getOrNull(index)
+        return key?.takeIf { it.id == tile.id && it.tileType == tile.tileType }
+    }
+
+    fun triggerSlot(pageID: String, index: Int, tile: DeckTile) {
+        if (currentKey(pageID, index, tile) != null) webSocketManager?.triggerSlot(pageID, index, tile.id)
+    }
+
+    fun keyInput(pageID: String, index: Int, tile: DeckTile, input: KeyInput) {
+        val key = currentKey(pageID, index, tile) ?: return
+        if (key.control == "trackpad" || input.kind in key.gestureLabels) {
+            webSocketManager?.keyInput(pageID, index, tile.id, input)
+        }
+    }
+
+    fun setLevel(pageID: String, index: Int, tile: DeckTile, value: Int) {
+        if (value in 0..100 && currentKey(pageID, index, tile)?.adjustable == true) {
+            webSocketManager?.setLevel(pageID, index, tile.id, value)
+        }
+    }
+
+    fun triggerLockedSlot(index: Int, authenticate: (() -> Unit) -> Unit) {
+        val current = _uiState.value as? AppUiState.Paired ?: return
+        if (!current.isLocked || current.isDisconnected || LockedPage.page.tiles.getOrNull(index) == null) return
+        val generation = lockGeneration
+        val send = {
+            val state = _uiState.value as? AppUiState.Paired
+            if (generation == lockGeneration && state?.isLocked == true && !state.isDisconnected) {
+                webSocketManager?.triggerSlot(LockedPage.ID, index, null)
+            }
+        }
+        if (index == LockedPage.UNLOCK_SLOT_INDEX) authenticate(send) else send()
+    }
+
+    fun requestSync() { webSocketManager?.requestSync() }
+
+    fun updateSettings(input: String, rows: Int) {
+        val name = input.trim()
+        if (name.isEmpty() || name.length > 64 || rows !in 2..4 || (deviceName == name && gridRows == rows)) return
         deviceName = name
-        prefs.edit().putString("device_name", name).apply()
-        clearConnection()
-        startDiscovery()
-    }
-
-    fun updateGridRows(rows: Int) {
         gridRows = rows
-        prefs.edit().putInt("grid_rows", rows).apply()
+        prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }
         clearConnection()
         startDiscovery()
     }
 
     fun resetPairing() {
         clientID = UUID.randomUUID().toString()
-        pairing.edit().clear().apply()
-        prefs.edit().putString("client_id", clientID).apply()
+        pairing.edit { clear() }
+        prefs.edit { putString("client_id", clientID) }
         preferredHostId = ""
-        prefs.edit().remove("preferred_host_id").apply()
+        prefs.edit { remove("preferred_host_id") }
         clearConnection()
         startDiscovery()
     }
 
     override fun onCleared() {
         super.onCleared()
-        discoveryManager?.stopDiscovery()
+        discoveryManager.stopDiscovery()
         clearConnection()
     }
 
-    companion object {
-        private const val TAG = "AppViewModel"
-    }
 }

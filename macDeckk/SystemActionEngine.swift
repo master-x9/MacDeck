@@ -12,6 +12,16 @@ import AppKit
 import ApplicationServices
 import IOKit.pwr_mgt
 
+extension TileType {
+    nonisolated static func macro(_ name: String) -> (CGKeyCode, CGEventFlags)? {
+        let fields = name.split(separator: "|", omittingEmptySubsequences: false)
+        let allowed: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+        guard fields.count == 3, fields[0] == "MACRO", let code = UInt8(fields[1]),
+              let flags = UInt64(fields[2]), flags & ~allowed.rawValue == 0 else { return nil }
+        return (CGKeyCode(code), CGEventFlags(rawValue: flags))
+    }
+}
+
 @MainActor
 final class SystemActionEngine {
 
@@ -23,7 +33,13 @@ final class SystemActionEngine {
 
     /// IOPMAssertion used to implement the "Keep Awake" toggle tile.
     private var keepAwakeAssertionID: IOPMAssertionID?
-    private(set) var isKeepAwakeActive = false
+    var isKeepAwakeActive: Bool { keepAwakeAssertionID != nil }
+
+    weak var browserMonitor: BrowserMonitor?
+    private let inputQueue = DispatchQueue(label: "com.macdeck.key-events", qos: .userInitiated)
+    private var screenRecordTask: Process?
+    private var stoppingRecording = false
+    var isRecording: Bool { screenRecordTask?.isRunning == true }
 
     private init() {
         refreshAccessibilityPermission(prompt: false)
@@ -53,60 +69,180 @@ final class SystemActionEngine {
 
     // MARK: - Entry point
 
-    /// Executes a tile's action. Call this from the network layer when a
-    /// TRIGGER_SLOT command comes in, or directly from the UI for local testing.
-    func execute(_ type: TileType) {
+    /// Return dispatch errors immediately. Every accepted action reports its result via onFinish.
+    @discardableResult
+    func execute(_ type: TileType, onFinish: (@MainActor (String?) -> Void)? = nil) -> String? {
+        let permission = "Allow MacDeck in System Settings → Privacy & Security → Accessibility."
         switch type {
-        case .app(let bundleID, _):
-            launchApp(bundleIdentifier: bundleID)
+        case .app(let bundleID, let name):
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+                return "Couldn’t find \(name) on this Mac."
+            }
+            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { app, error in
+                let launched = app != nil && error == nil
+                Task { @MainActor in onFinish?(launched ? nil : "Couldn’t open \(name).") }
+            }
+            return nil
+        case .systemControl(.unlockMac):
+            return "Use the Unlock key on the locked screen."
+        case .systemControl(.keepAwake):
+            if !toggleKeepAwake() { return "Couldn’t change Keep Awake." }
+        case .systemControl(.screenshot):
+            return capture(video: false, onFinish: onFinish)
+        case .systemControl(.screenRecord):
+            if screenRecordTask != nil {
+                stopRecording()
+                onFinish?(nil)
+                return nil
+            }
+            return capture(video: true, onFinish: onFinish)
         case .systemControl(let action):
+            if ![.missionControl, .sleepMac].contains(action),
+               !requireAccessibility() { return permission }
+            if action == .quitFrontmostApp && NSApp.isActive { return "Bring the app you want to quit to the front." }
+            if action == .emptyTrash && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" {
+                return "Bring Finder to the front to empty the Trash."
+            }
             performSystemControl(action)
         case .browserControl(let action):
-            performBrowserControl(action)
-        case .website(let urlString, _):
-            openWebsite(urlString)
-        case .shortcut(let name):
-            if name.hasPrefix("MACRO|") {
-                executeMacro(name)
-            } else {
-                runShortcut(named: name)
+            guard requireAccessibility() else { return permission }
+            guard let browser = browserMonitor?.targetBrowser, !browser.isTerminated else {
+                return "Bring a supported browser to the front first."
             }
+            performBrowserControl(action, pid: browser.processIdentifier)
+        case .website(let urlString, _):
+            let address = urlString.contains("://") ? urlString : "https://" + urlString
+            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()),
+                  url.host?.isEmpty == false, NSWorkspace.shared.open(url) else { return "Couldn’t open that website." }
+        case .shortcut(let name) where name.hasPrefix("MACRO|"):
+            guard requireAccessibility() else { return permission }
+            guard let (code, flags) = TileType.macro(name) else {
+                return "Record this key combination again."
+            }
+            injectShortcut(key: code, flags: flags)
+        case .shortcut(let name):
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+            process.arguments = ["run", name]
+            process.terminationHandler = { task in
+                let success = task.terminationStatus == 0
+                Task { @MainActor in onFinish?(success ? nil : "Couldn’t run the shortcut “\(name)”.") }
+            }
+            do { try process.run() }
+            catch { return "Couldn’t start Shortcuts." }
+            return nil
         case .obsControl(let action):
-            OBSControlManager.shared.execute(action)
+            guard OBSControlManager.shared.isConnected else { return "Connect OBS in MacDeck settings." }
+            OBSControlManager.shared.execute(action) { success in
+                onFinish?(success ? nil : "OBS couldn’t complete “\(action.displayName)”. Check OBS and try again.")
+            }
+            return nil
         case .discordControl(let action):
             DiscordControlManager.shared.execute(action)
+        case .tool(let tool) where tool.kind == .developer:
+            guard let action = LocalAction.load(tool) else { return "Configure this local task on this Mac first." }
+            return action.run(onFinish: onFinish)
+        case .tool(let tool) where tool.kind == .window || tool.kind == .workspace:
+            guard requireAccessibility() else { return permission }
+            let layout = WindowLayout()
+            Task {
+                do {
+                    try await Task.detached(priority: .userInitiated) { try layout.apply(tool) }.value
+                    onFinish?(nil)
+                } catch { onFinish?(error.localizedDescription) }
+            }
+            return nil
+        case .tool(let tool) where tool.kind == .trackpad:
+            return "Open this trackpad from a connected Android device."
+        case .tool(let tool) where tool.kind == .switchApp && tool.isValid:
+            guard requireAccessibility(), switchApp(previous: tool.option == "previous") else { return permission }
+        case .tool(let tool) where tool.kind == .text:
+            guard tool.isValid else { return "Check the snippet in the editor." }
+            if tool.option == "paste" && !requireAccessibility() { return permission }
+            return insertText(tool, onFinish: onFinish)
+        case .tool, .multiAction, .pageLink:
+            return "This key requires a deck."
         }
+        onFinish?(nil)
+        return nil
     }
 
-    private func executeMacro(_ macroString: String) {
-        guard requireAccessibility() else { return }
-        
-        let components = macroString.components(separatedBy: "|")
-        guard components.count >= 3,
-              let keyCode = UInt16(components[1]),
-              let flagsRaw = UInt64(components[2]) else {
-            NSLog("PhoneDeck: Invalid macro string: \(macroString)")
-            return
-        }
-        
-        let flags = CGEventFlags(rawValue: flagsRaw)
-        injectMacro(key: keyCode, flags: flags)
+    private func switchApp(previous: Bool) -> Bool {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let command = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true),
+              let tab = CGEvent(keyboardEventSource: source, virtualKey: 48, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 48, keyDown: false),
+              let release = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false) else { return false }
+        command.flags = .maskCommand
+        tab.flags = previous ? [.maskCommand, .maskShift] : .maskCommand
+        up.flags = tab.flags
+        release.flags = []
+        for event in [command, tab, up, release] { event.post(tap: .cghidEventTap) }
+        return true
     }
 
-    // MARK: - App launching
-
-    func launchApp(bundleIdentifier: String) {
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-            NSLog("PhoneDeck: could not resolve app for bundle id \(bundleIdentifier)")
-            return
-        }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
-            if let error {
-                NSLog("PhoneDeck: failed to launch \(bundleIdentifier): \(error)")
+    func pointer(_ input: KeyInput) -> String? {
+        let error = "Allow MacDeck in Privacy & Security → Accessibility to use the trackpad."
+        guard input.validPointer, !RemoteUnlockManager.shared.isLocked,
+              AXIsProcessTrusted(), let point = CGEvent(source: nil)?.location else { return error }
+        switch input.kind {
+        case "nextApp", "previousApp":
+            return switchApp(previous: input.kind == "previousApp") ? nil : error
+        case "move":
+            let target = CGPoint(x: point.x + CGFloat(input.dx), y: point.y + CGFloat(input.dy))
+            // Quartz clips movement to the active displays.
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left) else { return error }
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(input.dx))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(input.dy))
+            event.post(tap: .cghidEventTap)
+        case "scroll":
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                      wheel1: Int32(input.dy), wheel2: Int32(input.dx), wheel3: 0) else { return error }
+            event.post(tap: .cghidEventTap)
+        default:
+            let right = input.kind == "rightClick"
+            let button: CGMouseButton = right ? .right : .left
+            guard let down = CGEvent(mouseEventSource: nil, mouseType: right ? .rightMouseDown : .leftMouseDown,
+                                     mouseCursorPosition: point, mouseButton: button),
+                  let up = CGEvent(mouseEventSource: nil, mouseType: right ? .rightMouseUp : .leftMouseUp,
+                                   mouseCursorPosition: point, mouseButton: button) else { return error }
+            for count in 1...(input.kind == "doubleClick" ? 2 : 1) {
+                for event in [down, up] {
+                    event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                    event.post(tap: .cghidEventTap)
+                }
             }
         }
+        return nil
+    }
+
+    private var pastePending = false
+
+    private func insertText(_ tool: DeckTool, onFinish: (@MainActor (String?) -> Void)?) -> String? {
+        guard !pastePending else { return "Wait for the previous paste to finish." }
+        let target = AppFrontmostMonitor.shared.targetApp
+        if tool.option == "paste" {
+            guard let target, target.isActive || target.activate() else { return "Focus an editable field first." }
+        }
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        guard clipboard.setString(tool.target, forType: .string) else { return "Couldn’t copy that text." }
+        guard tool.option == "paste", let target else { onFinish?(nil); return nil }
+        let revision = clipboard.changeCount
+        pastePending = true
+        Task {
+            defer { pastePending = false }
+            for _ in 0..<20 where !target.isActive { try? await Task.sleep(for: .milliseconds(15)) }
+            guard target.isActive, !RemoteUnlockManager.shared.isLocked, revision == clipboard.changeCount else {
+                onFinish?("Paste cancelled because the target or clipboard changed.")
+                return
+            }
+            injectShortcut(key: 9, flags: .maskCommand, target: target.processIdentifier)
+            await finishKeyPresses()
+            try? await Task.sleep(for: .milliseconds(100))
+            onFinish?(nil)
+        }
+        return nil
     }
 
     /// Scans /Applications and /System/Applications for the tile library picker.
@@ -134,36 +270,9 @@ final class SystemActionEngine {
         return results.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
     }
 
-    // MARK: - Websites
-
-    func openWebsite(_ urlString: String) {
-        var normalized = urlString
-        if !normalized.lowercased().hasPrefix("http://") && !normalized.lowercased().hasPrefix("https://") {
-            normalized = "https://\(normalized)"
-        }
-        guard let url = URL(string: normalized) else {
-            NSLog("PhoneDeck: invalid website URL \(urlString)")
-            return
-        }
-        NSWorkspace.shared.open(url)
-    }
-
-    // MARK: - Shortcuts (macOS Shortcuts.app)
-
-    func runShortcut(named name: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-        process.arguments = ["run", name]
-        do {
-            try process.run()
-        } catch {
-            NSLog("PhoneDeck: failed to run shortcut '\(name)': \(error)")
-        }
-    }
-
     // MARK: - System controls
 
-    func performSystemControl(_ action: SystemControlAction) {
+    private func performSystemControl(_ action: SystemControlAction) {
         switch action {
         case .brightnessUp:
             postMediaKey(NX_KEYTYPE_BRIGHTNESS_UP)
@@ -185,12 +294,7 @@ final class SystemActionEngine {
             postMediaKey(NX_KEYTYPE_SOUND_UP)
         case .volumeDown:
             postMediaKey(NX_KEYTYPE_SOUND_DOWN)
-        case .screenshot:
-            captureScreenshot()
-        case .screenRecord:
-            captureScreenRecording()
-        case .keepAwake:
-            toggleKeepAwake()
+        case .screenshot, .screenRecord, .keepAwake, .unlockMac: break // Handled before dispatch.
         case .quitFrontmostApp:
             quitFrontmostApp()
         case .lockScreen:
@@ -203,28 +307,23 @@ final class SystemActionEngine {
             showMissionControl()
         case .emptyTrash:
             emptyTrash()
-        case .unlockMac:
-            Task { @MainActor in
-                await RemoteUnlockManager.shared.attemptUnlock()
-            }
         case .dnd:
             toggleDND()
         }
     }
 
-    func performBrowserControl(_ action: BrowserControlAction) {
-        guard requireAccessibility() else { return }
+    private func performBrowserControl(_ action: BrowserControlAction, pid: pid_t) {
         switch action {
-        case .switchTab1: injectShortcut(key: 18, flags: .maskCommand) // '1'
-        case .switchTab2: injectShortcut(key: 19, flags: .maskCommand) // '2'
-        case .switchTab3: injectShortcut(key: 20, flags: .maskCommand) // '3'
-        case .switchTab4: injectShortcut(key: 21, flags: .maskCommand) // '4'
-        case .switchTab5: injectShortcut(key: 23, flags: .maskCommand) // '5'
-        case .back: injectShortcut(key: 33, flags: .maskCommand) // '['
-        case .forward: injectShortcut(key: 30, flags: .maskCommand) // ']'
-        case .refresh: injectShortcut(key: 15, flags: .maskCommand) // 'R'
-        case .newTab: injectShortcut(key: 17, flags: .maskCommand) // 'T'
-        case .closeTab: injectShortcut(key: 13, flags: .maskCommand) // 'W'
+        case .switchTab1: injectShortcut(key: 18, flags: .maskCommand, target: pid) // '1'
+        case .switchTab2: injectShortcut(key: 19, flags: .maskCommand, target: pid) // '2'
+        case .switchTab3: injectShortcut(key: 20, flags: .maskCommand, target: pid) // '3'
+        case .switchTab4: injectShortcut(key: 21, flags: .maskCommand, target: pid) // '4'
+        case .switchTab5: injectShortcut(key: 23, flags: .maskCommand, target: pid) // '5'
+        case .back: injectShortcut(key: 33, flags: .maskCommand, target: pid) // '['
+        case .forward: injectShortcut(key: 30, flags: .maskCommand, target: pid) // ']'
+        case .refresh: injectShortcut(key: 15, flags: .maskCommand, target: pid) // 'R'
+        case .newTab: injectShortcut(key: 17, flags: .maskCommand, target: pid) // 'T'
+        case .closeTab: injectShortcut(key: 13, flags: .maskCommand, target: pid) // 'W'
         }
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
@@ -232,33 +331,23 @@ final class SystemActionEngine {
         }
     }
     
-    private func injectShortcut(key: CGKeyCode, flags: CGEventFlags) {
-        Task.detached(priority: .userInitiated) {
-            guard let source = CGEventSource(stateID: .hidSystemState) else { return }
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) else { return }
-            keyDown.flags = flags
-            keyDown.post(tap: .cghidEventTap)
-            
-            try? await Task.sleep(nanoseconds: 10_000_000)
-            
-            guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
-            keyUp.flags = flags
-            keyUp.post(tap: .cghidEventTap)
+    private func injectShortcut(key: CGKeyCode, flags: CGEventFlags, target: pid_t? = nil) {
+        inputQueue.async {
+            guard let source = CGEventSource(stateID: .hidSystemState),
+                  let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
+            for event in [down, up] {
+                event.flags = flags
+                if let target { event.postToPid(target) } else { event.post(tap: .cghidEventTap) }
+                if event === down { Thread.sleep(forTimeInterval: 0.01) }
+            }
         }
     }
 
-    private func injectMacro(key: CGKeyCode, flags: CGEventFlags) {
-        var modifiers: [String] = []
-        if flags.contains(.maskCommand) { modifiers.append("command down") }
-        if flags.contains(.maskAlternate) { modifiers.append("option down") }
-        if flags.contains(.maskControl) { modifiers.append("control down") }
-        if flags.contains(.maskShift) { modifiers.append("shift down") }
-        
-        let usingClause = modifiers.isEmpty ? "" : " using {\(modifiers.joined(separator: ", "))}"
-        let script = "tell application \"System Events\" to key code \(key)\(usingClause)"
-        
-        DispatchQueue.main.async {
-            self.runAppleScript(script)
+    // A zero-delay step must still wait for the preceding key-up event.
+    func finishKeyPresses() async {
+        await withCheckedContinuation { continuation in
+            inputQueue.async { continuation.resume() }
         }
     }
 
@@ -268,10 +357,9 @@ final class SystemActionEngine {
     /// This is the standard trick apps like Stream Deck / MonitorControl use
     /// since there's no public API for triggering media/brightness keys directly.
     private func postMediaKey(_ key: Int32) {
-        guard requireAccessibility() else { return }
-        Task.detached(priority: .userInitiated) {
+        inputQueue.async {
             Self.postMediaKeyEvent(key, keyDown: true)
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            Thread.sleep(forTimeInterval: 0.05)
             Self.postMediaKeyEvent(key, keyDown: false)
         }
     }
@@ -299,7 +387,6 @@ final class SystemActionEngine {
     // MARK: - Accessibility-gated system actions
 
     private func quitFrontmostApp() {
-        guard requireAccessibility() else { return }
         injectShortcut(key: 12, flags: .maskCommand) // Cmd+Q
     }
 
@@ -311,83 +398,50 @@ final class SystemActionEngine {
     }
 
     private func showDesktop() {
-        guard requireAccessibility() else { return }
-        let script = """
-        tell application "System Events"
-            key code 160 using command down
-        end tell
-        """
-        var error: NSDictionary?
-        if let appleScript = NSAppleScript(source: script) {
-            appleScript.executeAndReturnError(&error)
-            if let error = error {
-                NSLog("PhoneDeck: Failed to show Desktop via AppleScript: \(error)")
-            }
-        }
+        injectShortcut(key: 160, flags: .maskCommand)
     }
-    
+
     private func toggleDND() {
-        guard requireAccessibility() else { return }
-        let script = """
-        tell application "System Events"
-            key code 178
-        end tell
-        """
-        var error: NSDictionary?
-        if let appleScript = NSAppleScript(source: script) {
-            appleScript.executeAndReturnError(&error)
-            if let error = error {
-                NSLog("PhoneDeck: Failed to toggle DND via AppleScript: \(error)")
-                injectShortcut(key: 178, flags: [])
-            }
-        } else {
-            injectShortcut(key: 178, flags: [])
-        }
+        injectShortcut(key: 178, flags: [])
     }
 
     private func emptyTrash() {
-        guard requireAccessibility() else { return }
         injectShortcut(key: 51, flags: [.maskCommand, .maskShift, .maskAlternate]) // Cmd+Shift+Opt+Delete
     }
 
-    private func captureScreenshot() {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
-        let dateString = dateFormatter.string(from: Date())
-        let path = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop/Screenshot_\(dateString).png")
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = [path]
-        try? process.run()
-        NSLog("PhoneDeck: Screenshot saved to \(path)")
+    func stopRecording() {
+        guard let task = screenRecordTask, task.isRunning, !stoppingRecording else { return }
+        stoppingRecording = true
+        task.interrupt()
     }
 
-    private var screenRecordTask: Process?
-
-    private func captureScreenRecording() {
-        if let task = screenRecordTask {
-            task.interrupt() // Sends SIGINT, finalizing the recording
-            task.waitUntilExit()
-            screenRecordTask = nil
-            NSLog("PhoneDeck: Stopped screen recording")
-        } else {
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
-            let dateString = dateFormatter.string(from: Date())
-            let path = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop/ScreenRecording_\(dateString).mov")
-            
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            task.arguments = ["-v", path] // -v captures video
-            try? task.run()
-            screenRecordTask = task
-            NSLog("PhoneDeck: Started screen recording to \(path)")
+    private func capture(video: Bool, onFinish: (@MainActor (String?) -> Void)?) -> String? {
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
+        let timestamp = DateFormatter()
+        timestamp.dateFormat = "yyyy-MM-dd_HH.mm.ss.SSS"
+        let title = video ? "ScreenRecording" : "Screenshot"
+        let file = desktop.appendingPathComponent("\(title)_\(timestamp.string(from: Date()))")
+            .appendingPathExtension(video ? "mov" : "png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = (video ? ["-v"] : []) + [file.path]
+        process.terminationHandler = { [weak self] task in
+            Task { @MainActor [weak self] in
+                if self?.screenRecordTask === task {
+                    self?.screenRecordTask = nil
+                    self?.stoppingRecording = false
+                }
+                let saved = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                onFinish?(saved > 0 ? nil : "Capture failed. Check Screen Recording and Desktop permissions.")
+            }
         }
+        do { try process.run() }
+        catch { return "Couldn’t start screen capture." }
+        if video { screenRecordTask = process }
+        return nil
     }
 
     private func lockScreen() {
-        guard requireAccessibility() else { return }
         injectShortcut(key: 12, flags: [.maskCommand, .maskControl]) // Cmd+Ctrl+Q
     }
 
@@ -398,49 +452,31 @@ final class SystemActionEngine {
         try? process.run()
     }
 
-    private var caffeinateTask: Process?
-    
-    private func toggleKeepAwake() {
-        if isKeepAwakeActive {
-            caffeinateTask?.terminate()
-            caffeinateTask = nil
-            isKeepAwakeActive = false
-            NSLog("PhoneDeck: Disabled Caffeinate")
+    private func toggleKeepAwake() -> Bool {
+        if let assertion = keepAwakeAssertionID {
+            guard IOPMAssertionRelease(assertion) == kIOReturnSuccess else { return false }
+            keepAwakeAssertionID = nil
         } else {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
-            task.arguments = ["-d"] // prevent display sleep
-            try? task.run()
-            caffeinateTask = task
-            isKeepAwakeActive = true
-            NSLog("PhoneDeck: Enabled Caffeinate")
+            var id = IOPMAssertionID(0)
+            let result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn), "MacDeck Keep Awake" as CFString, &id)
+            guard result == kIOReturnSuccess else { return false }
+            keepAwakeAssertionID = id
         }
+        return true
     }
 
     // MARK: - Helpers
 
     @discardableResult
     private func requireAccessibility() -> Bool {
-        if !hasAccessibilityPermission {
-            refreshAccessibilityPermission(prompt: false)
-        }
-        if !hasAccessibilityPermission {
+        if !refreshAccessibilityPermission(prompt: false) {
             NotificationCenter.default.post(name: .phoneDeckNeedsAccessibility, object: nil)
         }
         return hasAccessibilityPermission
     }
 
-    @discardableResult
-    private func runAppleScript(_ source: String) -> Bool {
-        var errorDict: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return false }
-        script.executeAndReturnError(&errorDict)
-        if let errorDict {
-            NSLog("PhoneDeck: AppleScript error \(errorDict)")
-            return false
-        }
-        return true
-    }
+
 }
 
 extension Notification.Name {

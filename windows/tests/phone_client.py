@@ -13,10 +13,12 @@ class PhoneClient:
         self.client_id = client_id or str(uuid.uuid4())
         self.client_nonce = secrets.token_bytes(32)
 
-    async def join(self, name="Android", rows=2):
+    async def join(self, name="Android", rows=2, reuse_icons=False, reports_page=False):
         await self.websocket.send(json.dumps({
             "command": "HELLO", "protocolVersion": 2, "clientID": self.client_id,
             "deviceName": name, "gridRows": rows,
+            **({"supportsIconReuse": True} if reuse_icons else {}),
+            **({"reportsPage": True} if reports_page else {}),
             "nonce": base64.b64encode(self.client_nonce).decode(),
         }))
         assert json.loads(await self.websocket.recv())["type"] == "pairingPending"

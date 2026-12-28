@@ -21,6 +21,7 @@
       </div>
       <button class="sidebar-link" id="checkUpdates"><span data-ui-icon="sync"></span>Check for Updates…<small id="appVersion"></small></button>
       <button class="sidebar-link devices-button" id="openDevices"><span data-ui-icon="phone"></span>Devices<small id="nearbyCount"></small></button>
+      <button class="sidebar-link" id="openMarket"><span data-ui-icon="grid"></span>Marketplace</button>
       <div class="section-label"><span>PAGES</span><button class="btn-icon" id="btnAddPage" aria-label="Add page">+</button></div>
       <div class="pages-list" id="pagesList"></div>
       <div class="section-label" id="dynamicPagesLabel">DYNAMIC STREAMS</div>
@@ -40,24 +41,48 @@
       </div>
     </aside>
     <main class="main-content">
+      <div id="saveError" role="alert" hidden>Changes aren’t saved. Check disk space and permissions, then try another edit.</div>
       <header class="canvas-header">
         <div class="page-meta"><div class="page-heading"><h1 id="activePageTitle">Main</h1><button class="btn-icon" id="btnRenamePage" aria-label="Rename page"><span data-ui-icon="edit"></span></button></div><span class="badge-pill" id="activePageBadge">Drag controls below onto slots</span></div>
         <div class="header-actions">
-          <div class="connection-pill" id="connectionPill"><span class="pill-dot"></span><span id="headerConnectionStatus">Searching for Phone…</span></div>
+          <div class="mode-picker" role="group" aria-label="Deck mode">
+            <button id="editMode" aria-pressed="true">Edit</button>
+            <button id="runMode" aria-pressed="false">Run</button>
+          </div>
           <button class="btn btn-primary" id="btnSync"><span data-ui-icon="sync"></span>Sync to Phone</button>
-          <details class="page-options"><summary aria-label="Page options">•••</summary><div class="page-options-menu"><button class="sidebar-link" id="btnTriggers">App triggers</button><button class="sidebar-link" id="btnToggleLibrary">Show / hide library</button><button class="sidebar-link" id="btnDeletePage">Delete page</button></div></details>
+          <details class="page-options"><summary aria-label="Page options">•••</summary><div class="page-options-menu"><button class="sidebar-link" id="exportProfile">Export profile…</button><button class="sidebar-link" id="importProfile">Import profile…</button><input type="file" id="profileFile" accept=".json" hidden><button class="sidebar-link" id="duplicatePage">Duplicate page</button><button class="sidebar-link" id="btnTriggers">App triggers</button><button class="sidebar-link" id="btnToggleLibrary">Show / hide library</button><button class="sidebar-link" id="btnDeletePage">Delete page</button></div></details>
         </div>
       </header>
-      <div class="phone-canvas-wrapper">
-        <div class="phone-frame"><div class="phone-camera"></div><div class="phone-screen">
-          <div class="deck-grid" id="deckGrid" aria-label="Phone deck slots"></div>
-          <div class="phone-footer"><div class="phone-status-pill"><span class="pill-dot"></span><span id="phoneScreenStatus">Deck</span></div><div class="phone-pagination" id="phonePagination" aria-hidden="true"></div><button class="slot-range" id="switchSlotRange" type="button" aria-controls="deckGrid" hidden></button></div>
-        </div></div>
-      </div>
+      <section class="deck-canvas" aria-label="Deck preview">
+        <div class="deck-grid" id="deckGrid" aria-label="Deck keys"></div>
+        <div class="deck-footer">
+          <select id="gridRows" aria-label="Preview layout" title="Preview layout. Adjust the phone layout in Android settings.">
+            <option value="2">5 × 2</option><option value="3">5 × 3</option><option value="4">5 × 4</option>
+          </select>
+          <div class="page-nav">
+            <button id="prevPage" class="btn-icon" aria-label="Previous page">‹</button>
+            <span id="pagePosition"></span>
+            <button id="nextPage" class="btn-icon" aria-label="Next page">›</button>
+          </div>
+          <details id="keyOptions" class="page-options">
+            <summary id="keyMenu">Key</summary>
+            <div class="page-options-menu">
+              <button class="sidebar-link" id="editKey">Edit key…</button>
+              <button class="sidebar-link" id="createFolder">Create folder…</button>
+              <button class="sidebar-link" id="pageLink">Link to page…</button>
+              <button class="sidebar-link" id="multiAction">Multi Action…</button>
+              <button class="sidebar-link" id="tool">More actions…</button>
+              <button class="sidebar-link" id="copyKey">Copy key</button>
+              <button class="sidebar-link" id="pasteKey">Paste key</button>
+            </div>
+          </details>
+        </div>
+      </section>
       <section class="library-drawer" id="libraryDrawer" aria-label="Tile library">
         <div class="drawer-header">
           <div class="drawer-tabs" role="tablist" aria-label="Tile categories">
             <button class="tab-btn active" id="tab-controls" role="tab" aria-selected="true" aria-controls="drawerContent" data-tab="controls"><span data-ui-icon="controls"></span>Controls</button>
+            <button class="tab-btn" id="tab-tools" role="tab" aria-selected="false" aria-controls="drawerContent" data-tab="tools">Tools</button>
             <button class="tab-btn" id="tab-apps" role="tab" aria-selected="false" aria-controls="drawerContent" data-tab="apps"><span data-ui-icon="grid"></span>Apps</button>
             <button class="tab-btn" id="tab-shortcuts" role="tab" aria-selected="false" aria-controls="drawerContent" data-tab="shortcuts"><span data-ui-icon="bolt"></span>Shortcuts</button>
             <button class="tab-btn" id="tab-websites" role="tab" aria-selected="false" aria-controls="drawerContent" data-tab="websites"><span data-ui-icon="globe"></span>Websites</button>
@@ -98,13 +123,136 @@
     <div class="device-list" id="nearbyPhones"></div>
     <div class="pairing-panel" id="devicePairing" hidden>
       <p id="pairingDescription" role="status"></p>
-      <code id="devicePairingCode"></code>
+      <img id="pairingQR" width="198" height="198" alt="Scan with MacDeck on the selected phone" hidden>
+      <details id="manualPairing"><summary>Manual pairing code</summary><code id="devicePairingCode"></code></details>
       <button class="btn btn-secondary" id="cancelPairing">Cancel pairing</button>
     </div>
     <h3>Trusted phones</h3>
     <div class="device-list" id="trustedPhones"></div>
   </dialog>
   <dialog class="modal-box" id="websiteDialog"><form id="websiteForm"><h2>Add a website</h2><div class="form-group"><label for="websiteName">Name</label><input id="websiteName" required maxlength="80" placeholder="My website"><label for="websiteUrl">Website URL</label><input id="websiteUrl" required type="url" placeholder="https://example.com"></div><div class="modal-footer"><button type="button" class="btn btn-secondary" id="cancelWebsite">Cancel</button><button class="btn btn-primary">Assign to Slot</button></div></form></dialog>
+  <dialog class="modal-box" id="market" aria-labelledby="marketTitle">
+    <div class="modal-header">
+      <button class="btn btn-secondary" id="marketBack" hidden>Back</button>
+      <h2 id="marketTitle">Marketplace</h2>
+      <button class="btn btn-secondary" id="closeMarket">Done</button>
+    </div>
+    <p id="marketIntro"></p>
+    <div id="marketList"></div>
+    <p id="marketError" role="alert"></p>
+    <div class="modal-footer">
+      <input type="file" id="packFile" accept=".json" hidden>
+      <button class="btn btn-secondary" id="choosePack">Import plugin…</button>
+      <button class="btn btn-primary" id="installPack" hidden>Install page</button>
+    </div>
+  </dialog>
+  <dialog class="modal-box" id="keyDialog" aria-labelledby="keyTitle">
+    <form id="keyForm">
+      <h2 id="keyTitle">Create key</h2>
+      <div class="form-group" id="keyNameGroup">
+        <label for="keyName">Name</label>
+        <input type="text" id="keyName" maxlength="64" autocomplete="off">
+      </div>
+      <div class="form-group" id="linkGroup">
+        <label for="linkTarget">Destination</label>
+        <select id="linkTarget"></select>
+      </div>
+      <div class="form-group" id="toolGroup" hidden>
+        <label for="toolKind">Action</label>
+        <select id="toolKind"><option value="text">Text</option><option value="volume">Audio Mixer</option><option value="sound">Soundboard</option><option value="widget">System Monitor</option><option value="window">Move Window</option><option value="workspace">Workspace</option><option value="spotify">Spotify</option><option value="developer">Local Task</option><option value="home">Home Assistant</option><option value="switchApp">Switch App</option><option value="trackpad">Trackpad</option></select>
+        <div class="form-group" data-tool="switchApp" hidden>
+          <label for="switchAppOption">Direction</label>
+          <select id="switchAppOption"><option value="next">Next app</option><option value="previous">Previous app</option></select>
+          <p>Sends Alt + Tab or Alt + Shift + Tab.</p>
+        </div>
+        <div class="form-group" data-tool="trackpad" hidden>
+          <p>Tap this key on Android to open a trackpad. Move with one finger, scroll with two and tap to click.</p>
+        </div>
+        <div class="form-group" data-tool="home" hidden>
+          <label for="homeTarget">Entity ID</label>
+          <input id="homeTarget" placeholder="light.desk" autocomplete="off">
+          <select id="homeOption" aria-label="On press"><option value="toggle">Toggle</option><option value="turn_on">On / activate</option><option value="turn_off">Off</option></select>
+          <p>Supports lights, switches, fans, input booleans and scenes.</p>
+          <label for="homeAddress">Connection for all keys</label>
+          <input id="homeAddress" placeholder="https://home.example.org" autocomplete="off">
+          <input id="homeToken" type="password" placeholder="Long-lived access token" aria-label="Long-lived access token" autocomplete="off">
+          <p>Use HTTPS when available. Local HTTP sends your token unencrypted. Tokens are stored in Windows Credential Manager.</p>
+          <div><button type="button" class="btn btn-secondary" id="testHome">Test &amp; save</button>
+          <button type="button" class="btn btn-secondary" id="clearHome">Disconnect</button></div>
+          <span id="homeStatus" role="status"></span>
+        </div>
+        <div class="form-group" data-tool="developer" hidden>
+          <select id="developerOption" aria-label="Local task"><option value="run">Run program</option><option value="open">Open file or folder</option></select>
+          <label for="developerTarget">Full path on this PC</label>
+          <input id="developerTarget" placeholder="C:\Tools\build.exe" autocomplete="off">
+          <div class="form-group" id="programDetails">
+            <label for="taskDirectory">Working folder (optional)</label>
+            <input id="taskDirectory" autocomplete="off">
+            <label for="taskArguments">Arguments · one per line</label>
+            <textarea id="taskArguments" rows="3" maxlength="8192" autocomplete="off" spellcheck="false"></textarea>
+          </div>
+          <p>The paired phone can start this exact task. Paths and arguments are stored on this PC in plain text. Avoid secrets.</p>
+        </div>
+        <div class="form-group" data-tool="spotify" hidden>
+          <label for="spotifyOption">Spotify control</label>
+          <select id="spotifyOption"><option value="playPause">Now Playing</option><option value="previous">Previous</option>
+            <option value="next">Next</option><option value="shuffle">Shuffle</option><option value="repeat">Repeat</option></select>
+          <p>Start playback in the Spotify desktop app. Now Playing shows the cover and progress. Tap to play or pause.</p>
+        </div>
+        <div class="form-group" data-tool="window" hidden>
+          <label for="windowOption">Position</label>
+          <select id="windowOption"><option>Left half</option><option>Right half</option><option>Top half</option><option>Bottom half</option>
+            <option>Top left</option><option>Top right</option><option>Bottom left</option><option>Bottom right</option>
+            <option>Center</option><option>Fill screen</option><option>Next display</option></select>
+          <p>Move the active window in the usable area of its display.</p>
+        </div>
+        <div class="form-group" data-tool="workspace" hidden>
+          <button type="button" class="btn btn-secondary" id="captureWorkspace">Capture open windows</button>
+          <div id="windowList"></div>
+          <p>Save the positions of up to 12 visible apps, one window per app. Open those apps before restoring.</p>
+        </div>
+        <div class="form-group" data-tool="widget" hidden>
+          <label for="widgetTarget">Metric</label>
+          <select id="widgetTarget"><option>CPU</option><option>Memory</option><option>Battery</option><option>Download</option><option>Upload</option><option>Clock</option></select>
+          <p>Updates while the deck is in use. Press to refresh.</p>
+        </div>
+        <div class="form-group" data-tool="sound" hidden>
+          <label for="soundOption">On press</label>
+          <select id="soundOption"><option value="toggle">Play / stop</option><option value="restart">Restart</option><option value="stop">Stop all</option></select>
+          <label for="soundTarget">Local WAV or MP3, up to 100 MB</label>
+          <input id="soundTarget" placeholder="C:\Sounds\Chime.wav" autocomplete="off">
+        </div>
+        <div class="form-group" data-tool="text">
+          <label for="textTarget">Text</label>
+          <textarea id="textTarget" rows="6" maxlength="16384" autocomplete="off" spellcheck="false"></textarea>
+          <select aria-label="Text action" id="textOption"><option value="paste">Paste</option><option value="copy">Copy only</option></select>
+          <p>Replaces the clipboard. Paste also sends Ctrl+V to the active app. Snippets are saved in plain text. Avoid secrets.</p>
+        </div>
+        <div class="form-group" data-tool="volume" hidden>
+          <label for="volumeTarget">System or application executable</label>
+          <input id="volumeTarget" list="audioApps" placeholder="Spotify.exe" autocomplete="off">
+          <datalist id="audioApps"></datalist>
+          <select aria-label="Mixer control" id="volumeOption"><option value="dial">Dial</option><option value="slider">Slider</option><option value="mute">Mute</option></select>
+          <p>Choose a current audio session, enter an app’s .exe name, or use system for the main output. Start playback in the app first.</p>
+        </div>
+      </div>
+      <div id="stepsGroup">
+        <label><input type="checkbox" id="toggleSteps"> Alternate on success</label>
+        <div class="form-group" id="alternateGroup" hidden>
+          <label for="secondName">Second name</label>
+          <input id="secondName" maxlength="64" placeholder="Off">
+          <select id="stepSide" aria-label="Edit side"><option value="first">First</option><option value="second">Second</option></select>
+        </div>
+        <p>Choose 2–16 actions or 1–16 per switch side. Wait up to 60,000 ms before a step. Press again to cancel.</p>
+        <div id="stepList"></div>
+        <div class="step-picker"><select id="stepPicker" aria-label="Action to add"></select><button type="button" class="btn btn-secondary" id="addStep">Add step</button></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelKey">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveKey">Save</button>
+      </div>
+    </form>
+  </dialog>
   <!-- EDIT TILE MODAL -->
   <dialog class="modal-box" id="editModal" aria-labelledby="editSlotTitle">
     <div class="modal-header">
@@ -117,12 +265,27 @@
         <input type="text" id="modalTileLabel" placeholder="e.g. Play, Vol +, Discord">
       </div>
       <div class="form-group">
+        <label for="keyColor">Key color</label>
+        <select id="keyColor"><option value="">Graphite</option><option value="blue">Blue</option><option value="teal">Teal</option><option value="violet">Violet</option><option value="amber">Amber</option><option value="red">Red</option></select>
+      </div>
+      <div class="form-group">
+        <label for="keySpan">Key size</label>
+        <select id="keySpan"><option value="">1 × 1</option><option value="wide">2 × 1</option><option value="tall">1 × 2</option><option value="large">2 × 2</option></select>
+        <p>Expands right and down into free spaces. Occupied keys always stay visible.</p>
+      </div>
+      <details id="gestureGroup">
+        <summary>Phone gestures</summary>
+        <p>Each gesture copies one action. Assigned swipes take priority over page navigation. Volume drags use vertical swipes.</p>
+        <div id="keyGestures"></div>
+      </details>
+      <div class="form-group">
         <label for="tileIconFile">Tile icon</label>
         <div class="icon-editor"><div id="tileIconPreview"></div><div><input id="tileIconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon"><button class="btn btn-secondary" id="resetTileIcon" type="button">Restore default icon</button><p>PNG, JPG, WebP, GIF or ICO · up to 5 MB. GIF uses its first frame.</p></div></div>
       </div>
       <div class="form-group">
-        <label>Action / Tile Details</label>
-        <div class="tile-preview-info" id="modalTileInfo">System Control: Volume Up</div>
+        <label>Action</label>
+        <div class="tile-preview-info" id="modalTileInfo"></div>
+        <button class="btn btn-secondary" id="editSteps" hidden>Edit steps…</button>
       </div>
     </div>
     <div class="modal-footer">
@@ -147,6 +310,7 @@
       <div class="modal-footer"><button type="button" class="btn btn-secondary" id="closeIntegrations">Close</button><button class="btn btn-primary">Save</button></div>
     </form>
   </dialog>
+  <script src="marketplace.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

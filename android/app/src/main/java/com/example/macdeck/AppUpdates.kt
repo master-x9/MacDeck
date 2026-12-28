@@ -5,8 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,6 +21,10 @@ private const val RELEASES = "https://github.com/master-x9/MacDeck/releases/"
 
 @Suppress("DEPRECATION")
 internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.coroutines.Job = lifecycleScope.launch {
+    if (packageName.endsWith(".preview")) {
+        if (manual) updateMessage("Get preview builds from the MacDeck release page.")
+        return@launch
+    }
     val release = withContext(Dispatchers.IO) {
         runCatching {
             val connection = URL(RELEASES + "latest/download/android-update.json").openConnection()
@@ -47,11 +52,11 @@ internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.co
     AlertDialog.Builder(this@checkForAppUpdate)
         .setTitle("MacDeck " + release.optString("versionName") + " is available")
         .setMessage(release.optString("notes"))
-        .setNegativeButton("Later") { _, _ -> prefs.edit().putInt("later", code).putLong("dismissed", System.currentTimeMillis()).apply() }
+        .setNegativeButton("Later") { _, _ -> prefs.edit { putInt("later", code).putLong("dismissed", System.currentTimeMillis()) } }
         .setPositiveButton("Download update") { _, _ ->
             lifecycleScope.launch {
                 if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                    requestUpdatePermission(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    requestUpdatePermission(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
                     return@launch
                 }
                 val progress = AlertDialog.Builder(this@checkForAppUpdate)
@@ -100,9 +105,14 @@ internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
     }
     AlertDialog.Builder(this)
         .setTitle("What’s new in MacDeck ${info.versionName}")
-        .setMessage("Pair your phone from Devices on your computer. MacDeck now verifies pairing with a code and encrypts tile commands. Update the desktop app to pair again.")
+        .setMessage(
+            "Choose 10, 15 or 20 keys in Settings. Tap the page name to switch pages.\n\n" +
+                "In the desktop editor, use Tools to add live readings, mixer controls and a trackpad. " +
+                "Drag a dial or slider vertically to adjust volume. Tap it to mute or restore.\n\n" +
+                "A hand on a key means it has extra gestures. Assign them in the desktop key editor."
+        )
         .setPositiveButton("Done") { _, _ ->
-            prefs.edit().putString("notesSeen", info.versionName).apply()
+            prefs.edit { putString("notesSeen", info.versionName) }
             after()
         }
         .setCancelable(false)

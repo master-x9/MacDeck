@@ -1,0 +1,85 @@
+[
+  {
+    "version": 1, "name": "Desk Monitor", "description": "Check system load, battery, network traffic and time.",
+    "keys": [
+      {"title":"CPU","kind":"widget","value":"CPU","color":"teal"},
+      {"title":"Memory","kind":"widget","value":"Memory","color":"teal"},
+      {"title":"Battery","kind":"widget","value":"Battery","color":"blue"},
+      {"title":"Down","kind":"widget","value":"Download","color":"violet"},
+      {"title":"Up","kind":"widget","value":"Upload","color":"violet"},
+      {"title":"Local time","kind":"widget","value":"Clock","color":"amber"}
+    ]
+  },
+  {
+    "version": 1, "name": "Window Manager", "description": "Place windows in halves or quarters, or send them to another display.",
+    "keys": [
+      {"title":"Top left","kind":"window","value":"Top left","color":"blue"},
+      {"title":"Top","kind":"window","value":"Top half","color":"teal"},
+      {"title":"Top right","kind":"window","value":"Top right","color":"blue"},
+      {"title":"Left","kind":"window","value":"Left half","color":"violet"},
+      {"title":"Right","kind":"window","value":"Right half","color":"violet"},
+      {"title":"Bottom left","kind":"window","value":"Bottom left","color":"blue"},
+      {"title":"Bottom","kind":"window","value":"Bottom half","color":"teal"},
+      {"title":"Bottom right","kind":"window","value":"Bottom right","color":"blue"},
+      {"title":"Fill","kind":"window","value":"Fill screen","color":"amber"},
+      {"title":"Next display","kind":"window","value":"Next display","color":"amber"}
+    ]
+  },
+  {
+    "version": 1, "name": "Listening Room", "description": "Control Spotify Desktop, see the current track and adjust output volume.",
+    "keys": [
+      {"title":"Previous","kind":"spotify","value":"previous","color":"teal"},
+      {"title":"Now Playing","kind":"spotify","value":"playPause","color":"teal"},
+      {"title":"Next","kind":"spotify","value":"next","color":"teal"},
+      {"title":"Shuffle","kind":"spotify","value":"shuffle","color":"blue"},
+      {"title":"Repeat","kind":"spotify","value":"repeat","color":"blue"},
+      {"title":"Output","kind":"volume","value":"dial","color":"violet"},
+      {"title":"Mute","kind":"volume","value":"mute","color":"red"}
+    ]
+  },
+  {
+    "version": 1, "name": "Editing Keys", "description": "Use familiar editing shortcuts with the right modifiers for each host.",
+    "keys": [
+      {"title":"Undo","kind":"shortcut","value":"Undo","color":"violet"},
+      {"title":"Redo","kind":"shortcut","value":"Redo","color":"violet"},
+      {"title":"Find","kind":"shortcut","value":"Find","color":"blue"},
+      {"title":"Select all","kind":"shortcut","value":"Select all","color":"blue"},
+      {"title":"Save","kind":"shortcut","value":"Save","color":"teal"},
+      {"title":"Copy","kind":"shortcut","value":"Copy","color":"amber"},
+      {"title":"Paste","kind":"shortcut","value":"Paste","color":"amber"},
+      {"title":"Bold","kind":"shortcut","value":"Bold","color":"blue"},
+      {"title":"Italic","kind":"shortcut","value":"Italic","color":"blue"},
+      {"title":"Underline","kind":"shortcut","value":"Underline","color":"blue"}
+    ]
+  },
+  {
+    "version": 1, "name": "Media Remote", "description": "Adjust sound, control playback and keep the computer awake.",
+    "keys": [
+      {"title":"Previous","kind":"system","value":"previousTrack","color":"blue"},
+      {"title":"Play","kind":"system","value":"playPause","color":"teal"},
+      {"title":"Next","kind":"system","value":"nextTrack","color":"blue"},
+      {"title":"Volume","kind":"volume","value":"slider","color":"teal"},
+      {"title":"Mute","kind":"system","value":"mute","color":"red"},
+      {"title":"Dim","kind":"system","value":"brightnessDown","color":"amber"},
+      {"title":"Bright","kind":"system","value":"brightnessUp","color":"amber"},
+      {"title":"Caffeine","kind":"system","value":"keepAwake","color":"violet"},
+      {"title":"Vol −","kind":"system","value":"volumeDown","color":"blue"},
+      {"title":"Vol +","kind":"system","value":"volumeUp","color":"blue"}
+    ]
+  },
+  {
+    "version": 1, "name": "Developer Desk", "description": "Arrange two editors, monitor resources and open developer references.",
+    "keys": [
+      {"title":"Left","kind":"window","value":"Left half","color":"blue"},
+      {"title":"Right","kind":"window","value":"Right half","color":"blue"},
+      {"title":"Find","kind":"shortcut","value":"Find","color":"amber"},
+      {"title":"CPU","kind":"widget","value":"CPU","color":"teal"},
+      {"title":"Memory","kind":"widget","value":"Memory","color":"teal"},
+      {"title":"GitHub","kind":"website","value":"https://github.com/","color":"violet"},
+      {"title":"MDN","kind":"website","value":"https://developer.mozilla.org/","color":"violet"},
+      {"title":"Apple","kind":"website","value":"https://developer.apple.com/documentation/","color":"blue"},
+      {"title":"Android","kind":"website","value":"https://developer.android.com/","color":"teal"},
+      {"title":"Windows","kind":"website","value":"https://learn.microsoft.com/windows/","color":"blue"}
+    ]
+  }
+]

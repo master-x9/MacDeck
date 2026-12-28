@@ -30,6 +30,49 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 > MacDeck is my favorite project I've built. If you're trying it for the first time, start with one button for something you do every day. That's enough to make the deck feel like yours. — Jatin
 
+## Build a deck in the current source
+
+New decks start with nine controls and an empty space at key 9. Existing decks keep their saved positions.
+
+1. In **Edit**, select an empty key. Click an action in the library or drag it onto a key. Drag one configured key onto another to swap them. Click a configured key on Mac or double-click on Windows to edit its label, icon and color.
+2. Select an empty key, open **Key → Create Folder** and name it **Studio**. The new page has a **Back** key. For an existing page, use **Go to Page** on Mac or **Link to page** on Windows. Deleting a page removes its links.
+3. Choose **Key → Multi Action**. Add two to sixteen steps. For example, open a notes app, then add a 500 ms delay before opening a saved website key. Steps copied from existing keys keep their actions even if you edit the originals.
+4. Choose **Run** on the computer or tap the key on Android. A lit Multi Action is running. Press it again to cancel the remaining steps. Actions already started may finish. Live pages always run their keys.
+5. In Android **Settings**, choose 10, 15 or 20 keys and save. Changing the desktop preview alone leaves the phone unchanged. A smaller grid hides extra keys and keeps their assignments. Rotate the phone, swipe, use the arrows or tap the page name to jump. Hold volume or brightness to repeat.
+
+Changes sync automatically while connected. The phone’s refresh button requests a complete copy. **Sync to Phone** also opens the page selected on the desktop.
+
+**Before switching builds**, quit the previous desktop host. When an existing deck first gains a page link, Multi Action or tool, the host copies its last saved file to `pages-before-workflows.json` next to `pages.json`. Older hosts may fail to read newer workflows. Keep a separate copy of the latest deck before restoring an older one.
+
+### Use the new tools
+
+These features are in the current source and matching previews. Use an updated desktop host and Android companion for the full controls. Older phone builds show many of the new keys as ordinary buttons. With an updated phone the desktop samples the page on screen. Backgrounding Android pauses phone readings, while a desktop in Run mode can still show its own live page.
+
+Open **Edit → Tools**. Click a tool to fill the selected empty spot or drag it onto a key to replace it. Try **Marketplace → Desk Monitor → Install Page** to start with a dashboard of live readings. Packs are local, editable pages. The [plugin SDK](plugins/README.md) explains how to make another one.
+
+| Tool | Setup and behavior |
+| --- | --- |
+| Text | Choose **Copy only** or **Paste**. Paste targets the last active app on Mac and the foreground app on Windows. Both modes replace the clipboard and leave the snippet there. Keep secrets out of snippets and backups. Limit 16,384 UTF-8 bytes. |
+| Multi Action Switch | In **Multi Action**, enable **Alternate on success** and configure both labels and 1–16 steps per side. The second side becomes available when the first finishes successfully. A failed or cancelled run leaves the same side ready to retry. Switch state resets on host restart. |
+| Audio Mixer | Choose system output or an app, then a dial, slider or mute key. Start playback in that app. Tap to mute or restore. Drag up or down on Android. In desktop Run mode drag vertically on Mac or use the range control on Windows. |
+| Soundboard | Pick a local sound up to 100 MB. Choose play/stop, restart or stop all. Windows accepts WAV and MP3. Mac also accepts M4A, AAC, AIF, AIFF, CAF and FLAC. Each computer needs its own files. |
+| System Monitor | Choose CPU, memory, battery, download, upload or clock. The first network rate needs two samples. Unavailable readings show a dash. |
+| Move Window / Restore Workspace | Choose a placement or capture up to 12 open apps, one window per app. Restore moves open windows into their saved proportions and uses the main display if a monitor is missing. Some apps enforce their own minimum size. |
+| Spotify | Open the Spotify desktop app. The Now Playing key shows available track metadata, cover and progress. Tap to play or pause. Other keys cover previous, next, shuffle and repeat. macOS needs Automation access. Windows uses Spotify’s [media session](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession). |
+| Local Task | Select a local file or folder to open, or choose a trusted executable and enter one argument per line. Windows requires an EXE. The paired phone can trigger the configured task. Paths and arguments are stored separately on this computer in plain text. A backup keeps only the local task reference. A sequence waits for the program to exit. Cancelling the sequence leaves the program running. |
+| Home Assistant | Enter your server’s base URL and a long-lived access token. Test and save, then choose an entity such as `light.desk` and an action. Supports lights, switches, fans, input booleans and scene activation. One connection serves all keys. The token stays in Keychain or Windows Credential Manager. Use HTTPS. Local HTTP sends credentials unencrypted. See the [Home Assistant API](https://contributors.home-assistant.io/core/internals/rest-api/). |
+| Switch App / Trackpad | Switch App sends the system’s forward or reverse app shortcut. Open a Trackpad key on Android. One finger moves the pointer and two scroll. Tap for a click, tap with two fingers for a right click, or use the buttons. Close it with × or Back. |
+
+On Mac, enable **Privacy & Security → Accessibility** for simulated input and window placement. Per-app mixing uses [Core Audio process taps](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps). Allow System Audio Recording when prompted. This adjusts the selected app’s audio as it plays on a compatible stereo output. Set the channel to 100% to release it. Changing the output or restarting the app can reset its level. The system volume key controls the output itself. On Windows, choose an audio session from the suggestions or enter the process name, such as `Spotify.exe`. Matching [audio sessions](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-isimpleaudiovolume-getmastervolume) share that channel.
+
+### Size, gestures and backup
+
+Click an assigned Mac key and choose **Size & Gestures**. On Windows, double-click a key and open **Phone gestures**. A larger key uses empty cells to its right and below. Existing neighbors always stay visible. On portrait phones expanded layouts rotate as a group. A long press, double tap, or directional swipe can copy another action. A bound long press takes priority over repeat. Horizontal actions use the swipe on that key, so use the navigation strip to change pages. The mixer reserves vertical drags.
+
+Open the **…** menu beside Pages on Mac or in the Windows toolbar to export or import a profile. The version 1 JSON backup contains saved pages, links, actions, snippets, local sound paths and artwork. Keep it private. Device trust, integration credentials, local task instructions and sound files stay on the host. Use a trusted profile from the same platform. Import appends pages with fresh IDs and reconnects their links. The host writes a before-import copy beside `pages.json` in `~/Library/Application Support/PhoneDeck` on Mac or `%APPDATA%\WinDeck` on Windows. Profiles have a 64 MB limit and import supports at most 256 total pages.
+
+See the [implementation and verification plan](DECK-ROADMAP.md) for test coverage and device checks.
+
 ## What you can build
 
 | Tiles | Behavior |

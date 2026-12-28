@@ -1,0 +1,84 @@
+name: MacDeck candidate checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [release-checks/macdeck-1.4.0]
+
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows desktop and installer
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install packaging tools
+        run: dotnet tool install --global vpk --version 1.2.161
+      - name: Test WinDeck and build unsigned candidate
+        shell: pwsh
+        run: ./release/windows.ps1 -Version 1.4.0 -Notes release/notes-1.4.0.txt -SigningThumbprint '' -SigningTemplate ''
+      - name: Run packaged host and pair a test phone
+        run: python -B release/test-packaged-windows.py windows/dist/WinDeck/WinDeck.exe
+      - name: Check native Edge tab capture
+        run: python -B release/test-browser-windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinDeck-unsigned-candidate
+          path: release/out/windows/
+          if-no-files-found: error
+          retention-days: 10
+
+  android:
+    name: Android 15 device and upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Start isolated Android 15 emulator
+        run: bash release/android-emulator.sh
+      - name: Build optimized release and preview plus debug test APKs
+        working-directory: android
+        run: bash gradlew :app:assembleRelease :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Run device interactions
+        working-directory: android
+        run: bash gradlew :app:connectedDebugAndroidTest
+      - name: Launch optimized APKs and exercise in-place preview upgrade
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
+          # Both copies use the runner's disposable test key. No signing keys leave the release machine.
+          curl -fsSL --retry 3 https://github.com/master-x9/MacDeck/releases/download/1.3.1/MacDeck-Preview-1.3.1.apk -o previous.apk
+          echo 'cb6c6dd15b86465805e7a83dc956ee9f8b94a7b30f3f9d447741584248e18839  previous.apk' | sha256sum -c -
+          apksigner verify previous.apk
+          apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out baseline.apk previous.apk
+          for variant in preview release; do
+            apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out "$variant.apk" "android/app/build/outputs/apk/$variant/app-$variant-unsigned.apk"
+          done
+          bash release/check-android.sh preview.apk baseline.apk
+          bash release/check-android.sh release.apk
+      - name: Run Android unit tests, lint and packaging checks
+        run: |
+          python3 -B -m unittest discover -s release -p 'test_*.py'
+          cd android
+          bash gradlew :app:test :app:lintDebug :app:lintRelease :app:lintPreview
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-test-reports
+          path: android/app/build/reports/
+          retention-days: 10

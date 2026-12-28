@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Focus",
+  "description": "Settle into a single window and keep an eye on the time.",
+  "keys": [
+    {"title": "Center", "kind": "window", "value": "Center", "color": "blue"},
+    {"title": "Time", "kind": "widget", "value": "Clock", "color": "teal"},
+    {"title": "Volume", "kind": "volume", "value": "dial", "color": "violet"}
+  ]
+}

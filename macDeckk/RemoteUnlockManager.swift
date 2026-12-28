@@ -110,6 +110,7 @@ final class RemoteUnlockManager: NSObject, ObservableObject {
     /// unlock is already in progress.
     @discardableResult
     func attemptUnlock() async -> Bool {
+        guard isLocked, !Task.isCancelled else { return false }
         guard !isUnlocking else {
             NSLog("MacDeck: unlock already in progress, ignoring duplicate request")
             return false
@@ -151,9 +152,11 @@ final class RemoteUnlockManager: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
         }
 
-        // Type password and submit
+        // The user can unlock manually or disconnect while the display wakes.
+        guard isLocked, isEnabled, !Task.isCancelled else { return false }
         typeString(password)
         try? await Task.sleep(nanoseconds: 100_000_000) // let the password field settle before submitting
+        guard isLocked, !Task.isCancelled else { return false }
         await pressReturn()
 
         return true

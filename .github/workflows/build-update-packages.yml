@@ -16,11 +16,19 @@ on:
         description: Build unsigned Windows packages for testing only
         type: boolean
         default: false
+      android_install_asset:
+        description: Existing release asset ID to install-test on Android instead of building
+        type: string
+        default: ''
+      android_previous_asset:
+        description: Optional previous APK asset ID for an in-place upgrade test
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
   windows:
-    if: inputs.build_windows
+    if: inputs.build_windows && !inputs.android_install_asset
     runs-on: ${{ !inputs.windows_candidate && vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
     environment: ${{ inputs.windows_candidate && 'windows-testing' || 'windows-signing' }}
     steps:
@@ -55,6 +63,7 @@ jobs:
           path: release/out/windows/
           if-no-files-found: error
   android:
+    if: inputs.android_install_asset == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,10 +71,44 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - run: bash gradlew :app:assembleRelease
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - run: bash gradlew :app:test :app:lintRelease :app:lintPreview :app:assembleRelease :app:assemblePreview
         working-directory: android
       - uses: actions/upload-artifact@v4
         with:
           name: MacDeck-Android-for-signing
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacDeck-Android-preview-for-signing
+          path: android/app/build/outputs/apk/preview/*.apk
+          if-no-files-found: error
+  android-install:
+    if: inputs.android_install_asset != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash release/android-emulator.sh
+      - name: Verify and install released APK on Android 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ inputs.android_install_asset }}
+          PREVIOUS_ASSET_ID: ${{ inputs.android_previous_asset }}
+        run: |
+          [[ "$ASSET_ID" =~ ^[0-9]+$ ]]
+          asset="repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
+          digest=$(gh api "$asset" --jq .digest)
+          gh api "$asset" -H 'Accept: application/octet-stream' > companion.apk
+          echo "${digest#sha256:}  companion.apk" | sha256sum -c -
+          previous=""
+          if [[ -n "$PREVIOUS_ASSET_ID" ]]; then
+            [[ "$PREVIOUS_ASSET_ID" =~ ^[0-9]+$ ]]
+            prior="repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET_ID"
+            digest=$(gh api "$prior" --jq .digest)
+            gh api "$prior" -H 'Accept: application/octet-stream' > prior.apk
+            echo "${digest#sha256:}  prior.apk" | sha256sum -c -
+            previous=prior.apk
+          fi
+          bash release/check-android.sh companion.apk "$previous"

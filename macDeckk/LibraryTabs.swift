@@ -2,7 +2,7 @@
 //  LibraryTabs.swift
 //  MacDeck (macOS Host)
 //
-//  Tile library picker with five tabs: Apps, Controls (⌃), Shortcuts, Websites, Setup.
+//  Tile library picker for controls, tools, apps, shortcuts, websites and setup.
 //  Each tab provides a grid of draggable items with authentic Mac keycap styling,
 //  live search, click-to-assign, rich website favicons, custom website management,
 //  and full drag-and-drop support.
@@ -29,12 +29,7 @@ enum WebsiteIconLoader {
     static func iconData(for urlString: String) async -> Data? {
         guard let domainName = domain(from: urlString) else { return nil }
 
-        lock.lock()
-        if let cached = cache[domainName] {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
+        if let cached = cachedIconData(for: urlString) { return cached }
 
         // Fetch high-res favicon from Google S2 Favicon API
         guard let encodedDomain = domainName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -49,9 +44,7 @@ enum WebsiteIconLoader {
             if let image = NSImage(data: data), image.size.width > 0 {
                 let finalData = compositeFavicon(image: image) ?? image.pngData(size: CGSize(width: 128, height: 128))
                 if let finalData {
-                    lock.lock()
-                    cache[domainName] = finalData
-                    lock.unlock()
+                    lock.withLock { cache[domainName] = finalData }
                 }
                 return finalData
             }
@@ -239,12 +232,12 @@ final class ShortcutsCache: ObservableObject {
 
 struct TileLibraryView: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
+    @Binding var editor: KeyEditorRequest?
 
     @State private var selectedTab: Int = 1 // Defaults to Controls tab
+    @State private var showFullLayout = false
     @State private var searchText: String = ""
     @FocusState private var isSearchFocused: Bool
 
@@ -254,47 +247,15 @@ struct TileLibraryView: View {
             HStack(spacing: 12) {
                 // Tab Selection Pills
                 HStack(spacing: 4) {
-                    LibraryTabButton(
-                        title: "Controls",
-                        customIcon: "control",
-                        useSfSymbol: true,
-                        tag: 1,
-                        selectedTab: $selectedTab,
-                        searchText: $searchText
-                    )
-                    LibraryTabButton(
-                        title: "Apps",
-                        customIcon: "square.grid.2x2",
-                        useSfSymbol: true,
-                        tag: 0,
-                        selectedTab: $selectedTab,
-                        searchText: $searchText
-                    )
-                    LibraryTabButton(
-                        title: "Shortcuts",
-                        customIcon: "bolt.fill",
-                        useSfSymbol: true,
-                        tag: 2,
-                        selectedTab: $selectedTab,
-                        searchText: $searchText
-                    )
-                    LibraryTabButton(
-                        title: "Websites",
-                        customIcon: "globe",
-                        useSfSymbol: true,
-                        tag: 3,
-                        selectedTab: $selectedTab,
-                        searchText: $searchText
-                    )
-                    LibraryTabButton(
-                        title: "Setup",
-                        customIcon: "slider.horizontal.2",
-                        useSfSymbol: true,
-                        tag: 4,
-                        selectedTab: $selectedTab,
-                        searchText: $searchText
-                    )
+                    ForEach([1, 5, 0, 2, 3, 4], id: \.self) { tag in
+                        LibraryTabButton(
+                            title: ["Apps", "Controls", "Shortcuts", "Websites", "Setup", "Tools"][tag],
+                            customIcon: ["square.grid.2x2", "control", "bolt.fill", "globe", "slider.horizontal.2", "wrench.and.screwdriver"][tag],
+                            tag: tag, selectedTab: $selectedTab, searchText: $searchText
+                        )
+                    }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(3)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -304,12 +265,13 @@ struct TileLibraryView: View {
                 Spacer()
 
                 // Integrated Search Field (for Apps, Shortcuts, Websites)
-                if selectedTab == 0 || selectedTab == 2 || selectedTab == 3 {
+                if selectedTab != 4 {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                        TextField(selectedTab == 3 ? "Filter websites…" : "Filter items…", text: $searchText)
+                        TextField("Filter", text: $searchText)
+                            .accessibilityLabel(selectedTab == 3 ? "Filter websites" : "Filter items")
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .focused($isSearchFocused)
@@ -326,7 +288,7 @@ struct TileLibraryView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .frame(width: 180)
+                    .frame(minWidth: 62, maxWidth: 168)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.white.opacity(0.06))
@@ -348,15 +310,17 @@ struct TileLibraryView: View {
             Group {
                 switch selectedTab {
                 case 1:
-                    ControlsLibraryGrid(selectedSlot: $selectedSlot, showingLibrary: $showingLibrary)
+                    ControlsLibraryGrid(selectedSlot: $selectedSlot, searchText: searchText)
                 case 0:
-                    AppsLibraryGrid(selectedSlot: $selectedSlot, showingLibrary: $showingLibrary, searchText: searchText)
+                    AppsLibraryGrid(selectedSlot: $selectedSlot, searchText: searchText)
                 case 2:
-                    ShortcutsLibraryGrid(selectedSlot: $selectedSlot, showingLibrary: $showingLibrary, searchText: searchText)
+                    ShortcutsLibraryGrid(selectedSlot: $selectedSlot, searchText: searchText)
                 case 3:
-                    WebsitesLibraryGrid(selectedSlot: $selectedSlot, showingLibrary: $showingLibrary, searchText: searchText)
+                    WebsitesLibraryGrid(selectedSlot: $selectedSlot, searchText: searchText)
+                case 5:
+                    tools
                 case 4:
-                    SetupLibraryGrid(selectedSlot: $selectedSlot, showingLibrary: $showingLibrary)
+                    SetupLibraryGrid(selectedSlot: $selectedSlot)
                 default:
                     EmptyView()
                 }
@@ -365,6 +329,42 @@ struct TileLibraryView: View {
         }
         .proCard(cornerRadius: 16)
     }
+
+    private var tools: some View {
+        let kinds: [DeckTool.Kind?] = [nil] + DeckTool.Kind.allCases.map(Optional.some)
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                ForEach(kinds, id: \.self) { kind in
+                    let title = kind?.title ?? "Multi Action"
+                    if searchText.isEmpty || title.localizedCaseInsensitiveContains(searchText) {
+                        Button {
+                            if let slot = selectedSlot { editor = KeyEditorRequest(slot: slot, kind: kind) }
+                            else { showFullLayout = true }
+                        } label: {
+                            VStack(spacing: 9) {
+                                Image(systemName: kind?.symbol ?? "square.stack.3d.up")
+                                    .font(.system(size: 23)).foregroundStyle(.mint)
+                                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 76)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .help(selectedSlot == nil ? "Drag to replace a key" : "Configure " + title)
+                        .onDrag {
+                            DragTilePayload(kind: kind == nil ? .multiAction : .tool, bundleID: nil, appName: nil,
+                                            control: nil, url: nil, websiteName: nil, shortcutName: nil, tool: kind).itemProvider
+                        }
+                    }
+                }
+            }.padding(14)
+        }
+        .alert("This layout is full", isPresented: $showFullLayout) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Drag a tool onto a key to replace it, or add a page with the + button.")
+        }
+    }
 }
 
 // MARK: - Tab Button
@@ -372,7 +372,6 @@ struct TileLibraryView: View {
 struct LibraryTabButton: View {
     let title: String
     let customIcon: String
-    let useSfSymbol: Bool
     let tag: Int
 
     @Binding var selectedTab: Int
@@ -402,10 +401,11 @@ struct LibraryTabButton: View {
                 }
 
                 Text(title)
+                    .lineLimit(1)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.8))
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 5)
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -426,12 +426,16 @@ struct LibraryTabButton: View {
 
 struct ControlsLibraryGrid: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
 
-    private let controls = SystemControlAction.allCases
+    let searchText: String
+    private var controls: [SystemControlAction] {
+        SystemControlAction.allCases.filter {
+            $0 != .unlockMac && (searchText.isEmpty || $0.displayName.localizedCaseInsensitiveContains(searchText) ||
+                $0.rawValue.localizedCaseInsensitiveContains(searchText))
+        }
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -443,10 +447,7 @@ struct ControlsLibraryGrid: View {
                         onSelect: {
                             if let slot = selectedSlot {
                                 let tile = DeckTile(slotIndex: slot, tileType: .systemControl(action: control))
-                                store.assignTile(tile, toSlot: slot) {
-                                    network.broadcastPageUpdate()
-                                }
-                                showingLibrary = false
+                                store.assignTile(tile, toSlot: slot)
                                 selectedSlot = nil
                             }
                         }
@@ -461,10 +462,7 @@ struct ControlsLibraryGrid: View {
                             websiteName: nil,
                             shortcutName: nil
                         )
-                        if let data = try? JSONEncoder().encode(payload) {
-                            return NSItemProvider(item: data as NSData, typeIdentifier: UTType.data.identifier)
-                        }
-                        return NSItemProvider()
+                        return payload.itemProvider
                     }
                 }
             }
@@ -506,7 +504,7 @@ private struct ControlKeycapChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Drag onto a slot or click to assign")
+        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -514,10 +512,8 @@ private struct ControlKeycapChip: View {
 
 struct AppsLibraryGrid: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
     let searchText: String
 
     @StateObject private var cache = AppsCache.shared
@@ -553,10 +549,7 @@ struct AppsLibraryGrid: View {
                                     slotIndex: selectedSlot,
                                     onSelect: {
                                         if let slot = selectedSlot {
-                                            store.assignAppTile(bundleID: app.bundleID, name: app.name, icon: app.icon, toSlot: slot) {
-                                                network.broadcastPageUpdate()
-                                            }
-                                            showingLibrary = false
+                                            store.assignAppTile(bundleID: app.bundleID, name: app.name, icon: app.icon, toSlot: slot)
                                             selectedSlot = nil
                                         }
                                     }
@@ -571,10 +564,7 @@ struct AppsLibraryGrid: View {
                                         websiteName: nil,
                                         shortcutName: nil
                                     )
-                                    if let data = try? JSONEncoder().encode(payload) {
-                                        return NSItemProvider(item: data as NSData, typeIdentifier: UTType.data.identifier)
-                                    }
-                                    return NSItemProvider()
+                                    return payload.itemProvider
                                 }
                             }
                         }
@@ -621,7 +611,7 @@ private struct AppKeycapChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Drag onto a slot or click to assign")
+        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -629,10 +619,8 @@ private struct AppKeycapChip: View {
 
 struct ShortcutsLibraryGrid: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
     let searchText: String
 
     @StateObject private var cache = ShortcutsCache.shared
@@ -667,10 +655,7 @@ struct ShortcutsLibraryGrid: View {
                                     onSelect: {
                                         if let slot = selectedSlot {
                                             let tile = DeckTile(slotIndex: slot, tileType: .shortcut(name: name))
-                                            store.assignTile(tile, toSlot: slot) {
-                                                network.broadcastPageUpdate()
-                                            }
-                                            showingLibrary = false
+                                            store.assignTile(tile, toSlot: slot)
                                             selectedSlot = nil
                                         }
                                     }
@@ -685,10 +670,7 @@ struct ShortcutsLibraryGrid: View {
                                         websiteName: nil,
                                         shortcutName: name
                                     )
-                                    if let data = try? JSONEncoder().encode(payload) {
-                                        return NSItemProvider(item: data as NSData, typeIdentifier: UTType.data.identifier)
-                                    }
-                                    return NSItemProvider()
+                                    return payload.itemProvider
                                 }
                             }
                         }
@@ -742,7 +724,7 @@ private struct ShortcutKeycapChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Drag onto a slot or click to assign")
+        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -750,11 +732,9 @@ private struct ShortcutKeycapChip: View {
 
 struct WebsitesLibraryGrid: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
     @StateObject private var customWebsitesStore = CustomWebsitesStore.shared
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
     var searchText: String = ""
 
     @State private var customURL: String = ""
@@ -924,7 +904,7 @@ struct WebsitesLibraryGrid: View {
         }
 
         // If a slot is currently selected, assign it directly
-        if let slot = selectedSlot {
+        if selectedSlot != nil {
             var normalized = trimmedURL
             if !normalized.lowercased().hasPrefix("http://") && !normalized.lowercased().hasPrefix("https://") {
                 normalized = "https://\(normalized)"
@@ -946,10 +926,7 @@ struct WebsitesLibraryGrid: View {
                 tileType: .website(url: url, name: name),
                 iconData: cached
             )
-            store.assignTile(tile, toSlot: slot) {
-                network.broadcastPageUpdate()
-            }
-            showingLibrary = false
+            store.assignTile(tile, toSlot: slot)
             selectedSlot = nil
         }
     }
@@ -964,10 +941,7 @@ struct WebsitesLibraryGrid: View {
             websiteName: name,
             shortcutName: nil
         )
-        if let data = try? JSONEncoder().encode(payload) {
-            return NSItemProvider(item: data as NSData, typeIdentifier: UTType.data.identifier)
-        }
-        return NSItemProvider()
+        return payload.itemProvider
     }
 }
 
@@ -1059,7 +1033,7 @@ private struct WebsiteKeycapChip: View {
                 }
             }
         }
-        .help("Drag onto a slot or click to assign")
+        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -1067,10 +1041,8 @@ private struct WebsiteKeycapChip: View {
 
 struct SetupLibraryGrid: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
 
     @State private var hasAX = SystemActionEngine.shared.hasAccessibilityPermission
 
@@ -1079,8 +1051,7 @@ struct SetupLibraryGrid: View {
             VStack(spacing: 16) {
                 // Macro Recorder Component
                 MacroRecorderView(
-                    selectedSlot: $selectedSlot,
-                    showingLibrary: $showingLibrary
+                    selectedSlot: $selectedSlot
                 )
 
                 // Accessibility & Connection Helpers
@@ -1157,10 +1128,8 @@ private struct SetupStatusCard: View {
 
 struct MacroRecorderView: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
 
     @State private var recordedKeyCode: UInt16? = nil
     @State private var keyString: String = ""
@@ -1264,10 +1233,7 @@ struct MacroRecorderView: View {
         tile.customLabel = fullDisplayString
         tile.iconData = createTextIcon(text: fullDisplayString)
 
-        store.assignTile(tile, toSlot: slot) {
-            network.broadcastPageUpdate()
-        }
-        showingLibrary = false
+        store.assignTile(tile, toSlot: slot)
         selectedSlot = nil
     }
 

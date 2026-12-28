@@ -86,6 +86,15 @@ class ActionEngine:
     def __init__(self):
         self.is_keep_awake_active: bool = False
         self.keyboard_backlight = KeyboardBacklight()
+        self.previous_window = None
+
+    def remember_foreground(self):
+        if IS_WINDOWS:
+            import win32gui
+            import win32process
+            hwnd = win32gui.GetForegroundWindow()
+            if hwnd and win32process.GetWindowThreadProcessId(hwnd)[1] != os.getpid():
+                self.previous_window = hwnd
 
     # -------------------------------------------------------------------------
     # Low-level Keystroke Injection (Win32 keybd_event)
@@ -107,17 +116,23 @@ class ActionEngine:
     def tap_key(self, vk_code: int, delay: float = 0.03):
         """Taps a single virtual key."""
         self.press_key(vk_code)
-        time.sleep(delay)
-        self.release_key(vk_code)
+        try:
+            time.sleep(delay)
+        finally:
+            self.release_key(vk_code)
 
     def tap_combo(self, modifiers: List[int], key: int, delay: float = 0.03):
         """Taps a key with modifiers (e.g. Ctrl + Shift + S)."""
-        for mod in modifiers:
-            self.press_key(mod)
-        time.sleep(delay)
-        self.tap_key(key, delay=delay)
-        for mod in reversed(modifiers):
-            self.release_key(mod)
+        held = []
+        try:
+            for mod in modifiers:
+                self.press_key(mod)
+                held.append(mod)
+            time.sleep(delay)
+            self.tap_key(key, delay=delay)
+        finally:
+            for mod in reversed(held):
+                self.release_key(mod)
 
     # -------------------------------------------------------------------------
     # Public Dispatch
@@ -125,29 +140,64 @@ class ActionEngine:
     def execute(self, tile_type: TileType):
         """Executes a tile action."""
         kind = tile_type.type
-        logger.info(f"Executing tile: kind={kind}, action={tile_type.action}, url={tile_type.url}")
-
-        try:
-            if kind == "systemControl" and tile_type.action:
-                self.perform_system_control(SystemControlAction(tile_type.action))
-            elif kind == "browserControl" and tile_type.action:
-                self.perform_browser_control(BrowserControlAction(tile_type.action))
-            elif kind == "app":
-                self.launch_app(tile_type.bundleIdentifier or tile_type.name or "")
-            elif kind == "website" and tile_type.url:
-                self.open_website(tile_type.url)
-            elif kind == "shortcut" and tile_type.name:
-                self.execute_macro(tile_type.name)
-            else:
-                logger.warning(f"Unknown or unhandled tile type: {kind}")
-        except Exception as e:
-            logger.error(f"Error executing action {tile_type}: {e}", exc_info=True)
-            if kind == "systemControl" and (tile_type.action or "").startswith("kbBrightness"):
-                raise
+        logger.debug("Executing %s", kind)
+        if kind == "tool":
+            import deck_tools
+            action = tile_type.action
+            if not deck_tools.supported_tool(action) or not deck_tools.interactive_desktop():
+                raise deck_tools.ActionError("Check the action and unlock the computer.")
+            if action["kind"] in ("window", "workspace"):
+                from window_layout import apply
+                return apply(action, self.previous_window)
+            if action["kind"] == "switchApp":
+                return self.tap_combo([VK_MENU] + ([VK_SHIFT] if action["option"] == "previous" else []), VK_TAB)
+            if action["kind"] == "trackpad":
+                raise deck_tools.ActionError("Open this trackpad from a connected Android device.")
+            if action["kind"] == "text":
+                return deck_tools.insert_text(action, self)
+            if action["kind"] == "volume":
+                return deck_tools.change_volume(action)
+            raise ValueError("Unsupported tool")
+        elif kind == "systemControl" and tile_type.action:
+            self.perform_system_control(SystemControlAction(tile_type.action))
+        elif kind == "browserControl" and tile_type.action:
+            self.perform_browser_control(BrowserControlAction(tile_type.action))
+        elif kind == "app":
+            self.launch_app(tile_type.bundleIdentifier or tile_type.name or "")
+        elif kind == "website" and tile_type.url:
+            self.open_website(tile_type.url)
+        elif kind == "shortcut" and tile_type.name:
+            self.execute_macro(tile_type.name)
+        else:
+            raise ValueError("Unknown action")
 
     # -------------------------------------------------------------------------
     # System Controls
     # -------------------------------------------------------------------------
+    def pointer(self, data):
+        import deck_tools
+        if not deck_tools.valid_pointer(data) or not deck_tools.interactive_desktop():
+            return False
+        import win32api
+        import win32con
+        kind, dx, dy = data["kind"], data["dx"], data["dy"]
+        if kind == "move":
+            x, y = win32api.GetCursorPos()
+            win32api.SetCursorPos((x + dx, y + dy))
+        elif kind == "scroll":
+            if dy:
+                win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, dy * 3)
+            if dx:
+                win32api.mouse_event(0x01000, 0, 0, -dx * 3)  # MOUSEEVENTF_HWHEEL
+        elif kind in ("nextApp", "previousApp"):
+            self.tap_combo([VK_MENU] + ([VK_SHIFT] if kind == "previousApp" else []), VK_TAB)
+        else:
+            flags = (win32con.MOUSEEVENTF_RIGHTDOWN | win32con.MOUSEEVENTF_RIGHTUP if kind == "rightClick"
+                     else win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_LEFTUP)
+            for _ in range(2 if kind == "doubleClick" else 1):
+                win32api.mouse_event(flags, 0, 0)
+        return True
+
     def perform_system_control(self, action: SystemControlAction):
         """Executes a SystemControlAction on Windows."""
         if action == SystemControlAction.playPause:
@@ -195,42 +245,26 @@ class ActionEngine:
     def sleep_pc(self):
         """Puts Windows PC to sleep."""
         if IS_WINDOWS:
-            try:
-                if powrprof:
-                    # SetSuspendState(bHibernate=False, bForce=False, bWakeupEventsDisabled=False)
-                    powrprof.SetSuspendState(0, 1, 0)
-                else:
-                    subprocess.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], check=False)
-            except Exception as e:
-                logger.error(f"Failed to sleep PC: {e}")
+            if not powrprof.SetSuspendState(0, 0, 0):
+                raise OSError("Sleep unavailable")
         else:
             logger.info("[MOCK] PC sleep triggered")
 
     def toggle_keep_awake(self) -> bool:
         """Toggles anti-sleep / display keep-awake assertion."""
-        if self.is_keep_awake_active:
-            if IS_WINDOWS and kernel32:
-                kernel32.SetThreadExecutionState(ES_CONTINUOUS)
-            self.is_keep_awake_active = False
-            logger.info("Keep Awake disabled")
-        else:
-            if IS_WINDOWS and kernel32:
-                kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
-            self.is_keep_awake_active = True
-            logger.info("Keep Awake enabled")
+        flags = ES_CONTINUOUS
+        if not self.is_keep_awake_active:
+            flags |= ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        if IS_WINDOWS and not kernel32.SetThreadExecutionState(flags):
+            raise OSError("Keep Awake unavailable")
+        self.is_keep_awake_active = not self.is_keep_awake_active
         return self.is_keep_awake_active
 
     def empty_recycle_bin(self):
         """Empties the Windows Recycle Bin without prompt."""
         if IS_WINDOWS and shell32:
-            try:
-                # SHERB_NOCONFIRMATION = 0x00000001
-                # SHERB_NOPROGRESSUI   = 0x00000002
-                # SHERB_NOSOUND        = 0x00000004
-                flags = 0x00000001 | 0x00000002
-                shell32.SHEmptyRecycleBinW(0, None, flags)
-            except Exception as e:
-                logger.error(f"Failed to empty recycle bin: {e}")
+            if shell32.SHEmptyRecycleBinW(0, None, 0x00000001 | 0x00000002) != 0:
+                raise OSError("Could not empty the Recycle Bin")
         else:
             logger.info("[MOCK] Recycle bin emptied")
 
@@ -238,11 +272,9 @@ class ActionEngine:
         """Adjusts monitor brightness via PowerShell WMI or simulated keys."""
         if IS_WINDOWS:
             cmd = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, [Math]::Min(100, [Math]::Max(0, (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness + ({step}))))"
-            try:
-                subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd],
-                                 creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
-            except Exception as e:
-                logger.debug(f"WMI brightness adjust failed: {e}")
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "$ErrorActionPreference='Stop'; " + cmd], check=True, timeout=5,
+                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
     # -------------------------------------------------------------------------
     # Browser Controls
@@ -250,7 +282,7 @@ class ActionEngine:
     def perform_browser_control(self, action: BrowserControlAction):
         """Executes tab and navigation shortcuts for browsers."""
         if IS_WINDOWS and self.foreground_executable() not in BROWSERS:
-            return
+            raise RuntimeError("Bring a browser to the front first.")
         key_map = {
             BrowserControlAction.switchTab1: ([VK_CONTROL], 0x31),  # Ctrl+1
             BrowserControlAction.switchTab2: ([VK_CONTROL], 0x32),  # Ctrl+2
@@ -275,10 +307,7 @@ class ActionEngine:
         if not path_or_name:
             return
         if IS_WINDOWS:
-            try:
-                os.startfile(path_or_name)
-            except Exception as e:
-                logger.error(f"Failed to launch app {path_or_name}: {e}")
+            os.startfile(path_or_name)
         else:
             logger.info(f"[MOCK] Launched app: {path_or_name}")
 
@@ -287,54 +316,42 @@ class ActionEngine:
         normalized = url.strip()
         if not normalized.lower().startswith("http://") and not normalized.lower().startswith("https://"):
             normalized = f"https://{normalized}"
-        webbrowser.open(normalized)
+        if not webbrowser.open(normalized):
+            raise OSError("Could not open the browser")
 
     # -------------------------------------------------------------------------
     # Macros & Shortcuts
     # -------------------------------------------------------------------------
     def execute_macro(self, macro_name: str):
-        """
-        Executes a keyboard macro string.
-        Format can be 'CTRL+SHIFT+ESC' or 'WIN+D' or custom string.
-        """
-        keys = [k.strip().upper() for k in macro_name.split("+")]
-        mod_map = {
-            "CTRL": VK_CONTROL,
-            "CONTROL": VK_CONTROL,
-            "SHIFT": VK_SHIFT,
-            "ALT": VK_MENU,
-            "WIN": VK_LWIN,
-            "CMD": VK_LWIN,
-        }
-        modifiers = []
-        regular_key = None
+        combo = self.parse_macro(macro_name)
+        if combo is None:
+            raise ValueError("Choose one supported shortcut key.")
+        self.tap_combo(*combo)
 
-        for k in keys:
-            if k in mod_map:
-                modifiers.append(mod_map[k])
-            elif len(k) == 1:
-                regular_key = ord(k)
-            elif k.startswith("F") and k[1:].isdigit():
-                f_num = int(k[1:])
-                regular_key = VK_F1 + (f_num - 1)
-            elif k == "ENTER":
-                regular_key = VK_RETURN
-            elif k == "TAB":
-                regular_key = VK_TAB
-            elif k == "SPACE":
-                regular_key = VK_SPACE
-            elif k == "ESC":
-                regular_key = VK_ESCAPE
-            elif k in ("LEFT", "RIGHT", "UP", "DOWN", "DELETE", "BACKSPACE", "HOME", "END", "PAGEUP", "PAGEDOWN"):
-                regular_key = {"LEFT":VK_LEFT, "RIGHT":VK_RIGHT, "UP":VK_UP, "DOWN":VK_DOWN,
-                               "DELETE":0x2E, "BACKSPACE":VK_BACK, "HOME":0x24, "END":0x23,
-                               "PAGEUP":0x21, "PAGEDOWN":0x22}[k]
-
-        if regular_key:
-            self.tap_combo(modifiers, regular_key)
-        elif modifiers:
-            for m in modifiers:
-                self.tap_key(m)
+    @staticmethod
+    def parse_macro(name):
+        modifiers = {"CTRL": VK_CONTROL, "CONTROL": VK_CONTROL, "SHIFT": VK_SHIFT,
+                     "ALT": VK_MENU, "WIN": VK_LWIN, "CMD": VK_LWIN}
+        keys = {"ENTER": VK_RETURN, "TAB": VK_TAB, "SPACE": VK_SPACE, "ESC": VK_ESCAPE,
+                "LEFT": VK_LEFT, "RIGHT": VK_RIGHT, "UP": VK_UP, "DOWN": VK_DOWN,
+                "DELETE": 0x2E, "BACKSPACE": VK_BACK, "HOME": 0x24, "END": 0x23,
+                "PAGEUP": 0x21, "PAGEDOWN": 0x22, "INSERT": 0x2D, "ESCAPE": VK_ESCAPE,
+                "-": 0xBD, "=": 0xBB, ",": 0xBC, ".": 0xBE, "/": 0xBF, ";": 0xBA,
+                "[": 0xDB, "]": 0xDD, "'": 0xDE, "\\": 0xDC, "`": 0xC0}
+        parts = [part.strip().upper() for part in name.split("+")]
+        key = parts.pop()
+        if any(part not in modifiers for part in parts):
+            return None
+        held = list(dict.fromkeys(modifiers[part] for part in parts))
+        if key == "L" and VK_LWIN in held:
+            return None
+        if len(key) == 1 and key.isascii() and key.isalnum():
+            return held, ord(key)
+        if 2 <= len(key) <= 3 and key.startswith("F") and key[1:].isdecimal() and 1 <= int(key[1:]) <= 24:
+            return held, VK_F1 + int(key[1:]) - 1
+        if key in keys:
+            return held, keys[key]
+        return None
 
     # -------------------------------------------------------------------------
     # Running Apps Enumeration
@@ -376,7 +393,7 @@ class ActionEngine:
 
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_ssize_t)
         user32.EnumWindows(WNDENUMPROC(enum_windows_callback), 0)
-        return results[:10]
+        return results[:20]
 
     @staticmethod
     def foreground_executable():

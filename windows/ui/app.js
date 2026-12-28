@@ -12,10 +12,15 @@ let appState = {
   installedApps: [],
 };
 
-const slotsPerView = 10;
-let selectedSlotIndex = 0;
+let rows = 2;
+let runMode = false;
+let libraryHidden = false;
+let copiedKey = null;
+let etag = null;
+let selectedSlotIndex = -1;
 let activeTab = "controls";
 let libraryFilter = "";
+let configureAction;
 
 // -----------------------------------------------------------------------------
 // DOM Elements
@@ -57,23 +62,35 @@ const btnModalClearSlot = document.getElementById("btnModalClearSlot");
 async function init() {
   document.querySelectorAll("[data-ui-icon]").forEach(el => { el.innerHTML = uiIcon(el.dataset.uiIcon); });
   setupEventListeners();
+  setupMarketplace();
   await fetchState();
   setInterval(fetchState, 1200); // Live poll updates
 }
 
 let polling = false;
+let adjustingMixer = false;
+document.addEventListener("pointerup", () => { adjustingMixer = false; });
+document.addEventListener("pointercancel", () => { adjustingMixer = false; });
+window.addEventListener("blur", () => { adjustingMixer = false; });
 async function fetchState() {
-  if (polling || requestsInFlight || tileDrag || editModal.open) return;
+  if (polling || requestsInFlight || tileDrag || adjustingMixer || document.querySelector("dialog[open]:not(#devicesDialog)")) return;
   polling = true;
   const requestRevision = revision;
   try {
-    const res = await fetch("/api/state");
+    const headers = {"X-WinDeck-Library":appState.libraryVersion || "",
+      "X-WinDeck-Layout":appState.layoutVersion || "",
+      "X-WinDeck-Preview":runMode && !document.hidden ? String(rows) : "0"};
+    if (etag) headers["If-None-Match"] = etag;
+    const res = await fetch("/api/state", {headers});
+    if (res.status === 304) return;
     if (!res.ok) throw new Error("Dashboard unavailable");
     const data = await res.json();
-    if (requestRevision !== revision || tileDrag || editModal.open) return;
+    if (requestRevision !== revision || tileDrag || adjustingMixer || document.querySelector("dialog[open]:not(#devicesDialog)")) return;
+    etag = res.headers.get("ETag");
     applyState(data);
   } catch (err) {
     if (requestRevision !== revision) return;
+    etag = null;
     applyState({...appState, status: "offline", connectedDeviceName: null,
       connectedClientID: null, availablePhones: [], pairing: null});
   } finally {
@@ -87,7 +104,7 @@ async function postApi(endpoint, body = {}) {
   try {
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-WinDeck-Library":appState.libraryVersion || "" },
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -95,7 +112,10 @@ async function postApi(endpoint, body = {}) {
       showToast(data.error || "WinDeck could not complete that action.");
       return false;
     }
-    if (data.state) applyState(data.state);
+    if (data.state) {
+      etag = null;
+      applyState(data.state);
+    }
     return true;
   } catch (err) {
     console.error("API error:", err);
@@ -115,15 +135,24 @@ let revision = 0;
 
 function applyState(next) {
   const previous = appState;
+  if (next.libraryVersion && next.libraryVersion === previous.libraryVersion) next = {...previous, ...next};
   const changed = (...keys) => !hasLoaded || keys.some(key =>
-    JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
-  const active = state => state.pages.find(page => page.id === state.selectedPageId) || state.pages[0];
+    previous[key] !== next[key] && JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
   appState = next;
+  document.getElementById("saveError").hidden = !next.saveError;
   renderConnection();
   if (changed("availablePhones", "trustedDevices", "pairing", "connectedClientID")) renderDevices();
-  if (changed("selectedPageId")) selectedSlotIndex = 0;
-  if (changed("pages", "selectedPageId", "gridRows")) renderPages();
-  if (changed("gridRows", "selectedPageId") || JSON.stringify(active(previous)) !== JSON.stringify(active(next))) renderGrid();
+  if (changed("gridRows") || (next.status === "connected" && previous.status !== "connected")) {
+    rows = next.gridRows || 2;
+  }
+  if (changed("selectedPageId")) {
+    selectedSlotIndex = -1;
+    document.getElementById("keyOptions").open = false;
+  }
+  if (hasLoaded && next.actionError && next.actionError.id !== previous.actionError?.id) showToast(next.actionError.message);
+  const layoutChanged = changed("layoutVersion", "selectedPageId", "gridRows", "status");
+  if (layoutChanged) renderPages();
+  if (layoutChanged || changed("keyStates")) renderGrid();
   if (changed("controlsLibrary", "installedApps", "websitesLibrary", "keyboardBacklight")) renderLibrary();
   hasLoaded = true;
 }
@@ -147,14 +176,8 @@ function renderConnection() {
     deviceName.textContent = "No phone connected";
   }
 
-  document.getElementById("phoneScreenStatus").textContent = statusText.textContent;
   const connected = appState.status === "connected";
   const waiting = appState.status === "waiting";
-  const color = connected ? "var(--accent-green)" : waiting ? "var(--accent-orange)" : "var(--accent-red)";
-  document.querySelector(".phone-status-pill .pill-dot").style.backgroundColor = color;
-  document.querySelector("#connectionPill .pill-dot").style.backgroundColor = color;
-  document.getElementById("headerConnectionStatus").textContent = connected ? "Phone connected" : statusText.textContent;
-  document.getElementById("connectionPill").classList.toggle("connected", connected);
   document.getElementById("btnSync").disabled = !connected;
   document.getElementById("keyboardStatus").textContent = appState.keyboardBacklight?.message || "Checking keyboard-light support…";
   document.getElementById("keyboardSupportedNote").hidden = !appState.keyboardBacklight?.supported;
@@ -175,7 +198,14 @@ function renderDevices() {
   document.getElementById("devicesEmpty").hidden = phones.length > 0;
   document.getElementById("devicePairing").hidden = !pairing;
   document.getElementById("pairingDescription").textContent = pairing
-    ? pairing.code ? `Enter this code on ${pairing.name}.` : `Verifying ${pairing.name}…` : "";
+    ? pairing.code ? `Tap Scan QR on ${pairing.name}.` : `Verifying ${pairing.name}…` : "";
+  const qr = document.getElementById("pairingQR");
+  qr.hidden = !pairing?.qr;
+  if (pairing?.qr) qr.src = pairing.qr;
+  else qr.removeAttribute("src");
+  const manual = document.getElementById("manualPairing");
+  manual.hidden = !pairing?.code;
+  if (!pairing?.code) manual.open = false;
   document.getElementById("devicePairingCode").textContent = pairing?.code || "";
 
   const makeButton = (label, type, action) => {
@@ -225,8 +255,70 @@ function renderDevices() {
   if (!trustedList.childElementCount) trustedList.textContent = "No trusted phones yet.";
 }
 
-function hasExtraSlots(page) {
-  return appState.gridRows > 2 || page.tiles.slice(slotsPerView).some(Boolean);
+function activePage() {
+  return appState.pages.find(page => page.id === appState.selectedPageId) || appState.pages[0];
+}
+
+function keyTarget(slotIndex = selectedSlotIndex) {
+  const page = activePage();
+  return {pageId:page.id, slotIndex, expectedTileId:page.tiles[slotIndex]?.id || null};
+}
+
+function selectKey(index) {
+  selectedSlotIndex = index;
+  const tile = activePage().tiles[index];
+  deckGrid.querySelector(".selected")?.classList.remove("selected");
+  document.getElementById("keyOptions").hidden = index < 0;
+  document.getElementById("drawerTip").textContent = index < 0
+    ? "This layout is full. Select a key to replace it or choose a larger layout."
+    : `Click an action to ${tile ? "replace" : "fill"} key ${index + 1}, or drag it onto any key.`;
+  if (index < 0) return;
+  deckGrid.children[index]?.classList.add("selected");
+  document.getElementById("keyMenu").textContent = `Key ${index + 1} ▾`;
+  document.getElementById("copyKey").disabled = document.getElementById("editKey").disabled = !tile;
+  document.getElementById("pasteKey").disabled = !copiedKey;
+  document.getElementById("createFolder").disabled = !!tile;
+  document.getElementById("pageLink").disabled = !appState.pages.some(p => !p.readOnly && p.id !== activePage().id);
+  document.getElementById("multiAction").textContent = tile?.tileType.type === "multiAction" ? "Edit steps…" : "Multi Action…";
+}
+
+function cellsFor(page) {
+  const used = new Set();
+  return Array.from({length: rows * 5}, (_, i) => {
+    if (used.has(i)) return null;
+    const span = page.tiles[i]?.span;
+    const wide = span === "wide" || span === "large";
+    const tall = span === "tall" || span === "large";
+    const extra = [];
+    if (wide) extra.push(i + 1);
+    if (tall) extra.push(i + 5);
+    if (wide && tall) extra.push(i + 6);
+    const fits = (!wide || i % 5 < 4) && extra.every(j => j < rows * 5 && !page.tiles[j] && !used.has(j));
+    if (fits) extra.forEach(j => used.add(j));
+    return {width: fits && wide ? 2 : 1, height: fits && tall ? 2 : 1};
+  });
+}
+
+function firstEmptyKey() {
+  const page = activePage();
+  return cellsFor(page).findIndex((cell, i) => cell && !page.tiles[i]);
+}
+
+async function assignFromLibrary(tileType, name, customLabel) {
+  if (selectedSlotIndex < 0) {
+    showToast("Select a key to replace first.");
+    return false;
+  }
+  const target = keyTarget();
+  if (!await postApi("/api/set_tile", {...target, tileType, customLabel})) return false;
+  if (activePage().id === target.pageId && selectedSlotIndex === target.slotIndex) selectKey(firstEmptyKey());
+  showToast(`${name} assigned to key ${target.slotIndex + 1}`);
+  return true;
+}
+
+function refreshDeck() {
+  renderPages();
+  renderGrid();
 }
 
 function renderPages() {
@@ -234,71 +326,116 @@ function renderPages() {
   pagesList.replaceChildren();
   const dynamic = document.getElementById("dynamicPagesList");
   dynamic.replaceChildren();
-  const saved = appState.pages.filter(page => !page.readOnly);
+  const capacity = rows * 5;
   appState.pages.forEach(page => {
-    const count = page.tiles.filter(Boolean).length;
-    const capacity = hasExtraSlots(page) ? 20 : slotsPerView;
+    const count = page.tiles.slice(0, capacity).filter(Boolean).length;
+    const cells = cellsFor(page);
     const item = document.createElement("button");
     item.dataset.pageId = page.id;
     item.className = `page-item ${page.id === appState.selectedPageId ? "active" : ""}`;
     item.setAttribute("aria-current", page.id === appState.selectedPageId ? "page" : "false");
     const icon = page.readOnly ? uiIcon(page.name.includes("Discord") ? "chat" : page.name.includes("OBS") ? "record" : "apps") :
-      `<span class="page-grid-icon" aria-hidden="true">${Array.from({length:slotsPerView}, (_,i) => `<i class="${page.tiles[i] ? "filled" : ""}"></i>`).join("")}</span>`;
-    item.innerHTML = `${icon}<span class="page-item-copy"><span class="page-name">${escapeHtml(page.name)}</span><span class="page-item-badge">${page.readOnly ? "Live page" : `${count} of ${capacity} slots`}</span></span>`;
+      `<span class="page-grid-icon" aria-hidden="true">${Array.from({length:capacity}, (_,i) => `<i class="${page.tiles[i] || !cells[i] ? "filled" : ""}"></i>`).join("")}</span>`;
+    item.innerHTML = `${icon}<span class="page-item-copy"><span class="page-name">${escapeHtml(page.name)}</span><span class="page-item-badge">${page.readOnly ? "Live page" : `${count} of ${cells.filter(Boolean).length} keys`}</span></span>`;
     item.onclick = () => postApi("/api/select_page", {pageId:page.id});
     (page.readOnly ? dynamic : pagesList).append(item);
   });
   if (focusedPage) {
-    const button = Array.from(document.querySelectorAll(".page-item")).find(item => item.dataset.pageId === focusedPage);
-    button?.focus({preventScroll:true});
+    Array.from(document.querySelectorAll(".page-item")).find(el => el.dataset.pageId === focusedPage)?.focus({preventScroll:true});
   }
   document.getElementById("dynamicPagesLabel").hidden = !dynamic.childElementCount;
-  const page = appState.pages.find(p => p.id === appState.selectedPageId) || appState.pages[0];
+  const page = activePage();
   if (!page) return;
+  const running = runMode || page.readOnly;
   activePageTitle.textContent = page.name;
-  activePageBadge.textContent = page.readOnly ? "Live controls from your computer" : `${page.tiles.filter(Boolean).length} of ${hasExtraSlots(page) ? 20 : slotsPerView} slots configured · Drag controls below onto slots`;
-  document.getElementById("btnTriggers").disabled = page.readOnly;
-  btnDeletePage.disabled = btnRenamePage.disabled = btnToggleLibrary.disabled = page.readOnly;
-  libraryDrawer.hidden = page.readOnly;
-  document.getElementById("phonePagination").innerHTML = saved.map(p => `<i class="${p.id === page.id ? "active" : ""}"></i>`).join("");
+  const hidden = page.tiles.slice(capacity).filter(Boolean).length;
+  activePageBadge.textContent = page.readOnly ? "Live controls from your computer" : running ? "Press a key to run it" :
+    `${page.tiles.slice(0, capacity).filter(Boolean).length} of ${cellsFor(page).filter(Boolean).length} keys${hidden ? " · " + hidden + " hidden by layout" : " · Drag or click to assign"}`;
+  document.getElementById("editMode").disabled = page.readOnly;
+  document.getElementById("editMode").setAttribute("aria-pressed", !running);
+  document.getElementById("runMode").setAttribute("aria-pressed", running);
+  document.getElementById("runMode").disabled = page.readOnly;
+  document.getElementById("keyOptions").hidden = running;
+  document.getElementById("gridRows").value = rows;
+  document.getElementById("btnTriggers").disabled = document.getElementById("duplicatePage").disabled = page.readOnly;
+  btnDeletePage.disabled = page.readOnly || appState.pages.filter(p => !p.readOnly).length < 2;
+  btnRenamePage.disabled = page.readOnly;
+  btnToggleLibrary.disabled = running;
+  libraryDrawer.hidden = running || libraryHidden;
+  const position = appState.pages.indexOf(page);
+  document.getElementById("prevPage").disabled = position === 0;
+  document.getElementById("nextPage").disabled = position === appState.pages.length - 1;
+  document.getElementById("pagePosition").textContent = `${position + 1} / ${appState.pages.length}`;
 }
 
 function renderGrid() {
-  deckGrid.innerHTML = "";
-  const activePage = appState.pages.find((p) => p.id === appState.selectedPageId) || appState.pages[0];
-  const tiles = activePage ? activePage.tiles : [];
-  if (!activePage) return;
-
-  const switchRange = document.getElementById("switchSlotRange");
-  const extended = hasExtraSlots(activePage);
-  if (!extended && selectedSlotIndex >= slotsPerView) selectedSlotIndex = 0;
-  const start = selectedSlotIndex >= slotsPerView ? slotsPerView : 0;
-  switchRange.hidden = !extended;
-  switchRange.textContent = start === 0 ? "Slots 11–20" : "Slots 1–10";
-  switchRange.setAttribute("aria-label", `Show ${switchRange.textContent.toLowerCase()}`);
-  for (let i = start; i < start + slotsPerView; i++) {
-    const tile = tiles[i];
+  const focused = document.activeElement?.closest(".keycap")?.dataset.slot;
+  const focusedMixer = document.activeElement?.matches('input[type="range"]');
+  deckGrid.replaceChildren();
+  const page = activePage();
+  if (!page) return;
+  const running = runMode || page.readOnly;
+  deckGrid.dataset.rows = rows;
+  deckGrid.classList.toggle("running", running);
+  const cells = cellsFor(page);
+  for (let i = 0; i < rows * 5; i++) {
+    const base = page.tiles[i];
+    const live = base && appState.keyStates?.[base.id];
+    const tile = live ? {...base, ...(running ? live : {isActive:live.isActive})} : base;
     const keycap = document.createElement("div");
+    const cell = cells[i];
+    if (!cell) {
+      keycap.hidden = true;
+      deckGrid.append(keycap);
+      continue;
+    }
+    keycap.style.gridColumn = (i % 5 + 1) + " / span " + cell.width;
+    keycap.style.gridRow = (Math.floor(i / 5) + 1) + " / span " + cell.height;
     keycap.setAttribute("role", "button");
-    keycap.tabIndex = 0;
-    keycap.className = `keycap ${tile ? "" : "empty"} ${selectedSlotIndex === i ? "selected" : ""}`;
+    keycap.tabIndex = !tile && running ? -1 : 0;
+    keycap.className = `keycap ${tile ? "" : "empty"}`;
+    keycap.classList.toggle("tall", cell.height === 2);
+    keycap.classList.toggle("expanded", cell.width + cell.height > 2);
     keycap.dataset.slot = i;
-    keycap.setAttribute("aria-label", `Slot ${i + 1}, ${tile?.customLabel || tile?.tileType?.name || tile?.tileType?.action || "Empty"}`);
-
-    if (!activePage.readOnly) {
+    keycap.setAttribute("aria-label", `Key ${i + 1}, ${tile ? tileLabel(tile) : "Empty"}${tile?.isActive ? ", active" : ""}`);
+    if (!running) {
       keycap.dataset.dropSlot = i;
-      if (tile) enableTileDrag(keycap, {type:"slot", pageId:activePage.id, slotIndex:i});
+      if (tile) enableTileDrag(keycap, {type:"slot", pageId:page.id, slotIndex:i, sourceTileId:tile.id});
     }
 
     if (tile) {
-      const label = tileLabel(tile);
-      keycap.innerHTML = `
-        <span class="keycap-slot-num">${i + 1}</span>
-        <span class="keycap-label">${escapeHtml(label)}</span>
-      `;
-      keycap.insertBefore(artwork(tile.iconData, "keycap-icon", tile.tileType?.type), keycap.querySelector(".keycap-label"));
-      keycap.title = label;
-      if (!activePage.readOnly) {
+      const label = running && tile.displayLabel || tileLabel(tile);
+      keycap.classList.toggle("lit", !!tile.isActive);
+      keycap.dataset.color = tile.keyColor || "";
+      if (running && Number.isInteger(tile.progress)) {
+        const bar = document.createElement("progress");
+        Object.assign(bar, {max:100, value:tile.progress});
+        bar.setAttribute("aria-label", "Playback progress");
+        keycap.append(artwork(tile.iconData, "keycap-icon", tile.tileType.type), bar);
+        keycap.setAttribute("aria-label", label + " · " + tile.detail);
+      } else if (running && tile.detail) {
+        const detail = document.createElement("strong");
+        detail.className = "key-detail";
+        detail.textContent = tile.detail;
+        keycap.append(detail);
+        keycap.setAttribute("aria-label", `Key ${i + 1}, ${label}, ${tile.detail}`);
+        if (tile.control && Number.isInteger(tile.level)) {
+          const level = document.createElement("input");
+          Object.assign(level, {type:"range", min:0, max:100, value:tile.level});
+          level.setAttribute("aria-label", label + " volume");
+          level.onpointerdown = () => { adjustingMixer = true; };
+          level.onclick = event => event.stopPropagation();
+          level.oninput = () => detail.textContent = level.value + "%";
+          level.onchange = () => postApi("/api/set_level", {pageId:page.id, slotIndex:i, tileId:tile.id, value:Number(level.value)}).then(fetchState);
+          keycap.append(level);
+        }
+      } else keycap.append(artwork(tile.iconData, "keycap-icon", tile.tileType.type));
+      const caption = document.createElement("span");
+      caption.className = "keycap-label";
+      caption.textContent = running && tile.progress != null ? tile.detail : label;
+      keycap.append(caption);
+      keycap.title = caption.textContent;
+      if (!running) {
         const actions = document.createElement("span");
         actions.className = "tile-actions";
         for (const [kind, title, icon] of [["edit", "Edit tile", uiIcon("edit")], ["remove", "Remove tile", "−"]]) {
@@ -309,42 +446,44 @@ function renderGrid() {
           button.innerHTML = icon;
           button.onpointerdown = event => event.stopPropagation();
           button.onclick = event => {
-            event.stopPropagation(); selectedSlotIndex = i;
+            event.stopPropagation();
+            selectKey(i);
             if (kind === "edit") openModal(i, tile);
-            else postApi("/api/clear_tile", {pageId:activePage.id, slotIndex:i});
+            else postApi("/api/clear_tile", keyTarget(i));
           };
           actions.append(button);
         }
         keycap.append(actions);
       }
+    } else if (running) {
+      keycap.setAttribute("aria-disabled", "true");
     } else {
-      keycap.innerHTML = `
-        <span class="keycap-slot-num">${i + 1}</span>
-        <span class="keycap-label" style="color: var(--text-tertiary);">Empty</span>
-      `;
+      keycap.innerHTML = `<span class="keycap-slot-num">${i + 1}</span><span class="empty-symbol">+</span>`;
     }
 
-    keycap.addEventListener("click", () => {
-      if (performance.now() < suppressTileClickUntil) return;
-      if (activePage.readOnly) {
-        if (tile) postApi("/api/trigger_live_slot", {pageId: activePage.id, slotIndex: i});
-        return;
+    keycap.onclick = async () => {
+      if (!running) return selectKey(i);
+      if (tile?.tileType.action?.kind === "trackpad") return showToast("Tap this key on Android to open the trackpad.");
+      if (tile && await postApi("/api/trigger_slot", {pageId:page.id, slotIndex:i, tileId:tile.id})) fetchState();
+    };
+    keycap.onkeydown = event => {
+      if (event.target !== keycap || !["Enter", " "].includes(event.key)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (running) keycap.click();
+      else {
+        selectKey(i);
+        if (tile && event.key === "Enter") openModal(i, tile);
       }
-      selectedSlotIndex = i;
-      renderGrid();
-    });
-
-    keycap.addEventListener("keydown", (e) => {
-      if (e.target !== keycap || (e.key !== "Enter" && e.key !== " ")) return;
-      e.preventDefault();
-      if (activePage.readOnly) keycap.click();
-      else openModal(i, tile);
-    });
-    keycap.addEventListener("dblclick", () => {
-      if (!activePage.readOnly) openModal(i, tile);
-    });
-
-    deckGrid.appendChild(keycap);
+    };
+    keycap.ondblclick = () => { if (!running && tile) openModal(i, tile); };
+    deckGrid.append(keycap);
+  }
+  if (!running) selectKey(!cells[selectedSlotIndex] ? firstEmptyKey() : selectedSlotIndex);
+  if (focused !== undefined) {
+    const key = deckGrid.children[focused];
+    const target = focusedMixer ? key?.querySelector("input") : key;
+    target?.focus({preventScroll:true});
   }
 }
 
@@ -354,7 +493,7 @@ function renderLibrary() {
   drawerContent.hidden = setup;
   document.getElementById("drawerTip").hidden = setup;
   document.getElementById("addCustomTile").hidden = activeTab !== "websites";
-  document.getElementById("librarySearchBar").hidden = !["apps", "shortcuts", "websites"].includes(activeTab);
+  document.getElementById("librarySearchBar").hidden = setup;
   if (setup) return;
   drawerContent.setAttribute("aria-labelledby", `tab-${activeTab}`);
   drawerContent.replaceChildren();
@@ -364,27 +503,26 @@ function renderLibrary() {
     {name:"Paste", macro:"CTRL+V"}, {name:"Undo", macro:"CTRL+Z"},
     {name:"Save", macro:"CTRL+S"}, {name:"Find", macro:"CTRL+F"}
   ].map(item => ({...item, type:"shortcut"}));
-  const items = activeTab === "controls" ? appState.controlsLibrary : activeTab === "apps" ? appState.installedApps :
-    activeTab === "websites" ? appState.websitesLibrary : shortcuts;
-  const q = activeTab === "controls" ? "" : libraryFilter.toLowerCase().trim();
-  const filtered = (items || []).filter(item => (item.name || item.action || "").toLowerCase().includes(q));
+  const tools = activeTab === "tools" && [
+    {name:"Multi Action", preset:"multiAction"},
+    ...Array.from(document.getElementById("toolKind").options, opt => ({name:opt.text, preset:opt.value}))
+  ];
+  const items = tools || (activeTab === "controls" ? appState.controlsLibrary : activeTab === "apps" ? appState.installedApps :
+    activeTab === "websites" ? appState.websitesLibrary : shortcuts);
+  const q = libraryFilter.toLowerCase().trim();
+  const filtered = (items || []).filter(item => [item.name, item.action, item.macro, item.url].join(" ").toLowerCase().includes(q));
   filtered.forEach(it => {
     const el = document.createElement("button");
     el.className = "library-item";
     const tileType = {type:it.type, name:it.macro || it.name, action:it.action, url:it.url, bundleIdentifier:it.path || it.bundleIdentifier};
-    enableTileDrag(el, {type:"library", tileType, customLabel:it.macro ? it.name : null});
-    el.append(artwork(it.iconData, "library-item-icon", it.type));
+    enableTileDrag(el, it.preset ? {type:"preset", preset:it.preset} : {type:"library", tileType, customLabel:it.macro ? it.name : null});
+    el.append(artwork(it.preset ? appState.toolIcons?.[it.preset] : it.iconData, "library-item-icon", it.type));
     const label = document.createElement("span");
     label.className = "library-item-label";
     label.textContent = it.name || it.action;
     el.append(label);
     el.title = it.macro ? `${it.name} · ${it.macro}` : it.name;
-    el.onclick = async () => {
-      if (performance.now() < suppressTileClickUntil) return;
-      if (await postApi("/api/set_tile", {pageId:appState.selectedPageId, slotIndex:selectedSlotIndex, tileType, customLabel:it.macro ? it.name : null})) {
-        showToast(`${it.name} assigned to slot ${selectedSlotIndex + 1}`);
-      }
-    };
+    el.onclick = () => it.preset ? configureAction(it.preset) : assignFromLibrary(tileType, it.name, it.macro ? it.name : null);
     drawerContent.append(el);
   });
   if (!filtered.length) {
@@ -402,6 +540,8 @@ function renderLibrary() {
 }
 
 function tileLabel(tile) {
+  if (tile.tileType.type === "tool") return tile.customLabel || tile.tileType.action.kind;
+  if (!tile.customLabel && tile.tileType.type === "multiAction") return "Multi Action";
   return tile.customLabel || appState.controlsLibrary?.find(it => it.action === tile.tileType?.action)?.name || tile.tileType?.name || tile.tileType?.action || "Action";
 }
 
@@ -425,6 +565,7 @@ function artwork(data, className, type) {
 let toastTimer;
 function showToast(message) {
   const toast = document.getElementById("toast");
+  (document.activeElement?.closest("dialog[open]") || document.querySelector("dialog[open]") || document.body).append(toast);
   toast.textContent = message;
   toast.hidden = false;
   clearTimeout(toastTimer);
@@ -433,7 +574,7 @@ function showToast(message) {
 
 // Pointer dragging works in WebView2 and with touch, without native image dragging.
 let tileDrag = null;
-let suppressTileClickUntil = 0;
+
 function enableTileDrag(element, payload) {
   element.draggable = false;
   element.addEventListener("dragstart", event => event.preventDefault());
@@ -468,15 +609,21 @@ function finishTileDrag(event, cancelled=false) {
   drag.ghost?.remove(); document.body.classList.remove("dragging-tile");
   document.querySelectorAll(".drop-target").forEach(el=>el.classList.remove("drop-target"));
   if (!drag.active) return;
-  suppressTileClickUntil = performance.now()+400;
+  // Consume the click generated by this drag, leaving the next key press usable.
+  const preventClick = e => e.stopImmediatePropagation();
+  drag.element.addEventListener("click", preventClick, true);
+  setTimeout(() => drag.element.removeEventListener("click", preventClick, true), 0);
   const target = !cancelled && document.elementFromPoint(event.clientX,event.clientY)?.closest("[data-drop-slot]");
   if (!target) return;
   const slotIndex = Number(target.dataset.dropSlot);
   selectedSlotIndex = slotIndex;
-  if (drag.payload.type === "slot") {
-    postApi("/api/swap_tiles", {pageId:drag.payload.pageId, slotA:drag.payload.slotIndex, slotB:slotIndex});
+  if (drag.payload.type === "preset") {
+    selectKey(slotIndex);
+    configureAction(drag.payload.preset);
+  } else if (drag.payload.type === "slot") {
+    postApi("/api/swap_tiles", {pageId:drag.payload.pageId, slotA:drag.payload.slotIndex, slotB:slotIndex, sourceTileId:drag.payload.sourceTileId});
   } else {
-    postApi("/api/set_tile", {pageId:appState.selectedPageId, slotIndex, tileType:drag.payload.tileType, customLabel:drag.payload.customLabel});
+    postApi("/api/set_tile", {...keyTarget(slotIndex), tileType:drag.payload.tileType, customLabel:drag.payload.customLabel});
   }
 }
 document.addEventListener("pointerup", event=>finishTileDrag(event));
@@ -485,19 +632,99 @@ document.addEventListener("pointercancel", event=>finishTileDrag(event,true));
 // -----------------------------------------------------------------------------
 // Modal
 // -----------------------------------------------------------------------------
+function availableActions(includeApps) {
+  const choices = [];
+  function add(group, label, action) {
+    if (["sleepMac","emptyTrash","quitFrontmostApp"].includes(action.action)) return;
+    if (action.type === "tool" && (["widget","trackpad"].includes(action.action.kind) ||
+        action.action.kind === "volume" && action.action.option !== "mute")) return;
+    choices.push({group, label, action});
+  }
+  if (!includeApps) {
+    for (const option of ["next", "previous"]) {
+      add("Switch", option === "next" ? "Next app" : "Previous app", {type:"tool", action:{kind:"switchApp", option, target:"front"}});
+    }
+  }
+  appState.controlsLibrary.forEach(control => add("Controls", control.name, {type:control.type, action:control.action}));
+  for (const page of appState.pages) {
+    for (const tile of page.tiles) {
+      if (!tile || ["multiAction","pageLink","discordControl"].includes(tile.tileType.type)) continue;
+      if (page.readOnly && tile.tileType.type !== "obsControl") continue;
+      add(page.name, tileLabel(tile), tile.tileType);
+    }
+  }
+  if (includeApps) appState.installedApps.forEach(app => add("Apps", app.name, {type:"app", name:app.name, bundleIdentifier:app.path}));
+  return choices;
+}
+
+function showBindings(tile) {
+  document.getElementById("keySpan").value = tile.span || "";
+  const group = document.getElementById("gestureGroup");
+  const list = document.getElementById("keyGestures");
+  group.open = false;
+  list.replaceChildren();
+  group.ontoggle = () => {
+    if (group.open && !list.childElementCount) renderGestureChoices(list, tile);
+  };
+}
+
+function renderGestureChoices(list, tile) {
+  const choices = availableActions(false);
+  const action = tile.tileType.action;
+  const gestures = {hold:"Long press", double:"Double tap", left:"Swipe left", right:"Swipe right"};
+  if (action?.kind !== "volume" || action.option === "mute") Object.assign(gestures, {up:"Swipe up", down:"Swipe down"});
+  for (const [kind, title] of Object.entries(gestures)) {
+    const row = document.createElement("label");
+    row.textContent = title;
+    const select = document.createElement("select");
+    select.dataset.gesture = kind;
+    select.add(new Option("Unassigned", ""));
+    const saved = tile.bindings?.[kind];
+    if (saved) {
+      const option = new Option(saved.label, "saved", true, true);
+      option.step = saved;
+      select.add(option);
+    }
+    choices.forEach(({label, group, action}, i) => {
+      const option = new Option(group + " · " + label, i);
+      option.step = {label, action, delayMs:0};
+      select.add(option);
+    });
+    row.append(select);
+    list.append(row);
+  }
+}
+
+function keyOptions() {
+  const span = document.getElementById("keySpan").value || null;
+  const controls = document.querySelectorAll("#keyGestures select");
+  if (!controls.length) return {span};
+  const bindings = {};
+  for (const select of controls) {
+    const step = select.selectedOptions[0]?.step;
+    if (step) bindings[select.dataset.gesture] = step;
+  }
+  return {span, bindings: Object.keys(bindings).length ? bindings : null};
+}
+
 let editingTile = null;
 let editedIcon = undefined;
 function openModal(slotIndex, tile) {
   selectedSlotIndex = slotIndex;
-  editingTile = {pageId:appState.selectedPageId, slotIndex};
+  editingTile = keyTarget(slotIndex);
+  showBindings(tile);
+  document.getElementById("keyColor").value = tile.keyColor || "";
+  const editAction = document.getElementById("editSteps");
+  editAction.hidden = !["multiAction", "tool"].includes(tile.tileType.type);
+  editAction.textContent = tile.tileType.type === "tool" ? "Edit action…" : "Edit steps…";
   editedIcon = undefined;
   document.getElementById("tileIconFile").value = "";
   document.getElementById("tileIconPreview").replaceChildren(artwork(tile?.iconData, "edit-icon-preview", tile?.tileType?.type));
   modalSlotIndex.textContent = slotIndex + 1;
   modalTileLabel.value = tile?.customLabel || "";
-  modalTileInfo.textContent = tile
-    ? `${tile.tileType.type}: ${tile.tileType.action || tile.tileType.name || tile.tileType.url || ""}`
-    : "Empty slot";
+  modalTileInfo.textContent = tile.tileType.type === "multiAction"
+    ? tile.tileType.steps.map(step => step.label).join(" → ")
+    : tile.tileType.action?.kind || tile.tileType.action || tile.tileType.url || tile.tileType.name;
   btnModalSave.disabled = false;
   editModal.showModal();
 }
@@ -509,6 +736,314 @@ function closeModal() {
 // -----------------------------------------------------------------------------
 // Event Listeners
 // -----------------------------------------------------------------------------
+function setupKeyEditor() {
+  const el = id => document.getElementById(id);
+  const dialog = el("keyDialog");
+  const picker = el("stepPicker");
+  const destination = el("linkTarget");
+  const name = el("keyName");
+  const switching = el("toggleSteps");
+  const toolKind = el("toolKind");
+  let draft, steps, first, second, choices, windows;
+  function renderWindows() {
+    const list = el("windowList");
+    list.replaceChildren();
+    for (const item of windows) {
+      const row = document.createElement("div");
+      row.className = "step-row";
+      const text = document.createElement("span");
+      text.textContent = item.app + " · " + Math.round(item.width * 100) + "% × " + Math.round(item.height * 100) + "%";
+      const remove = document.createElement("button");
+      Object.assign(remove, {type:"button", className:"btn-icon", textContent:"×"});
+      remove.setAttribute("aria-label", "Exclude " + item.app);
+      remove.onclick = () => { windows = windows.filter(window => window !== item); renderWindows(); };
+      row.append(text, remove);
+      list.append(row);
+    }
+  }
+  el("captureWorkspace").onclick = async () => {
+    const original = draft;
+    try {
+      const response = await fetch("/api/capture_workspace", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      const result = await response.json();
+      if (!result.success) return showToast(result.error);
+      if (original !== draft) return;
+      windows = result.windows;
+      renderWindows();
+    } catch { showToast("Couldn’t capture open windows."); }
+  };
+  async function loadMixerApps(current) {
+    const list = el("audioApps");
+    list.replaceChildren(new Option("Main output", "system"));
+    try {
+      const response = await fetch("/api/mixer_apps", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      const result = await response.json();
+      if (current !== draft || toolKind.value !== "volume") return;
+      if (!result.success) return showToast(result.error);
+      list.append(...result.apps.map(value => new Option(value, value)));
+    } catch { showToast("Couldn’t list audio sessions. Enter an executable name."); }
+  }
+  function showTool() {
+    for (const group of document.querySelectorAll("[data-tool]")) group.hidden = group.dataset.tool !== toolKind.value;
+    name.placeholder = toolKind.selectedOptions[0].text;
+    if (toolKind.value === "volume") loadMixerApps(draft);
+  }
+  toolKind.onchange = showTool;
+  el("volumeTarget").onfocus = event => event.target.select();
+  el("homeTarget").oninput = () => {
+    const scene = el("homeTarget").value.startsWith("scene.");
+    if (scene) el("homeOption").value = "turn_on";
+    el("homeOption").disabled = scene;
+  };
+  async function configureHome(remove) {
+    el("testHome").disabled = el("clearHome").disabled = true;
+    el("homeStatus").textContent = "Checking…";
+    const ok = await postApi("/api/home", remove ? {remove} : {address:el("homeAddress").value.trim(), token:el("homeToken").value});
+    el("homeToken").value = "";
+    el("testHome").disabled = el("clearHome").disabled = false;
+    el("homeStatus").textContent = ok ? remove ? "Disconnected" : "Connected" : "Check the URL and access token.";
+    el("clearHome").hidden = !appState.homeAddress;
+  }
+  el("testHome").onclick = () => configureHome(false);
+  el("clearHome").onclick = () => configureHome(true);
+  dialog.onclose = () => { el("homeToken").value = ""; };
+  el("developerOption").onchange = () => el("programDetails").hidden = el("developerOption").value !== "run";
+  async function loadTask(action, current) {
+    el("developerTarget").value = el("taskDirectory").value = el("taskArguments").value = "";
+    if (action.kind !== "developer") return;
+    try {
+      const result = await fetch("/api/local_task", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action})});
+      const {task} = await result.json();
+      if (draft === current && task && !el("developerTarget").value) {
+        el("developerTarget").value = task.path;
+        el("taskArguments").value = task.arguments;
+        el("taskDirectory").value = task.directory;
+      }
+    } catch { showToast("Local settings are unavailable."); }
+  }
+  el("soundOption").onchange = () => el("soundTarget").disabled = el("soundOption").value === "stop";
+  function showSteps() {
+    el("alternateGroup").hidden = !switching.checked;
+    steps = switching.checked && el("stepSide").value === "second" ? second : first;
+    renderSteps();
+  }
+  switching.onchange = el("stepSide").onchange = showSteps;
+
+  for (const mode of ["editMode", "runMode"]) {
+    el(mode).onclick = () => {
+      runMode = mode === "runMode";
+      el("keyOptions").open = false;
+      refreshDeck();
+    };
+  }
+  el("gridRows").onchange = event => {
+    rows = Number(event.target.value);
+    refreshDeck();
+  };
+  for (const [id, offset] of [["prevPage",-1], ["nextPage",1]]) {
+    el(id).onclick = () => {
+      const next = appState.pages[appState.pages.indexOf(activePage()) + offset];
+      if (next) postApi("/api/select_page", {pageId:next.id});
+    };
+  }
+  document.addEventListener("click", event => {
+    for (const menu of document.querySelectorAll(".page-options[open]")) {
+      if (!menu.contains(event.target) || event.target.closest("button")) menu.open = false;
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") document.querySelectorAll(".page-options[open]").forEach(menu => menu.open = false);
+  });
+  el("exportProfile").onclick = async () => {
+    if (!confirm("Export all saved pages? This includes snippets, artwork and local paths. Keep the backup private.")) return;
+    try {
+      const result = await fetch("/api/export_profile", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      const {profile, success, error} = await result.json();
+      if (!success) return showToast(error);
+      if (!profile) return;
+      const file = document.createElement("a");
+      file.href = URL.createObjectURL(new Blob([JSON.stringify(profile)], {type:"application/json"}));
+      file.download = "WinDeck Profile.json";
+      file.click();
+      setTimeout(() => URL.revokeObjectURL(file.href), 10000);
+    } catch { showToast("Could not export the profile."); }
+  };
+  el("importProfile").onclick = () => el("profileFile").click();
+  el("profileFile").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file || file.size > 64 * 1024 * 1024) return showToast("Choose a WinDeck profile up to 64 MB.");
+    try {
+      const profile = JSON.parse(await file.text());
+      if (!Array.isArray(profile.pages)) throw new Error();
+      if (!confirm("Add " + profile.pages.length + " pages? Keys can open apps and run actions. Only import trusted profiles.")) return;
+      if (await postApi("/api/import_profile", profile)) showToast("Pages imported. A backup was saved.");
+    } catch { showToast("Invalid profile."); }
+  };
+  el("duplicatePage").onclick = () => postApi("/api/duplicate_page", {pageId:activePage().id});
+  el("editKey").onclick = () => openModal(selectedSlotIndex, activePage().tiles[selectedSlotIndex]);
+  el("copyKey").onclick = () => {
+    const target = keyTarget();
+    copiedKey = {sourcePageId:target.pageId, sourceSlotIndex:target.slotIndex, sourceTileId:target.expectedTileId};
+    selectKey(selectedSlotIndex);
+    showToast("Key copied");
+  };
+  el("pasteKey").onclick = () => postApi("/api/copy_tile", {...keyTarget(), ...copiedKey});
+
+  function renderSteps() {
+    const list = el("stepList");
+    list.replaceChildren();
+    steps.forEach((step, i) => {
+      const row = document.createElement("div");
+      row.className = "step-row";
+      const title = document.createElement("span");
+      title.textContent = `${i + 1}. ${step.label}`;
+      title.title = step.label;
+      const delay = document.createElement("input");
+      Object.assign(delay, {type:"number", min:"0", max:"60000", step:"1", required:true, value:step.delayMs});
+      delay.setAttribute("aria-label", `Delay before step ${i + 1} in milliseconds`);
+      delay.oninput = () => step.delayMs = delay.value;
+      row.append(title, delay, "ms");
+      for (const [label, symbol, offset] of [["Move up","↑",-1], ["Move down","↓",1], ["Remove","×",0]]) {
+        const button = document.createElement("button");
+        button.className = "btn-icon";
+        button.type = "button";
+        button.textContent = symbol;
+        button.setAttribute("aria-label", `${label} step ${i + 1}`);
+        button.disabled = i + offset < 0 || i + offset >= steps.length;
+        button.onclick = () => {
+          const [removed] = steps.splice(i, 1);
+          if (offset) steps.splice(i + offset, 0, removed);
+          renderSteps();
+        };
+        row.append(button);
+      }
+      list.append(row);
+    });
+    el("stepSide").options[0].text = "First · " + first.length;
+    el("stepSide").options[1].text = "Second · " + second.length;
+    el("saveKey").disabled = switching.checked ? !first.length || !second.length : first.length < 2;
+    el("addStep").disabled = steps.length >= 16 || !choices.length;
+  }
+
+  function openKeyDialog(kind, preset) {
+    const key = activePage().tiles[selectedSlotIndex];
+    const edit = ["multiAction", "tool"].includes(kind) && key?.tileType.type === kind &&
+      (!preset || kind === "multiAction" || preset === key.tileType.action.kind);
+    draft = {...keyTarget(), kind, edit};
+    el("keyTitle").textContent = {tool:"Configure action", multiAction:"Multi Action", createFolder:"Create folder", pageLink:"Link to page"}[kind];
+    el("saveKey").disabled = false;
+    el("keyNameGroup").hidden = kind === "pageLink";
+    name.required = kind === "createFolder";
+    name.value = edit ? key.customLabel || "" : "";
+    name.placeholder = kind === "createFolder" ? "Folder name" : "Multi Action";
+    el("linkGroup").hidden = kind !== "pageLink";
+    el("stepsGroup").hidden = kind !== "multiAction";
+    el("toolGroup").hidden = kind !== "tool";
+    if (kind === "tool") {
+      const saved = edit ? key.tileType.action : {};
+      windows = saved.windows || [];
+      renderWindows();
+      toolKind.disabled = edit;
+      toolKind.value = saved.kind || preset || "text";
+      for (const item of toolKind.options) {
+        const field = el(item.value + "Target");
+        const style = el(item.value + "Option");
+        if (style) style.value = saved.kind === item.value ? saved.option : style.options[0].value;
+        if (field) field.value = saved.kind === item.value && saved.option !== "stop" ? saved.target :
+          item.value === "volume" ? "system" : field.options?.[0].value || "";
+      }
+      el("soundOption").onchange();
+      el("developerOption").onchange();
+      el("homeAddress").value = appState.homeAddress || "";
+      el("homeStatus").textContent = appState.homeAddress ? "Connection saved" : "";
+      el("clearHome").hidden = !appState.homeAddress;
+      el("homeTarget").oninput();
+      loadTask(saved, draft);
+      showTool();
+    }
+    el("stepList").replaceChildren();
+    if (kind === "pageLink") {
+      destination.replaceChildren();
+      appState.pages.filter(p => !p.readOnly && p.id !== draft.pageId).forEach(p => destination.add(new Option(p.name, p.id)));
+    }
+    if (kind === "multiAction") {
+      const alternate = edit && key.tileType.alternate;
+      switching.checked = !!alternate;
+      first = edit ? key.tileType.steps.map(step => ({...step})) : [];
+      second = alternate ? alternate.steps.map(step => ({...step})) : [];
+      el("stepSide").value = "first";
+      el("secondName").value = alternate?.label || "Off";
+      choices = availableActions(true);
+      picker.replaceChildren(...choices.map(({group, label}, i) => new Option(group + " · " + label, i)));
+      showSteps();
+    }
+    dialog.showModal();
+  }
+
+  for (const kind of ["createFolder","pageLink","multiAction","tool"]) el(kind).onclick = () => openKeyDialog(kind);
+  el("editSteps").onclick = () => {
+    if (btnModalSave.disabled) return;
+    openKeyDialog(activePage().tiles[selectedSlotIndex].tileType.type);
+    draft.keyColor = el("keyColor").value || null;
+    draft.customIcon = editedIcon;
+    Object.assign(draft, keyOptions());
+    name.value = modalTileLabel.value;
+  };
+  el("addStep").onclick = () => {
+    const {label, action} = choices[picker.value];
+    steps.push({label, action, delayMs:0});
+    renderSteps();
+  };
+  el("cancelKey").onclick = () => dialog.close();
+  el("keyForm").onsubmit = async event => {
+    event.preventDefault();
+    const {kind, edit, ...target} = draft;
+    const label = name.value.trim();
+    let ok;
+    if (kind === "createFolder") {
+      ok = await postApi("/api/create_folder", {...target, name:label});
+    } else if (kind === "pageLink") {
+      ok = await postApi("/api/set_tile", {...target, tileType:{type:kind, pageID:destination.value}});
+    } else if (kind === "tool") {
+      const id = toolKind.value;
+      const option = el(id + "Option")?.value || (id === "workspace" ? "restore" : id === "trackpad" ? "trackpad" : "readout");
+      const raw = el(id + "Target")?.value ?? (["window","switchApp"].includes(id) ? "front" : id === "spotify" ? "spotify" : id === "trackpad" ? "pointer" : "saved");
+      const value = id === "text" ? raw : option === "stop" ? "all" : raw.trim();
+      const action = {kind:id, target:value, option};
+      if (id === "workspace") {
+        if (!windows.length) return showToast("Capture open windows first.");
+        action.windows = windows;
+      }
+      const shortName = id === "switchApp" ? el("switchAppOption").selectedOptions[0].text : id === "home" ? value.split(".").pop().replaceAll("_", " ") : id === "spotify" ? el("spotifyOption").selectedOptions[0].text : id === "window" ? option : id === "widget" ? value : id === "sound" ? (option === "stop" ? "Stop sounds" : value.split(/[\\/]/).pop().replace(/\.\w+$/, "")) :
+        id === "volume" ? (value === "system" ? "Volume" : value.replace(/\.exe$/i, "")) : name.placeholder;
+      const body = {...target, customLabel:label || shortName};
+      if (id === "developer") {
+        body.localTask = {mode:option, path:value, directory:el("taskDirectory").value.trim(), arguments:el("taskArguments").value};
+      }
+      ok = edit ? await postApi("/api/edit_tile", {...body, tool:action}) :
+        await postApi("/api/set_tile", {...body, tileType:{type:kind, action}});
+    } else {
+      const actions = list => list.map(step => ({...step, delayMs:Number(step.delayMs)}));
+      const body = {...target, customLabel:label || null};
+      const payload = {steps:actions(first), alternate:switching.checked ?
+        {label:el("secondName").value.trim() || "Off", steps:actions(second)} : null};
+      ok = edit ? await postApi("/api/edit_tile", {...body, ...payload}) :
+        await postApi("/api/set_tile", {...body, tileType:{type:kind, ...payload}});
+    }
+    if (ok) {
+      dialog.close();
+      if (editModal.open) closeModal();
+      if (!edit && activePage().id === target.pageId) selectKey(firstEmptyKey());
+    }
+  };
+  return preset => {
+    if (selectedSlotIndex < 0) return showToast("Drag the action to a key or select a key to replace.");
+    openKeyDialog(preset === "multiAction" ? "multiAction" : "tool", preset);
+  };
+}
+
 function setupEventListeners() {
   document.getElementById("disconnectDevice").onclick = () => postApi("/api/disconnect_device", {clientId: appState.connectedClientID});
   document.getElementById("chkLogin").onchange = e => postApi("/api/launch_at_login", {enabled: e.target.checked});
@@ -522,15 +1057,15 @@ function setupEventListeners() {
     if (await postApi("/api/sync")) showToast("Deck sent to phone");
   };
   const websiteDialog = document.getElementById("websiteDialog");
-  document.getElementById("addCustomTile").onclick = () => websiteDialog.showModal();
+  document.getElementById("addCustomTile").onclick = () => selectedSlotIndex < 0
+    ? showToast("Select a key to replace first.") : websiteDialog.showModal();
   document.getElementById("cancelWebsite").onclick = () => websiteDialog.close();
   document.getElementById("websiteForm").onsubmit = async event => {
     event.preventDefault();
     const name = document.getElementById("websiteName").value.trim();
     const url = document.getElementById("websiteUrl").value.trim();
-    if (await postApi("/api/set_tile", {pageId:appState.selectedPageId, slotIndex:selectedSlotIndex, tileType:{type:"website", name, url}})) {
+    if (await assignFromLibrary({type:"website", name, url}, name)) {
       websiteDialog.close();
-      showToast(`${name} assigned to slot ${selectedSlotIndex + 1}`);
     }
   };
   const shortcutInput = document.getElementById("shortcutInput");
@@ -564,7 +1099,7 @@ function setupEventListeners() {
   document.getElementById("shortcutForm").onsubmit = async event => {
     event.preventDefault();
     const name = shortcutInput.value.trim();
-    if (name && await postApi("/api/set_tile", {pageId:appState.selectedPageId, slotIndex:selectedSlotIndex, tileType:{type:"shortcut", name}})) showToast(`${name} assigned to slot ${selectedSlotIndex + 1}`);
+    if (name) await assignFromLibrary({type:"shortcut", name}, name);
   };
   document.getElementById("checkUpdates").onclick = async () => {
     if (await postApi("/api/check_updates")) showToast("Checking for updates…");
@@ -616,7 +1151,8 @@ function setupEventListeners() {
   });
 
   btnToggleLibrary.addEventListener("click", () => {
-    libraryDrawer.style.display = libraryDrawer.style.display === "none" ? "flex" : "none";
+    libraryHidden = !libraryHidden;
+    renderPages();
   });
 
 
@@ -628,10 +1164,7 @@ function setupEventListeners() {
     postApi("/api/set_toggles", { showBrowserControl: e.target.checked });
   });
 
-  document.getElementById("switchSlotRange").onclick = () => {
-    selectedSlotIndex = selectedSlotIndex < slotsPerView ? slotsPerView : 0;
-    renderGrid();
-  };
+  configureAction = setupKeyEditor();
   document.getElementById("openDevices").onclick = () => devicesDialog.showModal();
   document.getElementById("cancelPairing").onclick = () => postApi("/api/cancel_pairing");
 
@@ -640,6 +1173,7 @@ function setupEventListeners() {
       tabButtons.forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
+      if (activeTab !== btn.dataset.tab) libraryFilter = librarySearch.value = "";
       activeTab = btn.dataset.tab;
       renderLibrary();
     });
@@ -692,7 +1226,7 @@ function setupEventListeners() {
   };
   btnModalSave.addEventListener("click", async () => {
     if (!editingTile) return;
-    const body = {...editingTile, customLabel:modalTileLabel.value.trim() || null};
+    const body = {...editingTile, ...keyOptions(), keyColor:document.getElementById("keyColor").value || null, customLabel:modalTileLabel.value.trim() || null};
     if (editedIcon !== undefined) body.customIcon = editedIcon;
     const tile = editingTile;
     if (await postApi("/api/edit_tile", body) && editingTile === tile && editModal.open) closeModal();

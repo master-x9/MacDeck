@@ -108,14 +108,27 @@ class BrowserControlAction(str, Enum):
 
 @dataclass
 class TileType:
-    type: str  # app, systemControl, browserControl, website, shortcut, obsControl, discordControl
+    type: str
     bundleIdentifier: Optional[str] = None
     name: Optional[str] = None
-    action: Optional[str] = None
+    action: Optional[Any] = None
     url: Optional[str] = None
+    pageID: Optional[str] = None
+    steps: Optional[list] = None
+    alternate: Optional[dict] = None
+
+    @property
+    def icon_name(self):
+        return self.action["kind"] if self.type == "tool" else self.action or self.type
 
     @property
     def default_label(self) -> str:
+        if self.type == "tool":
+            return self.name or self.action["kind"].title()
+        if self.type == "multiAction":
+            return "Multi Action Switch" if self.alternate else "Multi Action"
+        if self.type == "pageLink":
+            return self.name or "Page"
         if self.type == "app":
             return self.name or "App"
         elif self.type == "website":
@@ -139,25 +152,21 @@ class TileType:
         return self.name or ""
 
     def to_dict(self) -> Dict[str, Any]:
-        d = {"type": self.type}
-        if self.bundleIdentifier is not None:
-            d["bundleIdentifier"] = self.bundleIdentifier
-        if self.name is not None:
-            d["name"] = self.name
-        if self.action is not None:
-            d["action"] = self.action
-        if self.url is not None:
-            d["url"] = self.url
-        return d
+        return {k: v for k, v in vars(self).items() if v is not None}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "TileType":
+        if not isinstance(data, dict):
+            raise ValueError("Invalid action")
         return cls(
             type=data.get("type", ""),
             bundleIdentifier=data.get("bundleIdentifier"),
             name=data.get("name"),
             action=data.get("action"),
             url=data.get("url"),
+            pageID=data.get("pageID"),
+            steps=data.get("steps"),
+            alternate=data.get("alternate"),
         )
 
 
@@ -169,6 +178,10 @@ class DeckTile:
     customLabel: Optional[str] = None
     iconData: Optional[str] = None  # Base64 encoded PNG
     customIcon: bool = False
+    keyColor: Optional[str] = None
+    isActive: bool = False
+    span: Optional[str] = None
+    bindings: Optional[dict] = None
 
     @property
     def label(self) -> str:
@@ -186,6 +199,14 @@ class DeckTile:
             d["iconData"] = self.iconData
         if self.customIcon:
             d["customIcon"] = True
+        if self.keyColor:
+            d["keyColor"] = self.keyColor
+        if self.span:
+            d["span"] = self.span
+        if self.bindings:
+            d["bindings"] = self.bindings
+        if self.isActive:
+            d["isActive"] = True
         return d
 
     @classmethod
@@ -197,6 +218,8 @@ class DeckTile:
             customLabel=data.get("customLabel"),
             iconData=data.get("iconData"),
             customIcon=bool(data.get("customIcon", False)),
+            keyColor=data.get("keyColor"),
+            span=data.get("span"), bindings=data.get("bindings"),
         )
 
 
@@ -229,9 +252,12 @@ class DeckPage:
                 tiles.append(DeckTile.from_dict(t))
             else:
                 tiles.append(None)
-        # Ensure length is at least 10
+        # Older installations saved ten slots.
         while len(tiles) < 20:
             tiles.append(None)
+        for slot, tile in enumerate(tiles):
+            if tile:
+                tile.slotIndex = slot
         return cls(
             id=data.get("id", str(uuid.uuid4()).upper()),
             name=data.get("name", "Page"),
@@ -244,18 +270,72 @@ class DeckPage:
 # Server -> Client Messages
 class ServerMessage:
     @staticmethod
-    def page_sync(pages: List[DeckPage]) -> str:
-        # Phone client reads "page" (legacy) or "pages"
-        pages_dict = [p.to_dict() for p in pages]
-        for page in pages_dict:
-            page.pop("triggerApps", None)
-            for tile in page["tiles"]:
-                if tile and tile["tileType"]["type"] in ("obsControl", "discordControl"):
-                    tile["tileType"] = {"type": "shortcut", "name": tile["customLabel"]}
-        return json.dumps({
-            "type": "pageSync",
-            "page": pages_dict
-        })
+    def page_sync(pages: List[DeckPage], rows=4, previous_icons=None, is_active=None, display=None,
+                  previous_pages=None, partial=False, live_page=None) -> Optional[str]:
+        faces = []
+        patch = bool(partial and previous_pages and [p.id for p in pages] == list(previous_pages))
+        for page in pages:
+            if patch and live_page and page.id != live_page:
+                continue
+            tiles = []
+            for slot, tile in enumerate(page.tiles[:rows * 5]):
+                if not tile:
+                    tiles.append(None)
+                    continue
+                face = tile.to_dict()
+                face.pop("customIcon", None)
+                if bindings := face.pop("bindings", None):
+                    face["gestureLabels"] = {kind: step["label"] for kind, step in bindings.items()}
+                if tile.tileType.type == "tool" and tile.tileType.action["kind"] == "trackpad":
+                    face["control"] = "trackpad"
+                face["customLabel"] = tile.label
+                if display:
+                    face.update(display(tile))
+                    face["customLabel"] = face.pop("displayLabel", tile.label)
+                if is_active and is_active(tile):
+                    face["isActive"] = True
+                # The phone fires slots. Keep host-only commands and sequences off the wire.
+                if tile.tileType.type in ("obsControl", "discordControl", "multiAction", "pageLink", "tool"):
+                    face["tileType"] = {"type": "shortcut", "name": tile.label}
+                elif tile.tileType.type in ("website", "app"):
+                    # Older decks allowed either a name or an identifier. Android requires both.
+                    face["tileType"].setdefault("name", tile.label)
+                    if tile.tileType.type == "app":
+                        face["tileType"].setdefault("bundleIdentifier", tile.tileType.name)
+                tiles.append(face)
+            faces.append(dict(id=page.id, name=page.name, pageNumber=page.pageNumber, tiles=tiles))
+        current = {page["id"]: page for page in faces}
+        if patch:
+            faces = [page for page in faces if page != previous_pages.get(page["id"])]
+            if not faces:
+                return None
+        if previous_pages is not None:
+            if not patch:
+                previous_pages.clear()
+            previous_pages.update(current)
+        if previous_icons is not None:
+            icons = {(pid, i): key["iconData"] for pid, page in current.items()
+                     for i, key in enumerate(page["tiles"]) if key and key.get("iconData")}
+
+            def wire_key(pid, index, key):
+                if not key or not key.get("iconData") or previous_icons.get((pid, index)) != key["iconData"]:
+                    return key
+                compact = dict(key, reuseIcon=True)
+                del compact["iconData"]
+                return compact
+
+            faces = [dict(page, tiles=[wire_key(page["id"], i, key) for i, key in enumerate(page["tiles"])])
+                     for page in faces]
+            if patch and live_page:
+                for slot in range(rows * 5):
+                    previous_icons.pop((live_page, slot), None)
+            else:
+                previous_icons.clear()
+            previous_icons.update(icons)
+        message = {"type": "pageSync", "page": faces, "reportsPage": True}
+        if patch:
+            message["partial"] = True
+        return json.dumps(message, separators=(",", ":"))
 
     @staticmethod
     def switch_to_page(page_id: str) -> str:
@@ -297,10 +377,13 @@ class ClientCommand:
     command: str
     pageID: Optional[str] = None
     slotIndex: Optional[int] = None
+    tileID: Optional[str] = None
     clientID: Optional[str] = None
     deviceName: Optional[str] = None
     protocolVersion: int = 1
     gridRows: Optional[int] = None
+    value: Optional[int] = None
+    input: Optional[dict] = None
 
     @classmethod
     def parse(cls, data_str: str) -> "ClientCommand":
@@ -309,8 +392,11 @@ class ClientCommand:
             command=data.get("command", ""),
             pageID=data.get("pageID"),
             slotIndex=data.get("slotIndex"),
+            tileID=data.get("tileID"),
             clientID=data.get("clientID"),
             deviceName=data.get("deviceName"),
             protocolVersion=data.get("protocolVersion", 1),
             gridRows=data.get("gridRows"),
+            value=data.get("value"),
+            input=data.get("input"),
         )

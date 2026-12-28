@@ -126,6 +126,7 @@ final class DeckNetworkManager: ObservableObject {
     }
 
     @Published private(set) var status: ConnectionStatus = .disconnected
+    var isConnected: Bool { activePeer != nil }
 
     /// Supplies the full list of pages setup by the user.
     var pagesProvider: (() -> [DeckPage])?
@@ -144,6 +145,25 @@ final class DeckNetworkManager: ObservableObject {
 
     /// Where TRIGGER_SLOT commands get routed. Defaults to the shared engine.
     var actionEngine: SystemActionEngine = .shared
+    var selectedPageID: (() -> UUID?)?
+    @Published private(set) var actionError: String?
+    @Published private var running: [UUID: Task<Void, Never>] = [:]
+    private var remoteRuns = Set<UUID>()
+    private var secondSide = Set<UUID>()
+    private var levels: [String: KeyState] = [:]
+    private let monitor = DeckMonitor()
+    private var readings: [String: String] = [:]
+    private let sounds = Soundboard()
+    private var spotifyTask: Task<Void, Never>?
+    private var player: [String: KeyState] = [:]
+    private var homeTask: Task<Void, Never>?
+    private var home: [String: KeyState] = [:]
+    private var liveTask: Task<Void, Never>?
+    private var previewRows = 2
+    var previewing = false {
+        didSet { if oldValue != previewing { refreshMonitors() } }
+    }
+    private var unlockTask: Task<Void, Never>?
 
     let requiredProtocolVersion = 2
 
@@ -160,11 +180,21 @@ final class DeckNetworkManager: ObservableObject {
         var clientID: String?
         var name = ""
         var rows = 2
+        var supportsIconReuse = false
+        var reportsPage = false
+        var lastPages: [DeckPage] = []
+        var visiblePage: UUID?
         var nonce: Data?
         var session: SecureDeckSession?
         var secret: Data?
 
         init(_ connection: NWConnection) { self.connection = connection }
+
+        func rowsWatching(_ pageID: UUID) -> Int {
+            if let visiblePage { return visiblePage == pageID ? rows : 0 }
+            // Legacy phones never report a page. Modern phones can be in the background.
+            return reportsPage ? 0 : rows
+        }
     }
 
     private struct PairingChallenge: Encodable {
@@ -185,16 +215,34 @@ final class DeckNetworkManager: ObservableObject {
     private var peers: [UUID: Peer] = [:]
     private var activePeer: Peer?
     private var lastAutoSwitchedPageID: UUID?
+    private var switchingDesktop = false
     private var preferredPhone: String? {
         get { UserDefaults.standard.string(forKey: preferredPhoneKey) }
         set { UserDefaults.standard.set(newValue, forKey: preferredPhoneKey) }
     }
 
     private var restartWorkItem: DispatchWorkItem?
-    private var lockStateCancellable: AnyCancellable?
     private var integrationSubscriptions = Set<AnyCancellable>()
     func observeIntegrations(in store: PageStore) {
+        actionEngine.browserMonitor = store.browserMonitor
+        // Local Run mode needs the same lock handling, even while the listener is offline.
+        RemoteUnlockManager.shared.$isLocked.removeDuplicates().dropFirst().sink { [weak self] locked in
+            Task { @MainActor in self?.handleLockStateChange(locked) }
+        }.store(in: &integrationSubscriptions)
+        store.$gridRows.removeDuplicates().sink { [weak self] rows in
+            self?.previewRows = rows
+            if self?.previewing == true { self?.refreshMonitors() }
+        }.store(in: &integrationSubscriptions)
+        sounds.onChange = { [weak self] in
+            self?.objectWillChange.send()
+            self?.sendLivePage()
+        }
+        store.$selectedPageID.removeDuplicates().dropFirst().sink { [weak self] id in
+            guard let self, let id, !self.switchingDesktop else { return }
+            self.showOnPhone(id)
+        }.store(in: &integrationSubscriptions)
         let updates = Publishers.MergeMany([
+            store.$pages.map { _ in () }.eraseToAnyPublisher(),
             store.runningAppsMonitor.$runningAppsPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showRunningAppsPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showBrowserControlPage.map { _ in () }.eraseToAnyPublisher(),
@@ -204,11 +252,32 @@ final class DeckNetworkManager: ObservableObject {
             store.$showOBSPage.map { _ in () }.eraseToAnyPublisher()
         ])
         updates.sink { [weak self] in self?.broadcastPageUpdate() }.store(in: &integrationSubscriptions)
+        store.$pages.sink { [weak self] pages in
+            guard let self else { return }
+            let keys = pages.flatMap { $0.tiles.compactMap { $0 } }
+            secondSide.formIntersection(keys.map(\.id))
+            var channels = Set<String>()
+            for key in keys {
+                var types = [key.tileType] + (key.bindings?.values.map(\.action) ?? [])
+                if case .multiAction(let first, let other) = key.tileType {
+                    types += (first + (other?.steps ?? [])).map(\.action)
+                }
+                for case .tool(let tool) in types where tool.kind == .volume { channels.insert(tool.target) }
+            }
+            Task { await AudioMixer.shared.retainChannels(channels) }
+        }.store(in: &integrationSubscriptions)
+        AppFrontmostMonitor.shared.$runningBundleIDs.dropFirst().sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.broadcastPageUpdate()
+        }.store(in: &integrationSubscriptions)
+        var browserVisible = store.browserMonitor.browserPage != nil
         store.browserMonitor.$browserPage.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self, weak store] page in
                 guard let self, store?.showBrowserControlPage == true else { return }
+                let appeared = !browserVisible && page != nil
+                browserVisible = page != nil
                 self.sendAllPages()
-                if let page, !RemoteUnlockManager.shared.isLocked {
+                if appeared, let page, !RemoteUnlockManager.shared.isLocked {
                     self.send(.switchToPage(pageID: page.id))
                 }
             }.store(in: &integrationSubscriptions)
@@ -220,8 +289,7 @@ final class DeckNetworkManager: ObservableObject {
             guard let self, let store, store.showDiscordPage else { return }
             self.sendAllPages()
             if appeared, !RemoteUnlockManager.shared.isLocked {
-                if case .connected = self.status { self.send(.switchToPage(pageID: DiscordCalls.pageID)) }
-                store.selectedPageID = DiscordCalls.pageID
+                self.showOnPhone(DiscordCalls.pageID, updateDesktop: true)
             }
         }.store(in: &integrationSubscriptions)
     }
@@ -231,19 +299,6 @@ final class DeckNetworkManager: ObservableObject {
     // MARK: - Lifecycle
 
     func start() {
-        if lockStateCancellable == nil {
-            // Push lock-state changes to the phone as they happen, and switch
-            // it to/from the locked-page layout. Owned here (not in the UI
-            // layer) so it keeps working even if no window is focused.
-            lockStateCancellable = RemoteUnlockManager.shared.$isLocked
-                .removeDuplicates()
-                .sink { [weak self] isLocked in
-                    Task { @MainActor [weak self] in
-                        self?.handleLockStateChange(isLocked)
-                    }
-                }
-        }
-
         if frontmostAppCancellable == nil {
             // Auto-switch the phone's page when a "trigger" app (a
             // per-app custom page, or OBS/Discord) becomes frontmost.
@@ -291,13 +346,13 @@ final class DeckNetworkManager: ObservableObject {
             listener.service = NWListener.Service(name: Self.computerName, type: serviceType, txtRecord: txtRecord)
 
             listener.stateUpdateHandler = { [weak self, weak listener] state in
-                Task { @MainActor in
+                Task { @MainActor [weak self, weak listener] in
                     guard let self, let listener, self.listener === listener else { return }
                     self.handleListenerState(state)
                 }
             }
             listener.newConnectionHandler = { [weak self, weak listener] connection in
-                Task { @MainActor in
+                Task { @MainActor [weak self, weak listener] in
                     guard let self, let listener, self.listener === listener else { connection.cancel(); return }
                     self.handleNewConnection(connection)
                 }
@@ -339,6 +394,7 @@ final class DeckNetworkManager: ObservableObject {
 
     func stop() {
         restartWorkItem?.cancel()
+        running.values.forEach { $0.cancel() }
         listener?.cancel()
         listener = nil
         for peer in Array(peers.values) { close(peer) }
@@ -363,12 +419,12 @@ final class DeckNetworkManager: ObservableObject {
         }
     }
 
-    private func handleNewConnection(_ connection: NWConnection) {
+    func handleNewConnection(_ connection: NWConnection) {
         guard peers.count < 32 else { connection.cancel(); return }
         let peer = Peer(connection)
         peers[peer.id] = peer
         connection.stateUpdateHandler = { [weak self, weak peer] state in
-            Task { @MainActor in
+            Task { @MainActor [weak self, weak peer] in
                 guard let self, let peer, self.peers[peer.id] != nil else { return }
                 switch state {
                 case .ready: self.receive(on: peer)
@@ -387,7 +443,10 @@ final class DeckNetworkManager: ObservableObject {
     private func close(_ peer: Peer) {
         guard peers.removeValue(forKey: peer.id) != nil else { return }
         if activePeer === peer {
+            for id in remoteRuns { running[id]?.cancel() }
+            unlockTask?.cancel()
             activePeer = nil
+            refreshMonitors()
             lastAutoSwitchedPageID = nil
             status = listener == nil ? .disconnected : .waiting
         }
@@ -441,7 +500,7 @@ final class DeckNetworkManager: ObservableObject {
         peer.connection.receiveMessage { [weak self, weak peer] data, context, _, error in
             let info = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
             let opcode = (info as? NWProtocolWebSocket.Metadata)?.opcode
-            Task { @MainActor in
+            Task { @MainActor [weak self, weak peer] in
                 guard let self, let peer, self.peers[peer.id] != nil else { return }
                 if error != nil || opcode == .close { self.close(peer); return }
                 if let data, opcode == .text || opcode == .binary {
@@ -455,7 +514,7 @@ final class DeckNetworkManager: ObservableObject {
     private func handleIncoming(_ data: Data, isBinary: Bool, from peer: Peer) {
         if peer.clientID == nil {
             guard !isBinary, let command = try? JSONDecoder().decode(ClientCommand.self, from: data),
-                  case .hello(let id, let name, let version, let rows, let nonce) = command else {
+                  case .hello(let id, let name, let version, let rows, let nonce, let supportsIconReuse, let reportsPage) = command else {
                 close(peer)
                 return
             }
@@ -470,6 +529,8 @@ final class DeckNetworkManager: ObservableObject {
             peer.name = name
             peer.rows = (2...4).contains(rows) ? rows : 2
             peer.nonce = nonce
+            peer.supportsIconReuse = supportsIconReuse
+            peer.reportsPage = reportsPage
             refreshPhones()
             sendPlain(ServerMessage.pairingPending, to: peer.connection)
             if activePeer == nil, pairingPhoneID == nil, preferredPhone == clientID,
@@ -498,7 +559,6 @@ final class DeckNetworkManager: ObservableObject {
             refreshPhones()
             onGridRowsChanged?(peer.rows)
             send(.pairingApproved)
-            sendAllPages()
             handleLockStateChange(RemoteUnlockManager.shared.isLocked)
             return
         }
@@ -508,51 +568,369 @@ final class DeckNetworkManager: ObservableObject {
             return
         }
         switch command {
-        case .triggerSlot(let pageID, let slotIndex):
-            let isLocked = RemoteUnlockManager.shared.isLocked
-            guard isLocked == (pageID == LockedPageProvider.lockedPageID) else { return }
-            let page = isLocked ? LockedPageProvider.lockedPage : pagesProvider?().first { $0.id == pageID }
-            guard let page, page.tiles.indices.contains(slotIndex), let tile = page.tiles[slotIndex] else { return }
-            actionEngine.execute(tile.tileType)
-        case .requestSync: sendAllPages()
+        case .triggerSlot(let pageID, let slot, let tileID):
+            guard (0..<peer.rows * 5).contains(slot) else { return }
+            if pageID == LockedPageProvider.lockedPageID {
+                trigger(pageID: pageID, slot: slot, tileID: tileID, fromPhone: true)
+                return
+            }
+            // Legacy clients omit tileID. They may only press the key that was last sent.
+            guard let sent = peer.lastPages.first(where: { $0.id == pageID })?.key(at: slot, matching: tileID) else {
+                if !RemoteUnlockManager.shared.isLocked { send(.error(message: "That key changed. Try again.")) }
+                return
+            }
+            trigger(pageID: pageID, slot: slot, tileID: sent.id, fromPhone: true)
+        case .pageVisible(let id):
+            guard !RemoteUnlockManager.shared.isLocked, id != peer.visiblePage else { return }
+            if let id {
+                guard peer.lastPages.contains(where: { $0.id == id }) else { return }
+            } else if !peer.reportsPage { return }
+            peer.visiblePage = id
+            refreshMonitors()
+            sendLivePage()
+        case .keyInput(let pageID, let slot, let tileID, let request):
+            guard let sent = peer.lastPages.first(where: { $0.id == pageID })?.key(at: slot, matching: tileID),
+                  sent.gestureLabels?[request.kind] != nil || (sent.control == "trackpad" && request.validPointer) else { return }
+            input(request, pageID: pageID, slot: slot, tileID: tileID, fromPhone: true)
+        case .setLevel(let pageID, let slot, let tileID, let value):
+            guard peer.lastPages.first(where: { $0.id == pageID })?.key(at: slot, matching: tileID)?.control != nil else { return }
+            setLevel(value, pageID: pageID, slot: slot, tileID: tileID, fromPhone: true)
+        case .requestSync: sendAllPages(force: true)
         case .ping: send(.pong)
         case .hello: close(peer)
         }
     }
 
+    func display(_ original: DeckTile) -> DeckTile {
+        var tile = original
+        switch tile.tileType {
+        case .multiAction(_, let alternate):
+            if let alternate, secondSide.contains(tile.id) { tile.customLabel = alternate.label }
+            if running[tile.id] != nil { tile.detail = "Running" }
+        case .tool(let tool) where tool.kind == .home:
+            tile.detail = home[tool.target]?.detail ?? "Set up"
+        case .tool(let tool) where tool.kind == .spotify:
+            let state = player[tool.option]
+            tile.detail = state?.detail ?? (tool.option == "playPause" ? "Open Spotify" : nil)
+            tile.progress = state?.progress
+            if let artwork = state?.artwork, tile.hasCustomIcon != true { tile.iconData = artwork }
+        case .tool(let tool) where tool.kind == .widget:
+            tile.detail = readings[tool.target] ?? "…"
+        case .tool(let tool) where tool.kind == .volume:
+            let state = levels[tool.target]
+            tile.detail = state?.detail ?? (tool.target == "system" ? "Unavailable" : "No audio")
+            tile.control = tool.acceptsLevel ? tool.option : nil
+            tile.level = state?.level
+        case .systemControl(.mute), .systemControl(.volumeUp), .systemControl(.volumeDown):
+            tile.detail = levels["system"]?.detail
+        default: break
+        }
+        return tile
+    }
+
+    func isActive(_ tile: DeckTile) -> Bool {
+        if case .app(let id, _) = tile.tileType { return AppFrontmostMonitor.shared.isRunning(id) }
+        if case .tool(let tool) = tile.tileType, tool.kind == .home { return home[tool.target]?.active == true }
+        if case .tool(let tool) = tile.tileType, tool.kind == .spotify { return player[tool.option]?.active == true }
+        if case .tool(let tool) = tile.tileType, tool.kind == .sound { return sounds.playing(tool.target) }
+        if case .tool(let tool) = tile.tileType, tool.kind == .volume { return levels[tool.target]?.active == true }
+        if case .systemControl(.mute) = tile.tileType { return levels["system"]?.active == true }
+        if case .obsControl(let action) = tile.tileType, OBSControlManager.shared.isConnected {
+            let obs = OBSControlManager.shared
+            switch action {
+            case .toggleRecording, .startRecording: return obs.isRecording
+            case .toggleStreaming: return obs.isStreaming
+            case .toggleReplayBuffer: return obs.isReplayBufferActive
+            case .switchScene(let name): return obs.currentScene == name
+            default: break
+            }
+        }
+        if secondSide.contains(tile.id) { return true }
+        if case .systemControl(.screenRecord) = tile.tileType { return actionEngine.isRecording }
+        if case .systemControl(.keepAwake) = tile.tileType { return actionEngine.isKeepAwakeActive }
+        return running[tile.id] != nil || tile.isActive == true
+    }
+
+    func trigger(pageID: UUID, slot: Int, tileID: UUID?, fromPhone: Bool = false) {
+        let locked = RemoteUnlockManager.shared.isLocked
+        guard locked == (pageID == LockedPageProvider.lockedPageID), !locked || fromPhone else { return }
+        let page = locked ? LockedPageProvider.lockedPage : pagesProvider?().first { $0.id == pageID }
+        guard let key = page?.key(at: slot, matching: tileID) else {
+            if fromPhone {
+                send(.error(message: "That key changed. Try again."))
+                sendAllPages()
+            }
+            return
+        }
+        actionError = nil
+        switch key.tileType {
+        case .systemControl(.unlockMac):
+            guard locked, unlockTask == nil else { return }
+            unlockTask = Task { [weak self] in
+                defer { self?.unlockTask = nil }
+                if !(await RemoteUnlockManager.shared.attemptUnlock()), !Task.isCancelled {
+                    self?.send(.error(message: "Unlock unavailable. Check MacDeck settings on your Mac."))
+                }
+            }
+        case .pageLink(let id, _):
+            guard pagesProvider?().contains(where: { $0.id == id }) == true else { return }
+            showOnPhone(id, updateDesktop: true)
+        case .multiAction(let first, let alternate):
+            guard key.tileType.isValid else { return }
+            let steps = secondSide.contains(key.id) ? alternate?.steps ?? first : first
+            if let task = running[key.id] {
+                task.cancel()
+                return
+            }
+            if fromPhone { remoteRuns.insert(key.id) }
+            running[key.id] = Task { [weak self] in
+                defer {
+                    self?.remoteRuns.remove(key.id)
+                    self?.running[key.id] = nil
+                    self?.sendAllPages()
+                }
+                let succeeded = await DeckStep.run(steps, minimum: alternate == nil ? 2 : 1) { action in
+                    guard let self, !RemoteUnlockManager.shared.isLocked,
+                          let source = self.pagesProvider?().first(where: { $0.id == pageID }),
+                          source.key(at: slot, matching: key.id)?.tileType == key.tileType else { return false }
+                    // Recording stays active until another press. Other steps wait for their result.
+                    if action == .systemControl(action: .screenRecord) {
+                        return self.execute(action, fromPhone: fromPhone)
+                    }
+                    let (result, finish) = AsyncStream<Bool>.makeStream()
+                    guard self.execute(action, fromPhone: fromPhone, finish: finish),
+                          await result.first(where: { _ in true }) == true else { return false }
+                    await self.actionEngine.finishKeyPresses()
+                    return true
+                }
+                if succeeded, alternate != nil, let self, !RemoteUnlockManager.shared.isLocked,
+                   let page = self.pagesProvider?().first(where: { $0.id == pageID }),
+                   page.key(at: slot, matching: key.id)?.tileType == key.tileType {
+                    self.secondSide.formSymmetricDifference([key.id])
+                }
+            }
+            sendAllPages()
+        default:
+            _ = execute(key.tileType, fromPhone: fromPhone)
+        }
+    }
+
+    func input(_ request: KeyInput, pageID: UUID, slot: Int, tileID: UUID, fromPhone: Bool = false) {
+        guard !RemoteUnlockManager.shared.isLocked,
+              let page = pagesProvider?().first(where: { $0.id == pageID }),
+              let key = page.key(at: slot, matching: tileID), key.validOptions else { return }
+        if let step = key.bindings?[request.kind], request.dx == 0, request.dy == 0 {
+            actionError = nil
+            _ = execute(step.action, fromPhone: fromPhone)
+        } else if fromPhone, key.isTrackpad, request.validPointer, let error = actionEngine.pointer(request) {
+            if request.kind != "move" && request.kind != "scroll" { send(.error(message: error)) }
+        }
+    }
+
+    func setLevel(_ value: Int, pageID: UUID, slot: Int, tileID: UUID, fromPhone: Bool = false) {
+        guard (0...100).contains(value), !RemoteUnlockManager.shared.isLocked,
+              let page = pagesProvider?().first(where: { $0.id == pageID }),
+              let key = page.key(at: slot, matching: tileID),
+              case .tool(let tool) = key.tileType, tool.acceptsLevel else { return }
+        _ = execute(key.tileType, fromPhone: fromPhone, level: value)
+    }
+
+    private func execute(_ type: TileType, fromPhone: Bool, level: Int? = nil, finish: AsyncStream<Bool>.Continuation? = nil) -> Bool {
+        let completed: @MainActor (String?) -> Void = { [weak self, weak peer = activePeer] failure in
+            if let finish {
+                let result = finish.yield(failure == nil)
+                finish.finish()
+                if case .terminated = result { return } // The sequence was cancelled while awaiting a reply.
+            }
+            guard let self else { return }
+            if let failure {
+                if fromPhone {
+                    if peer != nil && self.activePeer === peer { self.send(.error(message: failure)) }
+                } else { self.actionError = failure }
+            }
+            if type == .systemControl(action: .screenRecord) {
+                self.objectWillChange.send()
+                self.sendAllPages()
+            }
+        }
+        if case .tool(let tool) = type, tool.kind == .home {
+            Task {
+                do {
+                    try await HomeBridge.shared.perform(tool)
+                    completed(nil)
+                    refreshMonitors(force: true)
+                } catch { completed("Home Assistant unavailable. Check the connection and entity in the editor.") }
+            }
+            return true
+        }
+        if case .tool(let tool) = type, tool.kind == .spotify, tool.isValid {
+            Task {
+                do {
+                    try await SpotifyBridge.shared.press(tool.option)
+                    completed(nil)
+                    refreshMonitors(force: true)
+                } catch { completed(error.localizedDescription) }
+            }
+            return true
+        }
+        if case .tool(let tool) = type, tool.kind == .sound {
+            do { try sounds.press(tool); completed(nil); return true }
+            catch { completed(error.localizedDescription); return false }
+        }
+        if case .tool(let tool) = type, tool.kind == .widget {
+            refreshMonitors(force: true)
+            completed(nil)
+            return true
+        }
+        if case .tool(let tool) = type, tool.kind == .volume, tool.isValid {
+            Task {
+                do {
+                    let state = try await AudioMixer.shared.change(tool.target, level: level)
+                    if levels[tool.target] != state {
+                        objectWillChange.send()
+                        levels[tool.target] = state
+                        sendLivePage()
+                    }
+                    completed(nil)
+                } catch { completed(error.localizedDescription) }
+            }
+            return true
+        }
+        let error = actionEngine.execute(type, onFinish: completed)
+        if let failure = error {
+            finish?.finish()
+            if fromPhone { send(.error(message: failure)) }
+            else { actionError = failure }
+            return false
+        }
+        if type == .systemControl(action: .keepAwake) || type == .systemControl(action: .screenRecord) {
+            objectWillChange.send()
+            sendAllPages()
+        }
+        return true
+    }
+
+    private var lastSources = Set<DeckTool>()
+    private func refreshMonitors(force: Bool = false) {
+        var sources = Set<DeckTool>()
+        if !RemoteUnlockManager.shared.isLocked, activePeer != nil || previewing, let pages = pagesProvider?() {
+            let selected = selectedPageID?()
+            for page in pages {
+                let rows = max(previewing && page.id == selected ? previewRows : 0,
+                               activePeer?.rowsWatching(page.id) ?? 0)
+                guard rows > 0 else { continue }
+                for case let key? in page.tiles.prefix(rows * 5) {
+                    switch key.tileType {
+                    case .tool(let tool) where [.home, .spotify, .widget, .volume].contains(tool.kind):
+                        sources.insert(tool)
+                    case .systemControl(.mute), .systemControl(.volumeUp), .systemControl(.volumeDown):
+                        sources.insert(DeckTool(kind: .volume, target: "system", option: "mute"))
+                    default: break
+                    }
+                }
+            }
+        }
+        guard force || sources != lastSources else { return }
+        lastSources = sources
+        liveTask?.cancel()
+        liveTask = nil
+        spotifyTask?.cancel()
+        spotifyTask = nil
+        homeTask?.cancel()
+        homeTask = nil
+        let targets = Set(sources.filter { $0.kind == .volume }.map(\.target))
+        let metrics = Set(sources.filter { $0.kind == .widget }.compactMap { DeckTool.Metric(rawValue: $0.target) })
+        let spotify = Set(sources.filter { $0.kind == .spotify }.map(\.option))
+        let entities = Set(sources.filter { $0.kind == .home }.map(\.target))
+        if !entities.isEmpty {
+            homeTask = Task { [weak self] in
+                while !Task.isCancelled, self != nil {
+                    let next = await HomeBridge.shared.states(entities)
+                    guard !Task.isCancelled else { return }
+                    if next != self?.home {
+                        self?.objectWillChange.send()
+                        self?.home = next
+                        self?.sendLivePage()
+                    }
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+        }
+        if !spotify.isDisjoint(with: ["playPause", "repeat", "shuffle"]) {
+            spotifyTask = Task { [weak self] in
+                while !Task.isCancelled, self != nil {
+                    let next = await SpotifyBridge.shared.snapshot(spotify)
+                    guard !Task.isCancelled else { return }
+                    if next != self?.player {
+                        self?.objectWillChange.send()
+                        self?.player = next
+                        self?.sendLivePage()
+                    }
+                    try? await Task.sleep(for: .seconds(next.isEmpty ? 4 : 1))
+                }
+            }
+        }
+        guard !targets.isEmpty || !metrics.isEmpty else { return }
+        liveTask = Task { [weak self, monitor] in
+            while !Task.isCancelled, self != nil {
+                let next = targets.isEmpty ? [:] : await AudioMixer.shared.snapshot(targets)
+                let values = await monitor.snapshot(metrics)
+                guard !Task.isCancelled else { return }
+                if self?.readings != values || self?.levels != next {
+                    self?.objectWillChange.send()
+                    self?.readings = values
+                    self?.levels = next
+                    self?.sendLivePage()
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
     // MARK: - Sending
 
-    private func sendAllPages() {
-        // Only send when there's actually an active paired session — avoids
-        // queueing large payloads onto a connection that's mid-handshake or gone.
-        guard case .connected = status else { return }
-        #if DEBUG
-        let start = CFAbsoluteTimeGetCurrent()
-        #endif
-        guard let pages = pagesProvider?() else { return }
-        let populatedPages = pages.filter { page in 
-            page.tiles.contains(where: { $0 != nil })
+    private func showOnPhone(_ id: UUID, updateDesktop: Bool = false) {
+        guard !RemoteUnlockManager.shared.isLocked else { return }
+        if previewing { Task { [weak self] in self?.refreshMonitors() } }
+        if updateDesktop, selectedPageID?() != id {
+            switchingDesktop = true
+            onAutoSwitchPage?(id)
+            switchingDesktop = false
         }
-        let pagesToSend = populatedPages.isEmpty && !pages.isEmpty ? [pages[0]] : populatedPages
-        debugLog("Broadcasting \(pagesToSend.count) page(s) to client")
-        // The phone renders integration tiles as shortcuts and sends page/slot IDs.
-        let phonePages = pagesToSend.map { original in
-            var page = original
-            page.tiles = original.tiles.map { tile in
-                guard var tile else { return nil }
-                switch tile.tileType {
-                case .obsControl, .discordControl: tile.tileType = .shortcut(name: tile.label)
-                default: break
-                }
-                return tile
-            }
-            return page
+        sendAllPages()
+        if activePeer?.lastPages.contains(where: { $0.id == id }) == true {
+            send(.switchToPage(pageID: id))
         }
-        send(.pageSync(phonePages))
-        #if DEBUG
-        let end = CFAbsoluteTimeGetCurrent()
-        NSLog("MacDeck: sendAllPages took \((end - start) * 1000)ms")
-        #endif
+    }
+
+    func syncToPhone() {
+        guard !RemoteUnlockManager.shared.isLocked else { return }
+        sendAllPages(force: true)
+        if let id = selectedPageID?() { send(.switchToPage(pageID: id)) }
+    }
+
+    private func sendLivePage() {
+        guard let peer = activePeer, !RemoteUnlockManager.shared.isLocked else { return }
+        if peer.reportsPage && peer.visiblePage == nil { return }
+        guard let id = peer.visiblePage, let index = peer.lastPages.firstIndex(where: { $0.id == id }),
+              let source = pagesProvider?().first(where: { $0.id == id }) else { return sendAllPages() }
+        let page = source.phonePage(rows: peer.rows, active: isActive, display: display)
+        let previous = peer.lastPages[index]
+        guard page != previous else { return }
+        send(.pageSync([peer.supportsIconReuse ? page.reusingArtwork(from: previous) : page], partial: true))
+        peer.lastPages[index] = page
+    }
+
+    private func sendAllPages(force: Bool = false) {
+        guard let peer = activePeer, !RemoteUnlockManager.shared.isLocked,
+              let pages = pagesProvider?() else { return }
+        if let id = peer.visiblePage, !pages.contains(where: { $0.id == id }) { peer.visiblePage = nil }
+        let visible = pages.map { $0.phonePage(rows: peer.rows, active: isActive, display: display) }
+        guard force || visible != peer.lastPages else { return }
+        let update = ServerMessage.pageUpdate(visible, previous: force ? [] : peer.lastPages,
+                                              reuseIcons: peer.supportsIconReuse, partial: peer.visiblePage != nil)
+        send(update)
+        peer.lastPages = visible
     }
 
     /// Tells the phone the Mac's current lock state, and switches it to the
@@ -560,19 +938,20 @@ final class DeckNetworkManager: ObservableObject {
     /// the lock state actually changes and right after a device connects,
     /// so a freshly-opened phone app is never showing a stale page.
     private func handleLockStateChange(_ isLocked: Bool) {
-        guard case .connected = status else { return }
-        debugLog("Lock state changed: isLocked=\(isLocked)")
+        if isLocked { running.values.forEach { $0.cancel() } }
+        refreshMonitors(force: true)
+        guard let peer = activePeer else { return }
         send(.lockStateChanged(isLocked: isLocked))
         if isLocked {
+            peer.lastPages = []
+            peer.visiblePage = nil
             send(.switchToPage(pageID: LockedPageProvider.lockedPageID))
-        } else if let pages = pagesProvider?() {
-            let populatedPages = pages.filter { page in 
-                page.tiles.contains(where: { $0 != nil })
-            }
-            let targetPage = populatedPages.first { $0.id == DiscordCalls.pageID && DiscordCalls.shared.status == .active } ?? populatedPages.first ?? pages.first
-            if let targetPage {
-                send(.switchToPage(pageID: targetPage.id))
-            }
+        } else {
+            sendAllPages()
+            let target = peer.lastPages.first { $0.id == DiscordCalls.pageID && DiscordCalls.shared.status == .active }?.id
+                ?? autoSwitchPageResolver?(AppFrontmostMonitor.shared.frontmostBundleID)
+                ?? selectedPageID?() ?? peer.lastPages.first?.id
+            if let target { send(.switchToPage(pageID: target)) }
         }
     }
 
@@ -585,12 +964,14 @@ final class DeckNetworkManager: ObservableObject {
     private func handleFrontmostAppChange(_ bundleID: String?) {
         guard case .connected = status else { return }
         guard !RemoteUnlockManager.shared.isLocked else { return }
-        guard let targetID = autoSwitchPageResolver?(bundleID) else { return }
+        guard let targetID = autoSwitchPageResolver?(bundleID) else {
+            lastAutoSwitchedPageID = nil
+            return
+        }
         guard targetID != lastAutoSwitchedPageID else { return }
         lastAutoSwitchedPageID = targetID
         debugLog("Auto-switching to page \(targetID) for frontmost app \(bundleID ?? "nil")")
-        send(.switchToPage(pageID: targetID))
-        onAutoSwitchPage?(targetID)
+        showOnPhone(targetID, updateDesktop: true)
     }
 
     func send(_ message: ServerMessage) {
@@ -634,7 +1015,7 @@ final class DeckNetworkManager: ObservableObject {
             guard let self else { return }
             self.debugLog("broadcastPageUpdate() executing")
             // Hop to main actor to satisfy @MainActor isolation on sendAllPages.
-            Task { @MainActor [weak self] in self?.sendAllPages() }
+            Task { @MainActor [weak self] in self?.refreshMonitors(); self?.sendAllPages() }
         }
         broadcastWorkItem = work
         // Run on the network queue (not .main) so the debounce timer is decoupled

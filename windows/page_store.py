@@ -5,6 +5,9 @@ and device pairing persistence in %APPDATA%/WinDeck/.
 """
 
 import os
+import shutil
+from copy import deepcopy
+from urllib.parse import urlsplit
 import tempfile
 from threading import RLock
 import sys
@@ -32,12 +35,73 @@ LOCKED_PAGE_ID = "00000000-0000-0000-0000-000000000002"
 BROWSER_PAGE_ID = "00000000-0000-0000-0000-000000000003"
 
 
-def supported(tile_type):
-    if tile_type.type == "systemControl":
-        return tile_type.action in SystemControlAction._value2member_map_
-    if tile_type.type == "shortcut" and (tile_type.name or "").upper().replace(" ", "") in ("WIN+L", "WIN+L(LOCK)"):
+KEY_COLORS = (None, "blue", "teal", "violet", "amber", "red")
+
+
+def supported(tile_type, *, in_sequence=False):
+    kind, action = tile_type.type, tile_type.action
+    if any(value is not None and not isinstance(value, str)
+           for key, value in vars(tile_type).items() if key not in ("steps", "alternate", "action")):
         return False
-    return True
+    if kind != "tool" and action is not None and not isinstance(action, str):
+        return False
+    if kind == "multiAction":
+        def valid(steps, minimum=1):
+            return isinstance(steps, list) and minimum <= len(steps) <= 16 and all(
+                isinstance(step, dict) and isinstance(step.get("label"), str)
+                and isinstance(step.get("action"), dict)
+                and type(step.get("delayMs")) is int and 0 <= step["delayMs"] <= 60_000
+                and supported(TileType.from_dict(step["action"]), in_sequence=True) for step in steps)
+        side = tile_type.alternate
+        return (not in_sequence and valid(tile_type.steps, 2 if side is None else 1) and
+                (side is None or (isinstance(side, dict) and isinstance(side.get("label"), str)
+                                   and 0 < len(side["label"].strip()) <= 100 and valid(side.get("steps")))))
+    if tile_type.steps is not None or tile_type.alternate is not None:
+        return False
+    if kind == "tool":
+        from deck_tools import supported_tool
+        return supported_tool(action, in_sequence=in_sequence)
+    if kind == "pageLink":
+        return not in_sequence and bool(tile_type.pageID)
+    if kind == "systemControl":
+        if in_sequence and action in ("sleepMac", "emptyTrash", "quitFrontmostApp"):
+            return False
+        return action in SystemControlAction._value2member_map_
+    if kind == "browserControl":
+        return action in BrowserControlAction._value2member_map_
+    if kind == "obsControl":
+        return action in ("StartRecord", "StopRecord", "StartStream", "StopStream", "ToggleReplayBuffer") or (
+            action in ("ToggleInputMute", "SetCurrentProgramScene") and bool(tile_type.name))
+    if kind == "shortcut":
+        from action_engine import ActionEngine
+        return ActionEngine.parse_macro(tile_type.name or "") is not None
+    if kind == "website":
+        url = (tile_type.url or "").strip()
+        try:
+            parts = urlsplit(url if "://" in url else "https://" + url)
+            return parts.scheme in ("http", "https") and bool(parts.hostname) and not any(c.isspace() for c in parts.hostname)
+        except ValueError:
+            return False
+    return kind == "app" and bool(tile_type.bundleIdentifier or tile_type.name)
+
+
+def supported_options(tile):
+    if tile.span not in (None, "wide", "tall", "large"):
+        return False
+    if tile.bindings is None:
+        return True
+    if not isinstance(tile.bindings, dict):
+        return False
+    kinds = {"hold", "double", "left", "right", "up", "down"}
+    action = tile.tileType.action
+    if tile.tileType.type == "tool" and action["kind"] == "volume" and action["option"] != "mute":
+        kinds -= {"up", "down"}
+    return all(kind in kinds and isinstance(step, dict) and set(step) == {"label", "action", "delayMs"}
+               and isinstance(step["label"], str) and 0 < len(step["label"]) <= 256
+               and type(step["delayMs"]) is int and step["delayMs"] == 0
+               and isinstance(step["action"], dict)
+               and supported(TileType.from_dict(step["action"]), in_sequence=True)
+               for kind, step in tile.bindings.items())
 
 
 def get_storage_dir(custom_dir: Optional[str] = None) -> str:
@@ -84,7 +148,7 @@ class BrowserPageProvider:
         for slot, act in actions:
             tab = (tabs or [])[slot] if slot < min(5, len(tabs or [])) else {}
             tiles[slot] = DeckTile(
-                id=str(uuid.uuid5(uuid.UUID(cls.browser_page_id), str(slot))).upper(),
+                id=str(uuid.uuid5(uuid.UUID(cls.browser_page_id), f"{slot}:{tab.get('title', '')}")).upper(),
                 slotIndex=slot,
                 tileType=TileType(type="browserControl", action=act.value),
                 iconData=tab.get("iconData") or get_icon(act.value),
@@ -174,6 +238,7 @@ class PageStore:
     def __init__(self, action_engine=None, storage_dir=None):
         self.storage_dir = get_storage_dir(storage_dir)
         self.save_lock = RLock()
+        self.save_error = False
         self.pages_file = os.path.join(self.storage_dir, "pages.json")
         self.settings_file = os.path.join(self.storage_dir, "settings.json")
         self.trusted_devices = TrustedDeviceStore(self.storage_dir)
@@ -192,6 +257,7 @@ class PageStore:
         self.show_obs = True
         self.show_discord = True
         self.obs_port = 4455
+        self.revision = 0
         self.on_change_callbacks: List[Callable[[], None]] = []
 
         self.load()
@@ -212,16 +278,16 @@ class PageStore:
             if self.selected_page_id == page_id:
                 self.selected_page_id = self.pages[0].id
         self.live_pages = pages
-        for callback in self.on_change_callbacks:
-            callback()
+        self.notify_changes(save=False)
 
     def subscribe(self, callback: Callable[[], None]):
         """Subscribes to page modifications."""
         self.on_change_callbacks.append(callback)
 
-    def notify_changes(self):
-        """Notifies subscribers that pages or selection changed."""
-        self.save()
+    def notify_changes(self, *, save=True):
+        if save:
+            self.save()
+        self.revision += 1
         for cb in self.on_change_callbacks:
             try:
                 cb()
@@ -236,23 +302,21 @@ class PageStore:
             self.browser_active = active
             if not active and self.selected_page_id == BROWSER_PAGE_ID:
                 self.selected_page_id = self.pages[0].id
-            for callback in self.on_change_callbacks:
-                callback()
+            self.notify_changes(save=False)
 
     def refresh_running_apps(self):
         if self.show_running_apps_page and self.action_engine:
             apps = self.action_engine.get_running_apps()
             if apps != self.running_apps:
                 self.running_apps = apps
-                for callback in self.on_change_callbacks:
-                    callback()
+                self.notify_changes(save=False)
 
     def get_running_apps_page(self) -> DeckPage:
         """Constructs a running apps page from active Windows visible windows."""
         tiles: List[Optional[DeckTile]] = [None] * 20
         if self.action_engine:
             running = self.running_apps
-            for idx, app in enumerate(running[:10]):
+            for idx, app in enumerate(running[:20]):
                 tiles[idx] = DeckTile(
                     id=str(uuid.uuid5(uuid.UUID(RUNNING_APPS_PAGE_ID), app["bundleIdentifier"])).upper(),
                     slotIndex=idx,
@@ -293,69 +357,82 @@ class PageStore:
     # -------------------------------------------------------------------------
     def create_default_main_page(self) -> DeckPage:
         """Creates the initial default 2x5 page for new users."""
-        default_actions = [
-            (0, SystemControlAction.volumeUp),
-            (1, SystemControlAction.volumeDown),
-            (2, SystemControlAction.playPause),
-            (3, SystemControlAction.nextTrack),
-            (4, SystemControlAction.mute),
-            (5, SystemControlAction.screenshot),
-            (6, SystemControlAction.keepAwake),
-            (7, SystemControlAction.previousTrack),
-            (8, SystemControlAction.desktop),
-            (9, SystemControlAction.emptyTrash),
-        ]
-        tiles: List[Optional[DeckTile]] = [None] * 20
-        for slot, act in default_actions:
-            tiles[slot] = DeckTile(
-                slotIndex=slot,
-                tileType=TileType(type="systemControl", action=act.value),
-                customLabel=act.display_name,
-                iconData=get_icon(act.value),
-            )
-        return DeckPage(name="Main", pageNumber=1, tiles=tiles)
+        actions = ["previousTrack", "playPause", "nextTrack", "mute", "volumeUp",
+                   "brightnessDown", "brightnessUp", "keepAwake", None, "volumeDown"]
+        page = DeckPage(name="Main", pageNumber=1)
+        for slot, action in enumerate(actions):
+            if action:
+                color = "blue" if slot < 3 else "teal" if slot in (3, 4, 9) else None
+                page.tiles[slot] = DeckTile(slot, TileType("systemControl", action=action),
+                                            iconData=get_icon(action), keyColor=color)
+        return page
 
-    def add_page(self, name: str = "New Page") -> DeckPage:
-        page_num = len(self.pages) + 1
-        new_page = DeckPage(name=name, pageNumber=page_num)
-        self.pages.append(new_page)
-        self.selected_page_id = new_page.id
+    def user_page(self, page_id):
+        return next((p for p in self.pages if p.id == page_id), None)
+
+    def add_page(self, name: str = "New Page", *, parent=None, slot=None, duplicate=None) -> DeckPage:
+        page = DeckPage(name=name.strip(), pageNumber=len(self.pages) + 1)
+        if duplicate:
+            page.tiles = deepcopy(duplicate.tiles)
+            for tile in filter(None, page.tiles):
+                tile.id = str(uuid.uuid4()).upper()
+        if parent:
+            if parent.tiles[slot]:
+                raise ValueError("Choose an empty key for the folder.")
+            link = TileType("pageLink", name=page.name, pageID=page.id)
+            parent.tiles[slot] = DeckTile(slot, link, iconData=get_icon("pageLink"))
+            back = TileType("pageLink", name=parent.name, pageID=parent.id)
+            page.tiles[0] = DeckTile(0, back, customLabel="Back", iconData=get_icon("back"))
+        self.pages.append(page)
+        self.selected_page_id = page.id
         self.notify_changes()
-        return new_page
+        return page
 
     def delete_page(self, page_id: str) -> bool:
-        if len(self.pages) <= 1:
-            return False  # Don't delete the only page
+        if len(self.pages) <= 1 or not self.user_page(page_id):
+            return False
         self.pages = [p for p in self.pages if p.id != page_id]
+        for number, page in enumerate(self.pages, 1):
+            page.pageNumber = number
+            for slot, tile in enumerate(page.tiles):
+                if tile and tile.tileType.type == "pageLink" and tile.tileType.pageID == page_id:
+                    page.tiles[slot] = None
         if self.selected_page_id == page_id:
             self.selected_page_id = self.pages[0].id
         self.notify_changes()
         return True
 
     def rename_page(self, page_id: str, new_name: str):
-        for p in self.pages:
-            if p.id == page_id:
-                p.name = new_name.strip()
-                self.notify_changes()
-                break
+        page = self.user_page(page_id)
+        if page and new_name.strip():
+            page.name = new_name.strip()
+            for other in self.pages:
+                for tile in filter(None, other.tiles):
+                    if tile.tileType.type == "pageLink" and tile.tileType.pageID == page.id:
+                        tile.tileType.name = page.name
+            self.notify_changes()
 
     def set_tile(self, page_id: str, slot_index: int, tile: DeckTile):
-        """Sets or replaces a tile in a page's slot."""
-        if not supported(tile.tileType):
-            return
-        for p in self.pages:
-            if p.id == page_id and 0 <= slot_index < len(p.tiles):
-                tile.slotIndex = slot_index
-                if not tile.iconData:
-                    tile.iconData = get_icon(tile.tileType.action or tile.tileType.type)
-                p.tiles[slot_index] = tile
-                self.notify_changes()
-                break
+        page = self.user_page(page_id)
+        if (not page or type(slot_index) is not int or not 0 <= slot_index < len(page.tiles)
+                or not supported(tile.tileType) or not supported_options(tile) or tile.keyColor not in KEY_COLORS):
+            return False
+        if tile.tileType.type == "pageLink":
+            destination = self.user_page(tile.tileType.pageID)
+            if not destination or destination is page:
+                return False
+            tile.tileType.name = destination.name
+        tile.slotIndex = slot_index
+        if not tile.iconData:
+            tile.iconData = get_icon(tile.tileType.icon_name)
+        page.tiles[slot_index] = tile
+        self.notify_changes()
+        return True
 
     def clear_tile(self, page_id: str, slot_index: int):
         """Clears a slot."""
         for p in self.pages:
-            if p.id == page_id and 0 <= slot_index < len(p.tiles):
+            if p.id == page_id and type(slot_index) is int and 0 <= slot_index < len(p.tiles):
                 p.tiles[slot_index] = None
                 self.notify_changes()
                 break
@@ -363,7 +440,7 @@ class PageStore:
     def swap_tiles(self, page_id: str, slot_a: int, slot_b: int):
         """Swaps two slots in a page."""
         for p in self.pages:
-            if p.id == page_id and 0 <= slot_a < len(p.tiles) and 0 <= slot_b < len(p.tiles):
+            if p.id == page_id and all(type(i) is int and 0 <= i < len(p.tiles) for i in (slot_a, slot_b)):
                 a = p.tiles[slot_a]
                 b = p.tiles[slot_b]
                 if a:
@@ -384,12 +461,22 @@ class PageStore:
                 with open(self.pages_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 self.pages = [DeckPage.from_dict(p) for p in data if p.get("id") != LOCKED_PAGE_ID]
+                if not isinstance(data, list) or len({p.id for p in self.pages}) != len(self.pages):
+                    raise ValueError("Invalid or duplicate page")
+                backed_up = False
                 for page in self.pages:
                     for slot, tile in enumerate(page.tiles):
-                        if tile and not supported(tile.tileType):
-                            page.tiles[slot] = None
-            except Exception as e:
-                logger.error(f"Failed to load pages.json: {e}")
+                        if tile and (not supported(tile.tileType) or not supported_options(tile)):
+                            if not backed_up:
+                                self.backup_pages()
+                                backed_up = True
+                            if supported(tile.tileType):
+                                tile.bindings = tile.span = None
+                            else:
+                                page.tiles[slot] = None
+            except (ValueError, TypeError, KeyError, AttributeError) as e:
+                logger.error("Failed to read pages.json (%s)", type(e).__name__)
+                self.backup_pages()
                 self.pages = []
 
         if os.path.exists(self.settings_file):
@@ -405,10 +492,79 @@ class PageStore:
             except Exception as e:
                 logger.error(f"Failed to load settings.json: {e}")
 
-    def save(self):
+    def profile(self):
+        return dict(platform="Windows", version=1, pages=[p.to_dict() for p in self.pages])
+
+    def import_profile(self, data):
+        from icons import normalize_custom_icon
+        if (not isinstance(data, dict) or data.get("platform") != "Windows" or type(data.get("version")) is not int
+                or data["version"] != 1 or not isinstance(data.get("pages"), list)
+                or not 1 <= len(data["pages"]) <= 256 - len(self.pages)):
+            raise ValueError("Choose a WinDeck profile that fits within 256 pages.")
+        incoming, references = [], {}
+        for raw in data["pages"]:
+            if (not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not 1 <= len(raw["name"]) <= 256
+                    or not isinstance(raw.get("id"), str) or not raw["id"] or raw["id"] in references
+                    or not isinstance(raw.get("tiles"), list) or len(raw["tiles"]) != 20
+                    or not isinstance(raw.get("triggerApps", []), list) or len(raw.get("triggerApps", [])) > 256
+                    or not all(isinstance(t, str) and 1 <= len(t) <= 255 for t in raw.get("triggerApps", []))):
+                raise ValueError("Invalid page in profile.")
+            for i, key in enumerate(raw["tiles"]):
+                if key is None:
+                    continue
+                if (not isinstance(key, dict) or key.get("slotIndex") != i or key.get("keyColor") not in KEY_COLORS
+                        or not isinstance(key.get("customLabel", ""), str) or len(key.get("customLabel", "")) > 256):
+                    raise ValueError("Invalid key in profile.")
+            page = DeckPage.from_dict(raw)
+            references[page.id] = (str(uuid.uuid4()).upper(), page.name)
+            page.id = references[page.id][0]
+            page.pageNumber = len(self.pages) + len(incoming) + 1
+            incoming.append(page)
+
+        for page in incoming:
+            for key in page.tiles:
+                if not key:
+                    continue
+                kind = key.tileType
+                if not supported(kind) or not supported_options(key):
+                    raise ValueError("Unsupported profile action or gesture.")
+                if kind.type == "pageLink":
+                    if kind.pageID not in references or references[kind.pageID][0] == page.id:
+                        raise ValueError("Page link has no destination.")
+                    kind.pageID, kind.name = references[kind.pageID]
+                if key.iconData is not None:
+                    key.iconData = normalize_custom_icon(key.iconData)
+                key.id = str(uuid.uuid4()).upper()
+        self.append_pages(incoming, backup=True)
+
+    def append_pages(self, incoming, *, backup=False):
+        with self.save_lock:
+            if not incoming or len(self.pages) + len(incoming) > 256:
+                raise ValueError("This deck cannot contain more than 256 pages.")
+            if backup:
+                write_json_atomically(os.path.join(self.storage_dir, "WinDeck Before Import.json"), self.profile())
+            combined = self.pages + incoming
+            write_json_atomically(self.pages_file, [p.to_dict() for p in combined])
+            self.pages = combined
+            self.selected_page_id = incoming[0].id
+            self.save(settings_only=True)
+            self.notify_changes(save=False)
+
+    def backup_pages(self):
+        backup = self.pages_file + "." + uuid.uuid4().hex + ".bak"
+        shutil.copyfile(self.pages_file, backup)
+        logger.warning("Preserved the original deck at %s", backup)
+
+    def save(self, *, settings_only=False):
         with self.save_lock:
             try:
-                write_json_atomically(self.pages_file, [p.to_dict() for p in self.pages])
+                if not settings_only or self.save_error:
+                    backup = os.path.join(self.storage_dir, "pages-before-workflows.json")
+                    if (not os.path.exists(backup) and os.path.isfile(self.pages_file)
+                            and any(key and key.tileType.type in ("pageLink", "multiAction", "tool")
+                                    for page in self.pages for key in page.tiles)):
+                        shutil.copyfile(self.pages_file, backup)
+                    write_json_atomically(self.pages_file, [p.to_dict() for p in self.pages])
                 write_json_atomically(self.settings_file, {
                     "showRunningAppsPage": self.show_running_apps_page,
                     "showBrowserControlPage": self.show_browser_control_page,
@@ -417,5 +573,7 @@ class PageStore:
                     "obsPort": self.obs_port,
                     "selectedPageID": self.selected_page_id,
                 })
+                self.save_error = False
             except OSError as error:
+                self.save_error = True
                 logger.error("Failed to save WinDeck state: %s", error)

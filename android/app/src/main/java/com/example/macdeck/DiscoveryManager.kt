@@ -3,149 +3,144 @@ package com.example.macdeck
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.util.Log
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.RequiresApi
 import java.net.Inet4Address
+import java.net.InetAddress
 
-/**
- * Discovers all MacDeck services on the local network simultaneously.
- *
- * - Every resolved service calls [onServiceResolved] with full metadata parsed from the
- *   Bonjour TXT record (name, hostId, host, port).
- * - Lost services call [onServiceLost] with the service's instance name so callers can
- *   remove the right entry from their list.
- * - Multiple Macs on the same subnet are all discovered in parallel — there is no
- *   "first one wins" guard any more.
- */
+/** One discovery session owns all of its callbacks, including late results after a rescan. */
 class DiscoveryManager(
     context: Context,
-    private val onServiceResolved: (mac: DiscoveredMac) -> Unit,
-    private val onServiceLost: (serviceName: String) -> Unit
+    private val onServiceResolved: (DiscoveredMac) -> Unit,
+    private val onServiceLost: (String) -> Unit,
+    private val onFailure: () -> Unit
 ) {
-    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
-    private val serviceType = "_macdeck._tcp."
-
-    private var isSearching = false
-    @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
-
-    // Track service names currently being resolved so we don't spin up duplicate resolve ops.
-    private val resolvingNames = mutableSetOf<String>()
+    private val manager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val main = Handler(Looper.getMainLooper())
+    private var current: Search? = null
 
     fun startDiscovery() {
-        if (isSearching) return
-        isSearching = true
-
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {
-                Log.d(TAG, "Service discovery started")
-            }
-
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (discoveryListener !== this) return
-                val name = serviceInfo.serviceName
-                Log.d(TAG, "Service found: $name (type=${serviceInfo.serviceType})")
-
-                synchronized(resolvingNames) {
-                    if (resolvingNames.contains(name)) {
-                        Log.d(TAG, "Already resolving $name — skipping duplicate")
-                        return
-                    }
-                    resolvingNames.add(name)
-                }
-
-                // Create a fresh ResolveListener per service so concurrent resolves don't
-                // share state and shadow each other.
-                nsdManager.resolveService(serviceInfo, makeResolveListener(name, this))
-            }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                if (discoveryListener !== this) return
-                val name = serviceInfo.serviceName
-                Log.d(TAG, "Service lost: $name")
-                synchronized(resolvingNames) { resolvingNames.remove(name) }
-                onServiceLost(name)
-            }
-
-            override fun onDiscoveryStopped(regType: String) {
-                Log.i(TAG, "Discovery stopped: $regType")
-            }
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Discovery failed to start: $errorCode")
-                try { nsdManager.stopServiceDiscovery(this) } catch (e: Exception) { }
-                isSearching = false
-            }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Stop discovery failed: $errorCode")
-                try { nsdManager.stopServiceDiscovery(this) } catch (e: Exception) { }
-            }
+        if (current != null) return
+        val search = Search()
+        current = search
+        try {
+            manager.discoverServices("_macdeck._tcp.", NsdManager.PROTOCOL_DNS_SD, search)
+        } catch (_: RuntimeException) {
+            search.fail()
         }
-
-        discoveryListener = listener
-        nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
     fun stopDiscovery() {
-        if (!isSearching) return
-        isSearching = false
-        synchronized(resolvingNames) { resolvingNames.clear() }
-        discoveryListener?.let {
+        val search = current ?: return
+        current = null
+        search.close()
+        runCatching { manager.stopServiceDiscovery(search) }
+    }
+
+    private inner class Search : NsdManager.DiscoveryListener {
+        private val registrations = mutableMapOf<String, () -> Unit>()
+        private val queue = ArrayDeque<NsdServiceInfo>()
+        private var resolving = false
+
+        private fun dispatch(block: () -> Unit) {
+            main.post { if (current === this) block() }
+        }
+
+        fun close() {
+            registrations.values.forEach { it() }
+            registrations.clear()
+            queue.clear()
+        }
+
+        fun fail() {
+            if (current !== this) return
+            current = null
+            close()
+            onFailure()
+        }
+
+        override fun onDiscoveryStarted(type: String) = Unit
+        override fun onDiscoveryStopped(type: String) = dispatch { fail() }
+        override fun onStartDiscoveryFailed(type: String, error: Int) = dispatch { fail() }
+        override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
+
+        override fun onServiceFound(info: NsdServiceInfo) = dispatch {
+            val name = info.serviceName
+            if (name in registrations) return@dispatch
+            if (Build.VERSION.SDK_INT >= 34) watch(info) else enqueue(info)
+        }
+
+        override fun onServiceLost(info: NsdServiceInfo) = dispatch {
+            registrations.remove(info.serviceName)?.invoke()
+            onServiceLost(info.serviceName)
+        }
+
+        @RequiresApi(34)
+        private fun watch(info: NsdServiceInfo) {
+            val name = info.serviceName
+            lateinit var cancel: () -> Unit
+            fun active() = current === this && registrations[name] === cancel
+            val callback = object : NsdManager.ServiceInfoCallback {
+                override fun onServiceUpdated(update: NsdServiceInfo) {
+                    if (!active()) return
+                    val addresses = update.hostAddresses
+                    publish(name, update, addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())
+                }
+                override fun onServiceLost() {
+                    if (active()) this@DiscoveryManager.onServiceLost(name)
+                }
+                override fun onServiceInfoCallbackRegistrationFailed(error: Int) {
+                    if (active()) enqueue(info)
+                }
+                override fun onServiceInfoCallbackUnregistered() = Unit
+            }
+            cancel = { runCatching { manager.unregisterServiceInfoCallback(callback) } }
+            registrations[name] = cancel
             try {
-                nsdManager.stopServiceDiscovery(it)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error stopping discovery", e)
+                manager.registerServiceInfoCallback(info, { main.post(it) }, callback)
+            } catch (_: RuntimeException) {
+                enqueue(info)
             }
         }
-        discoveryListener = null
-    }
 
-    // ---------------------------------------------------------------------------
-    // Private helpers
-    // ---------------------------------------------------------------------------
-
-    private fun makeResolveListener(serviceName: String, owner: NsdManager.DiscoveryListener) = object : NsdManager.ResolveListener {
-        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-            if (discoveryListener !== owner) return
-            Log.e(TAG, "Resolve failed for $serviceName: $errorCode")
-            synchronized(resolvingNames) { resolvingNames.remove(serviceName) }
+        private fun enqueue(info: NsdServiceInfo) {
+            registrations[info.serviceName] = { queue.remove(info) }
+            queue.addLast(info)
+            resolveNext()
         }
 
-        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-            if (discoveryListener !== owner) return
-            synchronized(resolvingNames) { resolvingNames.remove(serviceName) }
-
-            val ipv4 = if (Build.VERSION.SDK_INT >= 34) {
-                serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }
-            } else null
-            val host = (ipv4 ?: serviceInfo.host)?.hostAddress?.substringBefore('%') ?: return
-            val port = serviceInfo.port
-
-            // Parse TXT record for name and hostId.
-            val txtName = parseTxtValue(serviceInfo, "name") ?: serviceName
-            val hostId  = parseTxtValue(serviceInfo, "hostId") ?: ""
-
-            Log.d(TAG, "Resolved: $txtName ($hostId) at $host:$port")
-            onServiceResolved(DiscoveredMac(name = txtName, hostId = hostId, host = host, port = port, serviceName = serviceName))
-        }
-    }
-
-    /**
-     * Extract a single string value from an NSD TXT record by key.
-     * NSD delivers TXT attributes as a Map<String, ByteArray> on API 21+.
-     */
-    @Suppress("UNCHECKED_CAST")
-    private fun parseTxtValue(serviceInfo: NsdServiceInfo, key: String): String? {
-        return try {
-            val attrs = serviceInfo.attributes as? Map<String, ByteArray> ?: return null
-            attrs[key]?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse TXT record key '$key'", e)
-            null
+        // Older Android resolvers can reject overlapping requests. Drain one at a time.
+        @Suppress("DEPRECATION")
+        private fun resolveNext() {
+            if (resolving) return
+            val info = queue.removeFirstOrNull() ?: return
+            val registration = registrations[info.serviceName]
+            resolving = true
+            fun finish(result: NsdServiceInfo?) = dispatch {
+                resolving = false
+                if (registrations[info.serviceName] === registration) {
+                    if (result != null) publish(info.serviceName, result, result.host)
+                    else registrations.remove(info.serviceName)
+                }
+                resolveNext()
+            }
+            try {
+                manager.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(service: NsdServiceInfo, error: Int) = finish(null)
+                    override fun onServiceResolved(service: NsdServiceInfo) = finish(service)
+                })
+            } catch (_: RuntimeException) {
+                finish(null)
+            }
         }
     }
 
-    companion object {
-        private const val TAG = "DiscoveryManager"
+    private fun publish(name: String, info: NsdServiceInfo, address: InetAddress?) {
+        val host = address?.hostAddress?.substringBefore('%') ?: return
+        if (info.port !in 1..65535) return
+        fun attribute(key: String) = info.attributes[key]?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
+        onServiceResolved(DiscoveredMac(attribute("name") ?: name, attribute("hostId").orEmpty(), host, info.port, name))
     }
 }

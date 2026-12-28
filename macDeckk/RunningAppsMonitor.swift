@@ -14,13 +14,15 @@ final class RunningAppsMonitor: ObservableObject {
         tiles: Array(repeating: nil, count: DeckPage.slotCount)
     )
 
-    /// Set by PageStore to mirror `showRunningAppsPage`. While false, the
-    /// timer still fires but does no work — avoids polling/rendering icons
-    /// in the background for a page the user has turned off.
-    var isEnabled: Bool = true {
+    var isEnabled = false {
         didSet {
-            guard isEnabled, !oldValue else { return }
-            refresh() // catch up immediately on re-enable
+            guard oldValue != isEnabled else { return }
+            timer?.invalidate()
+            guard isEnabled else { return }
+            refresh()
+            timer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refresh() }
+            }
         }
     }
 
@@ -29,14 +31,6 @@ final class RunningAppsMonitor: ObservableObject {
     private var isRefreshing = false
 
     init() {
-        refresh()
-
-        timer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { _ in
-            Task { @MainActor [weak self] in
-                self?.refresh()
-            }
-        }
-
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(appLaunchedOrTerminated),
@@ -92,14 +86,20 @@ final class RunningAppsMonitor: ObservableObject {
             return AppInfo(index: index, bundleIdentifier: bundleIdentifier, name: name, bundleURL: bundleURL)
         }
 
+        let previous = runningAppsPage.tiles
         Task.detached(priority: .utility) {
             var tiles: [DeckTile?] = Array(repeating: nil, count: DeckPage.slotCount)
             for info in infos {
+                let action = TileType.app(bundleIdentifier: info.bundleIdentifier, name: info.name)
+                if previous[info.index]?.tileType == action {
+                    tiles[info.index] = previous[info.index]
+                    continue
+                }
                 let icon = NSWorkspace.shared.icon(forFile: info.bundleURL.path)
                 let iconData = icon.pngData(size: CGSize(width: 128, height: 128))
                 tiles[info.index] = DeckTile(
                     slotIndex: info.index,
-                    tileType: .app(bundleIdentifier: info.bundleIdentifier, name: info.name),
+                    tileType: action,
                     customLabel: info.name,
                     iconData: iconData
                 )

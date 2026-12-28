@@ -32,9 +32,25 @@ fun TileType.defaultLabel(): String = when (this) {
     is AppTile -> name
     is WebsiteTile -> name
     is ShortcutTile -> name
-    is SystemControlTile -> action
-    is BrowserControlTile -> action
+    is SystemControlTile -> when (action) {
+        "volumeUp" -> "Vol +"
+        "volumeDown" -> "Vol −"
+        "brightnessUp" -> "Bright"
+        "brightnessDown" -> "Dim"
+        "kbBrightnessUp" -> "KB Bright"
+        "kbBrightnessDown" -> "KB Dim"
+        "playPause" -> "Play"
+        "nextTrack" -> "Next"
+        "previousTrack" -> "Previous"
+        "keepAwake" -> "Keep Awake"
+        "dnd" -> "Do Not Disturb"
+        else -> action.readable()
+    }
+    is BrowserControlTile -> action.readable()
 }
+
+private val wordBoundary = Regex("([a-z])([A-Z])")
+private fun String.readable() = replace(wordBoundary, "$1 $2").replaceFirstChar { it.uppercase() }
 
 @Serializable
 data class DeckTile(
@@ -42,16 +58,60 @@ data class DeckTile(
     val slotIndex: Int,
     val tileType: TileType,
     val customLabel: String? = null,
-    val iconData: String? = null // Base64 encoded bitmap
-)
+    val iconData: String? = null,
+    val keyColor: String? = null,
+    val isActive: Boolean = false,
+    val reuseIcon: Boolean = false,
+    val detail: String? = null,
+    val control: String? = null,
+    val level: Int? = null,
+    val progress: Int? = null,
+    val span: String? = null,
+    val gestureLabels: Map<String, String> = emptyMap()
+) {
+    val label get() = customLabel?.takeIf { it.isNotBlank() } ?: tileType.defaultLabel()
+    val adjustable get() = (control == "dial" || control == "slider") && level != null && level in 0..100
+    val repeats get() = tileType is SystemControlTile && when (tileType.action) {
+        "volumeUp", "volumeDown", "brightnessUp", "brightnessDown", "kbBrightnessUp", "kbBrightnessDown" -> true
+        else -> false
+    }
+}
 
 @Serializable
 data class DeckPage(
     val id: String,
     val name: String,
     val pageNumber: Int,
-    val tiles: List<DeckTile?> // 10 slots for 2x5 grid
+    val tiles: List<DeckTile?>
 )
+
+internal data class KeyCell(val index: Int, val width: Int, val height: Int, val position: Int = index)
+
+internal fun DeckPage.cells(columns: Int, rows: Int): List<KeyCell> {
+    // Transpose expanded layouts as a unit so a portrait display preserves every reserved space.
+    if (columns < 5 && rows == 5 && tiles.any { it?.span != null }) {
+        val landscape = cells(5, columns)
+        if (landscape.size < rows * columns) return landscape.map {
+            KeyCell(it.index, it.height, it.width, (it.index % 5) * columns + it.index / 5)
+        }
+    }
+    val used = BooleanArray(rows * columns)
+    return buildList {
+        for (index in used.indices) {
+            if (used[index]) continue
+            val span = tiles.getOrNull(index)?.span
+            val wide = span == "wide" || span == "large"
+            val tall = span == "tall" || span == "large"
+            fun free(slot: Int) = slot in used.indices && !used[slot] && tiles.getOrNull(slot) == null
+            val fits = (!wide || index % columns < columns - 1 && free(index + 1)) &&
+                (!tall || free(index + columns)) && (!wide || !tall || free(index + columns + 1))
+            if (fits && wide) used[index + 1] = true
+            if (fits && tall) used[index + columns] = true
+            if (fits && wide && tall) used[index + columns + 1] = true
+            add(KeyCell(index, if (fits && wide) 2 else 1, if (fits && tall) 2 else 1))
+        }
+    }
+}
 
 @Serializable
 sealed class ClientCommand
@@ -63,7 +123,9 @@ data class HelloCommand(
     val deviceName: String,
     val protocolVersion: Int = 1,
     val gridRows: Int = 2,
-    val nonce: String = ""
+    val nonce: String = "",
+    val supportsIconReuse: Boolean = false,
+    val reportsPage: Boolean = false
 ) : ClientCommand()
 
 @Serializable
@@ -78,7 +140,32 @@ class PingCommand : ClientCommand()
 @SerialName("TRIGGER_SLOT")
 data class TriggerSlotCommand(
     val pageID: String,
-    val slotIndex: Int
+    val slotIndex: Int,
+    val tileID: String? = null
+) : ClientCommand()
+
+@Serializable
+@SerialName("PAGE_VISIBLE")
+data class PageVisibleCommand(val pageID: String?) : ClientCommand()
+
+@Serializable
+data class KeyInput(val kind: String, val dx: Int, val dy: Int) {
+    constructor(kind: String) : this(kind, 0, 0)
+}
+
+@Serializable
+@SerialName("KEY_INPUT")
+data class KeyInputCommand(
+    val pageID: String, val slotIndex: Int, val tileID: String, val input: KeyInput
+) : ClientCommand()
+
+@Serializable
+@SerialName("SET_LEVEL")
+data class SetLevelCommand(
+    val pageID: String,
+    val slotIndex: Int,
+    val tileID: String,
+    val value: Int
 ) : ClientCommand()
 
 @Serializable
@@ -113,8 +200,42 @@ data class ErrorMessage(val message: String) : ServerMessage()
 @Serializable
 @SerialName("pageSync")
 data class PageSync(
-    val page: List<DeckPage>
-) : ServerMessage()
+    val page: List<DeckPage>,
+    val partial: Boolean = false,
+    val reportsPage: Boolean = false
+) : ServerMessage() {
+    // The host references only the preceding snapshot on this encrypted connection.
+    fun restoreIcons(previous: List<DeckPage>): PageSync? {
+        val ids = HashSet<String>()
+        var referencesArtwork = false
+        for (current in page) {
+            if (current.id.isBlank() || !ids.add(current.id) || current.tiles.size > 20) return null
+            current.tiles.forEachIndexed { index, tile ->
+                if (tile != null) {
+                    if (tile.id.isBlank() || tile.slotIndex != index) return null
+                    if (tile.reuseIcon) referencesArtwork = true
+                }
+            }
+        }
+        if (!partial && !referencesArtwork) return this
+        val prior = previous.associateBy { it.id }
+        if (partial && (previous.isEmpty() || page.any { it.id !in prior })) return null
+        val restored = page.map { current ->
+            val old = prior[current.id]
+            val tiles = current.tiles.mapIndexed { index, tile ->
+                if (tile?.reuseIcon != true) tile else {
+                    val icon = old?.tiles?.getOrNull(index)?.iconData ?: return null
+                    tile.copy(iconData = icon, reuseIcon = false)
+                }
+            }
+            if (old != null && old.tiles == tiles && old.pageNumber == current.pageNumber && old.name == current.name) old
+            else current.copy(tiles = tiles)
+        }
+        if (!partial) return copy(page = restored)
+        val updates = restored.associateBy { it.id }
+        return copy(page = previous.map { updates[it.id] ?: it }, partial = false)
+    }
+}
 
 @Serializable
 @SerialName("switchToPage")

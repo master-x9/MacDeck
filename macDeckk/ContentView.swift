@@ -9,6 +9,7 @@
 import SwiftUI
 import Combine
 import AppKit
+import CoreImage.CIFilterBuiltins
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -18,13 +19,16 @@ struct ContentView: View {
     // MARK: - Local State
 
     @State private var showAccessibilityBanner = false
-    @State private var showingLibrary = true
+    @State private var runMode = false
+    @State private var deletingPage: DeckPage?
     @State private var selectedSlot: Int? = nil
+    @State private var editor: KeyEditorRequest?
     @State private var editingPageID: UUID? = nil
     @State private var editingPageName: String = ""
     @State private var isHoveringNewPage = false
     @State private var isSyncing = false
     @State private var showsDevices = false
+    @State private var showsMarketplace = false
     @State private var showsReleaseNotes = false
 
     var body: some View {
@@ -34,6 +38,7 @@ struct ContentView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showsReleaseNotes, onDismiss: AppUpdates.shared.markReleaseNotesSeen) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("What’s new in MacDeck \(AppUpdates.version)").font(.title2.bold())
@@ -51,13 +56,12 @@ struct ContentView: View {
                 showAccessibilityBanner = true
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openTileLibraryForSlot)) { notification in
-            if let slot = notification.object as? Int {
-                selectedSlot = slot
-                withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                    showingLibrary = true
-                }
-            }
+        .alert("Delete page?", isPresented: Binding(get: { deletingPage != nil }, set: { if !$0 { deletingPage = nil } }),
+               presenting: deletingPage) { page in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { store.deletePage(page.id) }
+        } message: { page in
+            Text("This removes “\(page.name)” and all keys that link to it.")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if SystemActionEngine.shared.refreshAccessibilityPermission(prompt: false) {
@@ -111,6 +115,16 @@ struct ContentView: View {
             .padding(.vertical, 6)
             .popover(isPresented: $showsDevices, arrowEdge: .trailing) { devicePicker }
 
+            Button {
+                showsMarketplace = true
+            } label: {
+                Label("Marketplace", systemImage: "square.grid.2x2")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain).font(.callout)
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .sheet(isPresented: $showsMarketplace) { Marketplace() }
+
             // Pages List
             List(selection: $store.selectedPageID) {
                 // Section 1: User Configured Pages
@@ -121,21 +135,19 @@ struct ContentView: View {
                     }
                     .onMove { source, destination in
                         store.movePage(from: source, to: destination)
-                        network.broadcastPageUpdate()
                     }
                 } header: {
                     HStack {
-                        Text("PAGES")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                        Text("Pages")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.72))
                             .tracking(0.6)
 
                         Spacer()
-
+                        ProfileMenu()
                         Button {
                             withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
                                 store.addPage()
-                                network.broadcastPageUpdate()
                             }
                         } label: {
                             Image(systemName: "plus")
@@ -173,19 +185,22 @@ struct ContentView: View {
                                 .tag(dp.id)
                         }
                     } header: {
-                        Text("DYNAMIC STREAMS")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                        Text("Live pages")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.72))
                             .tracking(0.6)
                     }
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 140)
 
             Divider()
 
             // Sidebar Settings & Security Drawer
-            SidebarBottomSection()
+            ScrollView { SidebarBottomSection() }
+                .frame(maxHeight: 328)
         }
         .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 300)
     }
@@ -243,15 +258,15 @@ struct ContentView: View {
     private var deviceTitle: String {
         switch network.status {
         case .connected(let deviceName): return deviceName
-        default: return "MacDeck Client"
+        default: return "Phone connection"
         }
     }
 
     private var statusSubtitle: String {
         switch network.status {
-        case .disconnected: return "Searching on Wi-Fi…"
+        case .disconnected: return "Service offline"
         case .waiting: return "Waiting for connection…"
-        case .connected: return "Synchronized & active"
+        case .connected: return "Connected"
         }
     }
 
@@ -261,9 +276,7 @@ struct ContentView: View {
         HStack(spacing: 8) {
             if editingPageID == page.id {
                 TextField("Page name", text: $editingPageName, onCommit: {
-                    store.renamePage(page.id, to: editingPageName) {
-                        network.broadcastPageUpdate()
-                    }
+                    store.renamePage(page.id, to: editingPageName)
                     editingPageID = nil
                 })
                 .textFieldStyle(.roundedBorder)
@@ -275,6 +288,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(page.name)
+                        .foregroundStyle(Color.white)
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
                         if !page.triggerBundleIDs.isEmpty {
@@ -285,10 +299,9 @@ struct ContentView: View {
                         }
                     }
 
-                    let tileCount = page.tiles.compactMap { $0 }.count
-                    Text("\(tileCount) of \(DeckPage.slotCount) slots")
+                    Text(keyCount(page))
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.white.opacity(0.68))
                 }
 
                 Spacer()
@@ -300,6 +313,8 @@ struct ContentView: View {
                 editingPageName = page.name
                 editingPageID = page.id
             }
+
+            Button("Duplicate Page") { store.duplicatePage(page) }
 
             Button(page.triggerBundleIDs.isEmpty ? "Auto-Open for App…" : "Change Auto-Open App…") {
                 chooseTriggerApp(forPage: page.id)
@@ -313,12 +328,7 @@ struct ContentView: View {
 
             Divider()
 
-            Button("Delete Page", role: .destructive) {
-                withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                    store.deletePage(page.id)
-                    network.broadcastPageUpdate()
-                }
-            }
+            Button("Delete Page", role: .destructive) { deletingPage = page }
             .disabled(store.pages.count <= 1)
         }
     }
@@ -360,7 +370,7 @@ struct ContentView: View {
                 let appCount = page.tiles.compactMap({ $0 }).count
                 Text("\(appCount) apps active")
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.68))
             }
 
             Spacer()
@@ -385,7 +395,7 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                 Text("Browser stream")
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.68))
             }
 
             Spacer()
@@ -410,7 +420,7 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                 Text(store.obsMonitor.isRecording ? "Recording" : (store.obsMonitor.isStreaming ? "Streaming" : "Connected"))
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.68))
             }
 
             Spacer()
@@ -436,7 +446,7 @@ struct ContentView: View {
                 let pinnedCount = store.discordMonitor.pinnedChannels.count
                 Text("\(pinnedCount) pinned")
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.68))
             }
 
             Spacer()
@@ -444,21 +454,37 @@ struct ContentView: View {
         .padding(.vertical, 2)
     }
 
+    private func keyCount(_ page: DeckPage) -> String {
+        let visible = store.gridRows * 5
+        let count = page.tiles.prefix(visible).compactMap { $0 }.count
+        let hidden = page.tiles.dropFirst(visible).compactMap { $0 }.count
+        let capacity = page.cells(rows: store.gridRows).count
+        return "\(count) of \(capacity) keys" + (hidden > 0 ? " · \(hidden) hidden" : "")
+    }
+
     private func miniDotMatrix(for page: DeckPage) -> some View {
         let columns = Array(repeating: GridItem(.fixed(3), spacing: 2), count: 5)
+        let empty = Set(page.cells(rows: store.gridRows).filter { page.tiles[$0.id] == nil }.map(\.id))
         return LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(0..<10, id: \.self) { i in
+            ForEach(0..<(store.gridRows * 5), id: \.self) { i in
                 Circle()
-                    .fill(page.tiles[i] != nil ? Color.accentColor : Color.white.opacity(0.18))
+                    .fill(empty.contains(i) ? Color.white.opacity(0.18) : Color.accentColor)
                     .frame(width: 3, height: 3)
             }
         }
-        .frame(width: 24, height: 12)
+        .frame(width: 24, height: CGFloat(store.gridRows * 5))
         .padding(4)
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(Color.black.opacity(0.3))
         )
+    }
+
+    private func pairingQR(_ code: String) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(("MACDECK:2:" + code.filter { !$0.isWhitespace }).utf8)
+        guard let image = filter.outputImage else { return nil }
+        return CIContext().createCGImage(image, from: image.extent)
     }
 
     private var devicePicker: some View {
@@ -501,8 +527,15 @@ struct ContentView: View {
             if network.pairingPhoneID != nil {
                 Divider()
                 if let code = network.pairingCode {
-                    Text("Enter this code on the selected phone.")
-                    Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    if let image = pairingQR(code) {
+                        Text("Tap Scan QR on the selected phone.")
+                        Image(decorative: image, scale: 1)
+                            .interpolation(.none).resizable().frame(width: 150, height: 150)
+                            .padding(24).background(.white)
+                    }
+                    DisclosureGroup("Manual pairing code") {
+                        Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    }
                 } else {
                     Text("Verifying the phone…").foregroundStyle(.secondary)
                 }
@@ -537,40 +570,30 @@ struct ContentView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Main Stage Content
-                if let activePage = store.activePage {
-                    VStack(spacing: 12) {
-                        // 1. Center Stage Deck Hardware Canvas
-                        PhoneFrameGridView(
-                            selectedSlot: $selectedSlot,
-                            showingLibrary: $showingLibrary
-                        )
-                        .padding(.top, 14)
-                        .padding(.bottom, 6)
-
-                        // 2. Integrated Tile Library Dock (Bottom Drawer)
-                        if !isLivePage {
-                            TileLibraryView(
-                                selectedSlot: $selectedSlot,
-                                showingLibrary: $showingLibrary
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 12)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else {
-                            VStack(spacing: 6) {
-                                Image(systemName: "sparkles")
-                                    .font(.title2)
-                                    .foregroundStyle(.secondary)
-                                Text("Dynamic Page Mode")
-                                    .font(.headline)
-                                Text("The host updates these tiles automatically.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                if let message = store.saveError ?? network.actionError {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).font(.callout).padding(.top, 8)
+                }
+                if let page = store.activePage {
+                    GeometryReader { geometry in
+                        let editing = !isLivePage && !runMode
+                        let idealHeight = CGFloat(store.gridRows * 106 + 66)
+                        let deckHeight = editing ? min(idealHeight, max(210, geometry.size.height - 224)) : geometry.size.height - 28
+                        VStack(spacing: 12) {
+                            PhoneFrameGridView(selectedSlot: $selectedSlot, runMode: !editing, editor: $editor)
+                                .frame(height: deckHeight)
+                            if editing {
+                                let firstEmpty = page.firstOpenSlot(rows: store.gridRows)
+                                TileLibraryView(selectedSlot: Binding(
+                                    get: { selectedSlot ?? firstEmpty },
+                                    set: { selectedSlot = $0 }
+                                ), editor: $editor)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.horizontal, 18)
+                                .padding(.bottom, 12)
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
+                        .padding(.top, 12)
                     }
                 } else {
                     ContentUnavailableView(
@@ -601,6 +624,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         Text(activePage.name)
                             .font(.system(size: 16, weight: .bold))
+                            .lineLimit(1)
                             .foregroundStyle(.primary)
 
                         if !isLivePage {
@@ -616,8 +640,10 @@ struct ContentView: View {
                         }
                     }
 
-                    let configuredCount = activePage.tiles.compactMap({ $0 }).count
-                    Text("\(configuredCount) of \(DeckPage.slotCount) slots configured • Drag controls below onto slots")
+                    Text(isLivePage ? "Live controls" : runMode ? "Click a key to run it" :
+                        selectedSlot.map { "Choose an action for key \($0 + 1)" } ??
+                        (activePage.firstOpenSlot(rows: store.gridRows) != nil
+                            ? keyCount(activePage) : "Layout full · Drag to replace a key"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -625,13 +651,19 @@ struct ContentView: View {
 
             Spacer()
 
-            // Status Pill
-            StatusPillView(status: network.status)
+            Picker("Mode", selection: isLivePage ? .constant(true) : $runMode) {
+                Text("Edit").tag(false)
+                Text("Run").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 116)
+            .disabled(isLivePage)
+
+            StatusPillView(status: network.status).frame(maxWidth: 145)
 
             // Sync to Phone Button
             Button {
                 isSyncing = true
-                network.broadcastPageUpdate()
+                network.syncToPhone()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     isSyncing = false
                 }
@@ -646,6 +678,7 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
+            .disabled(!network.isConnected)
             .tint(Color.accentColor)
         }
         .padding(.horizontal, 20)

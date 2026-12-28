@@ -1,14 +1,30 @@
 # WinDeck for Windows
 
-WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a page sidebar, a phone preview, and a bottom tile library. The editor displays two rows of five tiles. Use the slot switcher to edit slots 11–20 when a larger phone layout or saved tiles are available. Lock, unlock and the locked-screen layout are exclusive to macOS.
+WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a page sidebar, a phone preview, and a bottom tile library. Preview two, three or four rows of five keys. Choose the matching key count in Android Settings. Hidden rows stay saved. Lock, unlock and the locked-screen layout are exclusive to macOS.
 
 ## Run and pair
 
 1. Run **WinDeck-Setup.exe** once. If you used the old portable ZIP, quit that copy before starting the installed app. WinDeck checks for updates on launch and every four hours. Choose **Yes** in the version-and-release-notes prompt to download, install and restart. The desktop window uses Edge WebView2. If it is unavailable, WinDeck opens the dashboard in the default browser.
 2. Connect the phone and PC to the same local network. If Windows Firewall asks, allow WinDeck on the private network.
-3. Open MacDeck on Android and choose the PC if prompted. On the PC, open **Devices** and select the phone. Enter the displayed code on the phone. Click **Disconnect** to end the session, or select the phone again from **Devices** to reconnect. To remove the pairing, choose **Forget** under **Devices → Trusted phones**. Both apps need the secure-pairing update.
+3. Open MacDeck on Android and choose the PC if prompted. On the PC, open **Devices** and select the phone. Scan the QR code or enter the displayed code on the phone. Click **Disconnect** to end the session, or select the phone again from **Devices** to reconnect. To remove the pairing, choose **Forget** under **Devices → Trusted phones**. Both apps need the secure-pairing update.
 
 The phone uses Bonjour/mDNS service `_macdeck._tcp` and WebSocket port 62233. The desktop dashboard listens on loopback port 62234. Pages and trusted devices are stored in the current Windows user's AppData/Roaming/WinDeck directory.
+
+## Use the editor
+
+Select **Edit** and click an empty key. Click a library action to assign it, or drag it onto any key. The next empty key is selected automatically after a library click. Double-click a configured key to change its label, icon or color. Drag one key onto another to swap them.
+
+The **Key** menu offers copy and paste, page links, folders with a Back key, and Multi Actions. Each sequence holds 2–16 actions with a wait of 0–60,000 ms before each. Choose **Run** to try a key from the desktop. Press a running sequence again to cancel its remaining steps.
+
+The host saves a copy of an existing `pages.json` as `pages-before-workflows.json` before the first page link, sequence or tool is written. Quit WinDeck before restoring a backup.
+
+## Tools and profiles
+
+Open **Tools** in the library to add a text snippet, mixer, soundboard, system reading, window preset, Spotify control, local task, Home Assistant key, app switch or Android trackpad. Enable **Alternate on success** in Multi Action for a switch with different actions on the two presses. Double-click the key to change its size or assign gestures.
+
+Start playback, then open **Audio Mixer**. Choose a session from the suggestions or type the executable name, such as `Spotify.exe`. Use `system` for the main output. The mixer uses [pycaw](https://pypi.org/project/pycaw/) and controls matching sessions on the current default output. Spotify needs its own Windows media session. A browser tab playing Spotify may be identified as the browser.
+
+Use **Marketplace** to install built-in packs or validate and import a [custom plugin](../plugins/README.md). Use the **…** menu to export a profile. Import adds trusted Windows pages after backing up the current deck in `WinDeck Before Import.json`. See the [full tools guide](../README.md#use-the-new-tools) for action limits and permissions.
 
 ## Discord calls
 
@@ -23,9 +39,10 @@ Open the live OBS page to start or stop recording and streaming, switch scenes, 
 ## Build from source on Windows
 
 With Python 3.11 or later installed, double-click **run.bat** to install the dependencies and run the desktop host. **build_exe.bat** builds a standalone executable with PyInstaller. Select a single file or a folder bundle when prompted. Run the tests with `python -m unittest discover -s tests` after installing requirements.txt.
-# Windows Beta
 
-The Windows beta follows the MacDeck editor: Controls, Apps, Shortcuts, Websites, and Setup. Custom key combinations live in Setup; Browser Control remains an optional live page in the sidebar. Installed apps use Windows Shell artwork, and website tiles fetch favicons in the background. Existing saved decks refresh their icons on startup.
+## Windows features
+
+Record custom key combinations in Setup. Browser Control is an optional live page in the sidebar. Installed apps use Windows Shell artwork, and website tiles fetch favicons in the background. Existing saved decks refresh their icons on startup.
 
 Keyboard brightness appears only for available keyboard devices exposed by Windows Dynamic Lighting. Other keyboards show an unsupported/unavailable message; a laptop having an Fn backlight key does not mean it exposes a software-control API. The brightness controls use white backlighting. Manufacturer-specific lighting remains in the manufacturer's app.
 

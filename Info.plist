@@ -30,10 +30,14 @@
         <string>_macdeck._tcp</string>
     </array>
 
-    <!-- AppleEvents permission prompt string.
-         Required to use NSAppleScript to control System Events
-         for reliable global hotkey injection. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>MacDeck mixes audio from apps you select on your Mac. Audio stays on this Mac and is never saved.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>MacDeck requires permission to control System Events in order to simulate global keyboard shortcuts.</string>
+    <string>MacDeck uses Automation to run keyboard shortcuts, control your browser and display or control playback in Spotify.</string>
 </dict>
 </plist>

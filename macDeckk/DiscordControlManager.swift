@@ -276,7 +276,7 @@ final class DiscordControlManager: NSObject, ObservableObject {
     private func startHeartbeat(intervalMs: Double) {
         heartbeatTimer?.invalidate()
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: intervalMs / 1000.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Discord's spec: heartbeat `d` is the last sequence number
                 // seen, or JSON null if none yet. `self.lastSequence ?? NSNull()`
@@ -422,7 +422,7 @@ final class DiscordControlManager: NSObject, ObservableObject {
                 slotIndex: index,
                 tileType: .discordControl(action: .openChannel(guildID: channel.guildID ?? "", channelID: channel.channelID, isDM: channel.isDM)),
                 customLabel: isActive ? "\(label) •" : label,
-                iconData: fallbackIcon
+                iconData: fallbackIcon, isActive: isActive
             )
 
             // If the guild has a real icon, fetch and swap it in once
@@ -447,6 +447,7 @@ final class DiscordControlManager: NSObject, ObservableObject {
         }
 
         discordPage = DeckPage(id: Self.discordPageID, name: "Discord", pageNumber: -3, tiles: tiles)
+            .retainingKeyIDs(from: discordPage)
     }
 
     // MARK: - Persistence (pinned channel list — not sensitive)

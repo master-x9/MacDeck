@@ -1,13 +1,106 @@
 package com.example.macdeck
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
 import org.junit.Test
-import kotlinx.serialization.encodeToString
 
 class MacDeckTest {
-    @Test
-    fun printClientCommand() {
-        val trigger = TriggerSlotCommand(pageID = "test-page", slotIndex = 3)
-        val jsonText = clientJson.encodeToString(ClientCommand.serializer(), trigger)
-        println("SERIALIZED: " + jsonText)
+    private val key = DeckTile("one", 0, SystemControlTile("volumeUp"), iconData = "YWJj")
+    private val page = DeckPage("main", "Main", 1, listOf(key, null))
+
+    @Test fun commandsIdentifyTheVisibleKeyAndOptIntoIconReuse() {
+        val trigger = TriggerSlotCommand("main", 0, key.id)
+        val command = Json.parseToJsonElement(clientJson.encodeToString(ClientCommand.serializer(), trigger)).jsonObject
+        assertEquals("TRIGGER_SLOT", command["command"]?.jsonPrimitive?.content)
+        assertEquals("one", command["tileID"]?.jsonPrimitive?.content)
+        val hello = HelloCommand("phone", "Test", 2, 2, "nonce", supportsIconReuse = true, reportsPage = true)
+        val encoded = clientJson.encodeToString(ClientCommand.serializer(), hello)
+        assertEquals(hello, clientJson.decodeFromString<ClientCommand>(encoded))
+        assertTrue(encoded.contains("\"supportsIconReuse\":true"))
+        assertTrue(encoded.contains("\"reportsPage\":true"))
+        val pause = clientJson.encodeToString(ClientCommand.serializer(), PageVisibleCommand(null))
+        assertEquals(PageVisibleCommand(null), clientJson.decodeFromString<ClientCommand>(pause))
+    }
+
+    @Test fun expandingKeysNeverHideAssignedSlotsInEitherOrientation() {
+        val wide = key.copy(span = "large")
+        val layout = page.copy(tiles = listOf(wide, null, key.copy(id = "two", slotIndex = 2)))
+        assertEquals(KeyCell(0, 2, 2), layout.cells(5, 2).first())
+        assertEquals(7, layout.cells(5, 2).size)
+        val portrait = layout.cells(2, 5)
+        assertEquals(KeyCell(0, 2, 2), portrait.first())
+        assertEquals(7, portrait.size)
+        assertEquals(4, portrait.first { it.index == 2 }.position)
+        assertEquals(7, portrait.map { it.position }.distinct().size)
+        val crowded = layout.copy(tiles = listOf(wide, key.copy(slotIndex = 1)))
+        assertEquals(10, crowded.cells(2, 5).size)
+        assertEquals(KeyCell(1, 1, 1), crowded.cells(2, 5)[1])
+        val boundary = page.copy(tiles = listOf(null, null, null, null, wide))
+        assertEquals(10, boundary.cells(5, 2).size)
+        val input = KeyInputCommand("main", 0, key.id, KeyInput("hold"))
+        val json = clientJson.encodeToString(ClientCommand.serializer(), input)
+        assertTrue(json.contains("\"dx\":0") && json.contains("\"dy\":0"))
+        assertEquals(input, clientJson.decodeFromString<ClientCommand>(json))
+    }
+
+    @Test fun oldHostAndNewHostLabelsAreReadable() {
+        val old = """{"type":"pageSync","page":[{"id":"p","name":"Main","pageNumber":1,"tiles":[{"id":"1","slotIndex":0,"tileType":{"type":"systemControl","action":"volumeUp"},"iconData":"YWJj"}]}]}"""
+        val decoded = json.decodeFromString<ServerMessage>(old) as PageSync
+        assertEquals("Vol +", decoded.page.single().tiles[0]?.label)
+        assertSame(decoded, decoded.restoreIcons(emptyList()))
+        assertEquals("Start Session", key.copy(customLabel = "Start Session").label)
+        assertEquals("Unlock Mac", SystemControlTile("unlockMac").defaultLabel())
+    }
+
+    @Test fun iconsFollowPageIdentityAcrossReorderingAndCanBeCleared() {
+        val other = page.copy(id = "other", tiles = listOf(key.copy(iconData = "eHl6")))
+        val changed = key.copy(customLabel = "Music", iconData = null, reuseIcon = true, isActive = true)
+        val update = PageSync(listOf(other, page.copy(tiles = listOf(changed, null))))
+        val restored = update.restoreIcons(listOf(page, other))!!
+        assertEquals(changed.copy(iconData = key.iconData, reuseIcon = false), restored.page[1].tiles[0])
+        assertEquals("eHl6", restored.page.first().tiles[0]?.iconData)
+        val cleared = PageSync(listOf(page.copy(tiles = listOf(key.copy(iconData = null)))))
+        assertNull(cleared.restoreIcons(restored.page)!!.page[0].tiles[0]?.iconData)
+        assertNull(update.restoreIcons(listOf(other)))
+        assertNull(update.restoreIcons(listOf(page.copy(tiles = emptyList()))))
+    }
+
+    @Test fun rejectAmbiguousPageAndKeyIdentitiesBeforeRendering() {
+        assertNull(PageSync(listOf(page, page)).restoreIcons(emptyList()))
+        assertNull(PageSync(listOf(page.copy(id = ""))).restoreIcons(emptyList()))
+        for (tiles in listOf(listOf(key.copy(slotIndex = 1)), listOf(key.copy(id = "")), List(21) { null })) {
+            val invalid = listOf(page.copy(tiles = tiles))
+            assertNull(PageSync(invalid).restoreIcons(emptyList()))
+            assertNull(PageSync(invalid, partial = true).restoreIcons(listOf(page)))
+        }
+    }
+
+    @Test fun partialUpdatesKeepOtherPagesAndRequireABase() {
+        val other = page.copy(id = "second")
+        val changed = key.copy(iconData = null, reuseIcon = true, detail = "55%")
+        val patch = PageSync(listOf(page.copy(tiles = listOf(changed, null))), partial = true, reportsPage = true)
+        val merged = patch.restoreIcons(listOf(other, page))!!
+        assertFalse(merged.partial)
+        assertTrue(merged.reportsPage)
+        assertSame(other, merged.page.first())
+        assertEquals("55%", merged.page.last().tiles[0]?.detail)
+        assertEquals(key.iconData, merged.page.last().tiles[0]?.iconData)
+        assertNull(patch.restoreIcons(emptyList()))
+        assertNull(patch.restoreIcons(listOf(other)))
+        assertNull(patch.copy(page = patch.page + patch.page).restoreIcons(listOf(page)))
+    }
+
+    @Test fun onlyContinuousAdjustmentsRepeat() {
+        val locked = LockedPage.page.tiles
+        assertEquals(listOf(LockedPage.UNLOCK_SLOT_INDEX),
+            locked.indices.filter { locked[it]?.tileType == SystemControlTile("unlockMac") })
+        assertTrue(key.repeats)
+        assertTrue(key.copy(tileType = SystemControlTile("brightnessDown")).repeats)
+        for (action in listOf("unlockMac", "mute", "sleepMac", "emptyTrash", "screenRecord", "playPause")) {
+            assertFalse(key.copy(tileType = SystemControlTile(action)).repeats)
+        }
+        assertFalse(key.copy(tileType = ShortcutTile("Multi Action")).repeats)
     }
 }

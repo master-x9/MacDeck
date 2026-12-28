@@ -9,6 +9,7 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         network.pagesProvider = { [weak store] in store?.allPages ?? [] }
+        network.selectedPageID = { [weak store] in store?.selectedPageID }
         network.onGridRowsChanged = { [weak store] in store?.gridRows = $0 }
         network.autoSwitchPageResolver = { [weak store] in store?.autoSwitchPageID(forFrontmostBundleID: $0) }
         network.onAutoSwitchPage = { [weak store] in store?.selectedPageID = $0 }
@@ -21,6 +22,7 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         store.flushPendingSave()
+        SystemActionEngine.shared.stopRecording()
         if SystemActionEngine.shared.isKeepAwakeActive {
             SystemActionEngine.shared.execute(.systemControl(action: .keepAwake))
         }

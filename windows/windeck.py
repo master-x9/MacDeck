@@ -5,6 +5,8 @@ local UI HTTP server (port 62234), system tray icon, and desktop WebView2 window
 """
 
 import os
+import uuid
+from copy import deepcopy
 import sys
 import json
 import socket
@@ -35,7 +37,8 @@ from icons import get_icon, fetch_favicon, normalize_custom_icon, ICONS
 from app_icons import get_app_icon
 from browser_tabs import read_browser_tabs
 from action_engine import ActionEngine, BROWSERS
-from page_store import PageStore, supported, BROWSER_PAGE_ID
+from home_bridge import HomeServer
+from page_store import PageStore, supported, supported_options, BROWSER_PAGE_ID, KEY_COLORS, write_json_atomically
 from integrations import OBS, OBS_ID, CALL_ID, discord_call, monitor
 from network import NetworkManager, PORT as WS_PORT
 
@@ -68,7 +71,24 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         if parsed.path == "/api/state":
-            self._send_json(self.server.get_state())
+            preview = self.headers.get("X-WinDeck-Preview")
+            if preview in ("2", "3", "4"):
+                ctx = self.server.ctx
+                net = ctx.network
+                now = ctx.loop.time()
+                refresh = now - net.dashboard_seen >= 6 or net.dashboard_rows != int(preview)
+                net.dashboard_rows = int(preview)
+                net.dashboard_seen = now
+                if refresh:
+                    ctx.loop.call_soon_threadsafe(net.home_refresh.set)
+            etag = self.server.state_etag()
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.end_headers()
+            else:
+                self._send_json(self.server.get_state(self.headers.get("X-WinDeck-Library"),
+                                                     self.headers.get("X-WinDeck-Layout")), etag)
         else:
             super().do_GET()
 
@@ -81,22 +101,27 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 8 * 1024 * 1024:
+            limit = (64 if parsed.path == "/api/import_profile" else 8) * 1024 * 1024
+            if parsed.path in ("/api/preview_plugin", "/api/install_plugin"):
+                limit = 65_536
+            if not 0 < length <= limit:
                 self.send_error(413)
                 return
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Expected an object")
-        except ValueError:
+        except (ValueError, RecursionError):
             self._send_json({"success": False, "error": "Invalid request."})
             return
 
-        response = self.server.handle_api(parsed.path, body)
+        response = self.server.handle_api(parsed.path, body, self.headers.get("X-WinDeck-Library"))
         self._send_json(response)
 
-    def _send_json(self, data):
+    def _send_json(self, data, etag=None):
         payload = json.dumps(data).encode("utf-8")
         self.send_response(200)
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
@@ -109,24 +134,42 @@ class WinDeckHttpServer(HTTPServer):
         super().__init__(server_address, WinDeckApiHandler)
         self.ctx = app_context
 
-    def get_state(self):
+    def state_etag(self):
+        # Avoid rebuilding and transferring app icons while the dashboard is idle.
         ctx = self.ctx
-        controls = []
-        for act in SystemControlAction:
-            if act.value.startswith("kbBrightness") and not ctx.action_engine.keyboard_backlight.state["supported"]:
-                continue
-            controls.append({
-                "name": act.display_name,
-                "action": act.value,
-                "badge": act.badge,
-                "type": "systemControl",
-                "iconData": get_icon(act.value),
-            })
+        store, net = ctx.page_store, ctx.network
+        signature = (ctx.library_id, net.live_revision, store.revision, store.selected_page_id, store.grid_rows, store.save_error,
+                     net.status, net.connected_client_id, net.connected_device_name,
+                     net.available_phones, net.pairing, tuple(net.workflows), net.action_error,
+                     [(d["clientID"], d["deviceName"]) for d in store.trusted_devices.devices],
+                     ctx.obs.status, ctx.action_engine.keyboard_backlight.state.copy(),
+                     ctx.action_engine.is_keep_awake_active, ctx.launch_at_login, ctx.app_version)
+        if signature != getattr(self, "_last_signature", None):
+            self._last_signature = signature
+            self._etag = f'"{uuid.uuid4().hex}"'
+        return self._etag
 
-        installed_apps = [dict(app, type="app") for app in ctx.installed_apps]
-
-        return {
-            "pages": [dict(p.to_dict(), readOnly=p.pageNumber <= 0) for p in ctx.page_store.all_pages],
+    def get_state(self, library_version=None, layout_version=None):
+        ctx = self.ctx
+        lighting = ctx.action_engine.keyboard_backlight.state
+        version = f"{ctx.library_id}-{int(lighting['supported'])}"
+        store, net = ctx.page_store, ctx.network
+        layout = f"{version}-{store.revision}"
+        selected = store.user_page(store.selected_page_id) or store.active_page
+        faces = {}
+        if selected:
+            for key in filter(None, selected.tiles):
+                face = net.display(key)
+                if net.is_active(key):
+                    face = dict(face, isActive=True)
+                if face:
+                    faces[key.id] = face
+        state = {
+            "layoutVersion": layout,
+            "keyStates": faces,
+            "actionError": ctx.network.action_error,
+            "homeAddress": ctx.network.home_server.address if ctx.network.home_server else "",
+            "saveError": ctx.page_store.save_error,
             "gridRows": ctx.page_store.grid_rows,
             "appVersion": getattr(ctx, "app_version", None),
             "showOBS": ctx.page_store.show_obs,
@@ -147,15 +190,115 @@ class WinDeckHttpServer(HTTPServer):
             "computerName": ctx.network.computer_name,
             "showRunningApps": ctx.page_store.show_running_apps_page,
             "showBrowserControl": ctx.page_store.show_browser_control_page,
-            "controlsLibrary": controls,
-            "installedApps": installed_apps,
-            "websitesLibrary": ctx.websites,
-            "keyboardBacklight": ctx.action_engine.keyboard_backlight.state,
+            "keyboardBacklight": lighting,
+            "libraryVersion": version,
         }
+        if layout_version != layout or library_version != version:
+            state["pages"] = [dict(page.to_dict(), readOnly=page.pageNumber <= 0) for page in store.all_pages]
+        if library_version != version:
+            state["controlsLibrary"] = [
+                dict(name=act.display_name, action=act.value, badge=act.badge,
+                     type="systemControl", iconData=get_icon(act.value))
+                for act in SystemControlAction
+                if lighting["supported"] or not act.value.startswith("kbBrightness")
+            ]
+            from icons import TOOL_ICONS
+            state["toolIcons"] = {key: get_icon(key) for key in TOOL_ICONS}
+            state["installedApps"] = [dict(app, type="app") for app in ctx.installed_apps]
+            state["websitesLibrary"] = ctx.websites
+        return state
 
-    def handle_api(self, path: str, body: dict) -> dict:
+    def handle_api(self, path: str, body: dict, library_version=None) -> dict:
         ctx = self.ctx
         ps = ctx.page_store
+
+        if path in ("/api/marketplace", "/api/preview_plugin", "/api/install_plugin"):
+            from plugin_sdk import catalog, plugin_page
+            try:
+                if path == "/api/marketplace":
+                    return {"success": True, "packs": catalog()}
+                plugin = plugin_page(body)
+            except (ValueError, TypeError, OSError):
+                return {"success": False, "error": "Invalid version 1 MacDeck plugin."}
+            if path == "/api/preview_plugin":
+                return {"success": True}
+            if len(ps.pages) >= 256:
+                return {"success": False, "error": "This deck already has 256 pages."}
+            for item in plugin.tiles:
+                if item:
+                    item.iconData = get_icon(item.tileType.icon_name)
+            plugin.pageNumber = len(ps.pages) + 1
+            try:
+                ps.append_pages([plugin])
+            except (ValueError, OSError):
+                return {"success": False, "error": "Could not save the new page."}
+            ctx.network.switch_to_page(plugin.id)
+            return {"success": True, "state": self.get_state(library_version)}
+
+        if path == "/api/home":
+            if sys.platform != "win32":
+                return {"success": False, "error": "Credential Manager requires Windows."}
+            try:
+                if body.get("remove") is True:
+                    HomeServer.remove()
+                    server = None
+                else:
+                    server = HomeServer(body.get("address"), body.get("token"))
+                    server.save()
+            except Exception:
+                return {"success": False, "error": "Check the server URL, token and Credential Manager."}
+            ctx.network.home_server = server
+            ctx.network.home = {}
+            ctx.network.live_revision += 1
+            ctx.loop.call_soon_threadsafe(ctx.network.home_refresh.set)
+            return {"success": True, "state": self.get_state(library_version)}
+
+        if path == "/api/local_task":
+            import local_tasks
+            action = body.get("action")
+            if not isinstance(action, dict) or not supported(TileType("tool", action=action)) or action["kind"] != "developer":
+                return {"success": False}
+            return {"success": True, "task": local_tasks.load(ps.storage_dir, action)}
+
+        if path == "/api/mixer_apps":
+            from deck_tools import mixer_apps
+            try:
+                return {"success": True, "apps": mixer_apps()}
+            except Exception:
+                return {"success": False, "error": "Could not read audio sessions. Enter an executable name."}
+
+        if path == "/api/capture_workspace":
+            from window_layout import capture
+            try:
+                return {"success": True, "windows": capture()}
+            except Exception:
+                return {"success": False, "error": "Open some windows on an unlocked Windows desktop first."}
+        if path == "/api/export_profile":
+            profile = ps.profile()
+            if len(json.dumps(profile)) > 64 * 1024 * 1024:
+                return {"success": False, "error": "Reduce artwork to fit a 64 MB profile."}
+            if not ctx.window:
+                return {"success": True, "profile": profile}
+            try:
+                import webview
+                mode = webview.FileDialog.SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+                result = ctx.window.create_file_dialog(mode, save_filename="WinDeck Profile.json",
+                                                       file_types=("WinDeck profile (*.json)",))
+                if result:
+                    destination = result if isinstance(result, str) else result[0]
+                    write_json_atomically(destination, profile)
+                return {"success": True}
+            except Exception:
+                return {"success": False, "error": "Could not save the profile."}
+        if path == "/api/import_profile":
+            try:
+                ps.import_profile(body)
+            except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
+                return {"success": False, "error": "Invalid WinDeck profile. Check its pages, keys and links."}
+            except OSError:
+                return {"success": False, "error": "Could not write the deck backup or the new pages."}
+            ctx.network.switch_to_page(ps.selected_page_id)
+            return {"success": True, "state": self.get_state(library_version)}
 
         if path == "/api/check_updates":
             if sys.platform != "win32" or not getattr(sys, "frozen", False):
@@ -165,73 +308,139 @@ class WinDeckHttpServer(HTTPServer):
         if path == "/api/support":
             return {"success": webbrowser.open("https://razorpay.com/payment-button/pl_U4vUQoRiH5pQbQ/view")}
         if path == "/api/sync":
-            ps.notify_changes()
-            if ctx.network.status == "connected":
-                ctx.network.switch_to_page(ps.selected_page_id)
+            if ctx.network.status != "connected":
+                return {"success": False, "error": "Connect a phone first."}
+            ctx.network.broadcast_page_update(force=True)
+            ctx.network.switch_to_page(ps.selected_page_id)
             return {"success": True}
 
+        page_id, slot = body.get("pageId"), body.get("slotIndex")
+        page = ps.user_page(page_id)
+        slot_actions = ("/api/set_tile", "/api/edit_tile", "/api/clear_tile",
+                        "/api/copy_tile", "/api/create_folder")
+        if path in slot_actions:
+            if not page or type(slot) is not int or not 0 <= slot < len(page.tiles):
+                return {"success": False, "error": "Choose a key on an editable page."}
+            current_id = page.tiles[slot].id if page.tiles[slot] else None
+            if "expectedTileId" in body and current_id != body["expectedTileId"]:
+                return {"success": False, "error": "This key changed. Select it again."}
+            if body.get("keyColor") not in KEY_COLORS:
+                return {"success": False, "error": "Invalid key color."}
+            if body.get("customLabel") is not None and not isinstance(body["customLabel"], str):
+                return {"success": False, "error": "Enter a text label."}
+        if path in ("/api/set_tile", "/api/edit_tile") and "localTask" in body:
+            import local_tasks
+            try:
+                action = local_tasks.store(ps.storage_dir, body["localTask"])
+            except (ValueError, OSError):
+                return {"success": False, "error": "Choose a local file, or an .exe and a valid working folder."}
+            if path == "/api/set_tile":
+                body["tileType"] = {"type": "tool", "action": action}
+            else:
+                body["tool"] = action
+        name = body.get("name", "New Page" if path == "/api/add_page" else "")
+        if path in ("/api/add_page", "/api/rename_page", "/api/create_folder"):
+            if not isinstance(name, str) or not name.strip():
+                return {"success": False, "error": "Enter a page name."}
+
         if path == "/api/select_page":
-            if not any(p.id == body.get("pageId") for p in ps.all_pages):
+            if not any(p.id == page_id for p in ps.all_pages):
                 return {"success": False, "error": "Page unavailable"}
-            ps.selected_page_id = body.get("pageId")
-            ps.notify_changes()
-            if ctx.network.status == "connected" and ps.selected_page_id:
-                ctx.network.switch_to_page(ps.selected_page_id)
+            ps.selected_page_id = page_id
+            ps.save(settings_only=True)
+            ctx.network.switch_to_page(page_id)
 
         elif path == "/api/add_page":
-            name = body.get("name", "New Page")
             ps.add_page(name)
+            ctx.network.switch_to_page(ps.selected_page_id)
+
+        elif path == "/api/create_folder":
+            if page.tiles[slot]:
+                return {"success": False, "error": "Choose an empty key for the folder."}
+            ps.add_page(name, parent=page, slot=slot)
+            ctx.network.switch_to_page(ps.selected_page_id)
+
+        elif path == "/api/duplicate_page" and page:
+            ps.add_page(page.name + " Copy", duplicate=page)
+            ctx.network.switch_to_page(ps.selected_page_id)
 
         elif path == "/api/delete_page":
-            page_id = body.get("pageId")
-            ps.delete_page(page_id)
+            if not ps.delete_page(page_id):
+                return {"success": False, "error": "Keep at least one editable page."}
+            ctx.network.switch_to_page(ps.selected_page_id)
 
-        elif path == "/api/rename_page":
-            page_id = body.get("pageId")
-            name = body.get("name")
+        elif path == "/api/rename_page" and page:
             ps.rename_page(page_id, name)
 
-        elif path == "/api/set_tile":
-            page_id = body.get("pageId")
-            slot_index = body.get("slotIndex")
-            tile_type_data = body.get("tileType", {})
-            custom_label = body.get("customLabel")
+        elif path == "/api/copy_tile":
+            src = ps.user_page(body.get("sourcePageId"))
+            index = body.get("sourceSlotIndex")
+            if (not src or type(index) is not int or not 0 <= index < len(src.tiles) or not src.tiles[index]
+                    or src.tiles[index].id != body.get("sourceTileId")):
+                return {"success": False, "error": "The copied key has changed."}
+            copy = deepcopy(src.tiles[index])
+            copy.id = str(uuid.uuid4()).upper()
+            if not ps.set_tile(page_id, slot, copy):
+                return {"success": False, "error": "Choose another destination."}
 
-            tt = TileType.from_dict(tile_type_data)
-            if not supported(tt) or tt.type not in ("app", "shortcut", "website", "systemControl", "browserControl"):
-                return {"success": False, "error": "Unavailable on Windows"}
-            if (tt.action or "").startswith("kbBrightness") and not ctx.action_engine.keyboard_backlight.state["supported"]:
+        elif path == "/api/set_tile":
+            data = body.get("tileType")
+            if not isinstance(data, dict):
+                return {"success": False, "error": "Choose an action."}
+            tt = TileType.from_dict(data)
+            if not supported(tt) or tt.type == "obsControl":
+                return {"success": False, "error": "Invalid or unsupported action."}
+            if tt.type in ("website", "app"):
+                tt.name = tt.name or tt.default_label
+                if tt.type == "app":
+                    tt.bundleIdentifier = tt.bundleIdentifier or tt.name
+            if tt.icon_name.startswith("kbBrightness") and not ctx.action_engine.keyboard_backlight.state["supported"]:
                 return {"success": False, "error": ctx.action_engine.keyboard_backlight.state["message"]}
-            icon = get_icon(tt.action or tt.type)
+            icon = get_icon(tt.icon_name)
             if tt.type == "app":
                 icon = get_app_icon(tt.bundleIdentifier, tt.name or "App")
 
-            # Check if website favicon needs fetching
-            if tt.type == "website" and tt.url:
-                fav = fetch_favicon(tt.url)
-                if fav:
-                    icon = fav
-
-            tile = DeckTile(
-                slotIndex=slot_index,
-                tileType=tt,
-                customLabel=custom_label,
-                iconData=icon,
-            )
-            ps.set_tile(page_id, slot_index, tile)
+            tile = DeckTile(slot, tt, customLabel=body.get("customLabel") or None,
+                            iconData=icon, keyColor=body.get("keyColor"))
+            if not ps.set_tile(page_id, slot, tile):
+                return {"success": False, "error": "Choose an available page or key."}
+            if tt.type == "website":
+                ctx.load_website_icon(page, tile)
 
         elif path == "/api/edit_tile":
-            page = next((p for p in ps.pages if p.id == body.get("pageId")), None)
-            slot = body.get("slotIndex")
-            if page is None or type(slot) is not int or not 0 <= slot < len(page.tiles) or page.tiles[slot] is None:
-                return {"success": False, "error": "Choose a configured tile on an editable page."}
             tile = page.tiles[slot]
+            if not tile:
+                return {"success": False, "error": "Choose a configured key."}
+            if "steps" in body:
+                kind = TileType("multiAction", steps=body["steps"], alternate=body.get("alternate"))
+                if tile.tileType.type != "multiAction" or not supported(kind):
+                    return {"success": False, "error": "Check the actions and delays."}
+                tile = deepcopy(tile)
+                tile.tileType = kind
+                tile.id = str(uuid.uuid4()).upper()
+            if "tool" in body:
+                kind = TileType("tool", action=body["tool"])
+                if (tile.tileType.type != "tool" or not supported(kind)
+                        or kind.action["kind"] != tile.tileType.action["kind"]):
+                    return {"success": False, "error": "Check this action’s settings."}
+                tile = deepcopy(tile)
+                tile.tileType = kind
+                tile.id = str(uuid.uuid4()).upper()
+            if "span" in body or "bindings" in body:
+                tile = deepcopy(tile)
+                tile.span = body.get("span", tile.span)
+                bindings = body.get("bindings", tile.bindings)
+                if bindings != tile.bindings:
+                    tile.id = str(uuid.uuid4()).upper()
+                    tile.bindings = bindings
+            if not supported_options(tile):
+                return {"success": False, "error": "Check the size and gestures. Dials and sliders reserve vertical swipes."}
             icon = tile.iconData
             custom = tile.customIcon
             if "customIcon" in body:
                 if body["customIcon"] is None:
                     kind = tile.tileType
-                    icon = get_app_icon(kind.bundleIdentifier, kind.name or "App") if kind.type == "app" else (fetch_favicon(kind.url) if kind.type == "website" else None) or get_icon(kind.action or kind.type)
+                    icon = get_app_icon(kind.bundleIdentifier, kind.name or "App") if kind.type == "app" else get_icon(kind.icon_name)
                     custom = False
                 else:
                     try:
@@ -240,27 +449,51 @@ class WinDeckHttpServer(HTTPServer):
                     except ValueError as error:
                         return {"success": False, "error": str(error)}
             with ps.save_lock:
+                if "keyColor" in body:
+                    tile.keyColor = body["keyColor"]
                 if "customLabel" in body:
                     tile.customLabel = body["customLabel"] or None
                 if "customIcon" in body:
                     tile.iconData, tile.customIcon = icon, custom
+                page.tiles[slot] = tile
                 ps.notify_changes()
+            if "customIcon" in body and not custom and tile.tileType.type == "website":
+                ctx.load_website_icon(page, tile)
 
         elif path == "/api/clear_tile":
-            page_id = body.get("pageId")
-            slot_index = body.get("slotIndex")
-            ps.clear_tile(page_id, slot_index)
+            ps.clear_tile(page_id, slot)
 
-        elif path == "/api/swap_tiles":
-            page_id = body.get("pageId")
-            slot_a = body.get("slotA")
-            slot_b = body.get("slotB")
-            ps.swap_tiles(page_id, slot_a, slot_b)
+        elif path == "/api/swap_tiles" and page:
+            a, b = body.get("slotA"), body.get("slotB")
+            if not all(type(i) is int and 0 <= i < len(page.tiles) for i in (a, b)):
+                return {"success": False, "error": "Invalid key position."}
+            if "sourceTileId" in body and (not page.tiles[a] or page.tiles[a].id != body["sourceTileId"]):
+                return {"success": False, "error": "This key changed. Select it again."}
+            ps.swap_tiles(page_id, a, b)
 
-        elif path == "/api/trigger_live_slot":
-            page = next((p for p in ps.all_pages if p.id == body.get("pageId") and p.pageNumber <= 0), None)
-            if page:
-                asyncio.run_coroutine_threadsafe(ctx.network.execute_slot(page, body.get("slotIndex")), ctx.loop)
+        elif path in ("/api/trigger_live_slot", "/api/trigger_slot", "/api/set_level"):
+            key_id = body.get("tileId")
+            if path == "/api/trigger_slot" and not key_id:
+                return {"success": False, "error": "Choose a key to run."}
+            if not ctx.loop.is_running():
+                return {"success": False, "error": "The action service is starting."}
+
+            async def run_key():
+                current = next((p for p in ps.all_pages if p.id == page_id), None)
+                if not current or (path == "/api/trigger_live_slot" and current.pageNumber > 0):
+                    return False
+                if path == "/api/set_level":
+                    value = body.get("value")
+                    return type(value) is int and await ctx.network.execute_slot(current, slot, key_id, level=value)
+                return await ctx.network.execute_slot(current, slot, key_id)
+
+            future = asyncio.run_coroutine_threadsafe(run_key(), ctx.loop)
+            try:
+                if not future.result(timeout=0.4):
+                    return {"success": False, "error": "Key changed or unavailable. Check the deck."}
+            except TimeoutError:
+                pass  # Slow integrations finish on the action service and report errors via state.
+            return {"success": True}
 
         elif path == "/api/page_triggers":
             page = next((p for p in ps.pages if p.id == body.get("pageId")), None)
@@ -319,8 +552,10 @@ class WinDeckHttpServer(HTTPServer):
             if not any(p.id == ps.selected_page_id for p in ps.all_pages):
                 ps.selected_page_id = ps.pages[0].id
             ps.notify_changes()
+        else:
+            return {"success": False, "error": "Unavailable action or page."}
 
-        return {"success": True, "state": self.get_state()}
+        return {"success": True, "state": self.get_state(library_version)}
 
 
 # -----------------------------------------------------------------------------
@@ -379,6 +614,7 @@ class WinDeckApp:
         self.existing_installation = os.path.isfile(os.path.join(self.page_store.storage_dir, "host_id.txt"))
         self.network = NetworkManager(page_store=self.page_store, action_engine=self.action_engine)
         self.launch_at_login = launch_setting()
+        self.library_id = uuid.uuid4().hex
         self.installed_apps = self.action_engine.discover_installed_apps()
         self.websites = [dict(name=name, url=url, type="website", iconData=get_icon("website")) for name, url in
                          [("Google", "https://google.com"), ("YouTube", "https://youtube.com"),
@@ -386,6 +622,7 @@ class WinDeckApp:
                           ("Reddit", "https://reddit.com")]]
         self.obs = OBS(self.page_store.obs_port, read_obs_password())
         self.network.obs = self.obs
+        self.network.home_server = HomeServer.load()
         self.loop = asyncio.new_event_loop()
         self.quit = threading.Event()
         self.update_requested = threading.Event()
@@ -394,18 +631,33 @@ class WinDeckApp:
         self.http_server = None
         self.tray_icon = None
 
+    def load_website_icon(self, page, tile):
+        def load():
+            icon = fetch_favicon(tile.tileType.url)
+            if not icon:
+                return
+            with self.page_store.save_lock:
+                if (self.page_store.user_page(page.id) is page and page.tiles[tile.slotIndex] is tile
+                        and not tile.customIcon and icon != tile.iconData):
+                    tile.iconData = icon
+                    self.page_store.notify_changes()
+
+        self.loop.call_soon_threadsafe(self.loop.run_in_executor, None, load)
+
     def refresh_artwork(self):
         for app in self.installed_apps:
             app["iconData"] = get_app_icon(app["path"], app["name"])
         for website in self.websites:
             website["iconData"] = fetch_favicon(website["url"]) or get_icon("website")
+        self.library_id = uuid.uuid4().hex
+        changed = False
         # Repair artwork in existing decks as well as newly assigned tiles.
         for page in list(self.page_store.pages):
             for tile in list(page.tiles):
                 if not tile or tile.customIcon:
                     continue
                 kind = tile.tileType
-                default = get_icon(kind.action or kind.type)
+                default = get_icon(kind.icon_name)
                 previous = tile.iconData
                 if previous and previous != default:
                     continue
@@ -416,9 +668,10 @@ class WinDeckApp:
                 else:
                     icon = default
                 with self.page_store.save_lock:
-                    if not tile.customIcon and tile.iconData == previous:
+                    if not tile.customIcon and tile.iconData == previous and icon != previous:
                         tile.iconData = icon
-        self.page_store.notify_changes()
+                        changed = True
+        self.page_store.notify_changes(save=changed)
 
     def start_http_server(self):
         try:
@@ -473,6 +726,8 @@ class WinDeckApp:
         store = self.page_store
         tasks = [asyncio.create_task(monitor(store, OBS_ID, self.obs.page, lambda: store.show_obs)),
                  asyncio.create_task(monitor(store, CALL_ID, discord_call, lambda: store.show_discord)),
+                 asyncio.create_task(self.network.monitor_keys()),
+                 asyncio.create_task(self.network.monitor_home()),
                  asyncio.create_task(self.refresh_windows())]
         try:
             while not self.quit.is_set():
@@ -492,20 +747,22 @@ class WinDeckApp:
             if time.monotonic() - last_keyboard_check >= 30:
                 await self.action_engine.keyboard_backlight.refresh()
                 last_keyboard_check = time.monotonic()
+            self.action_engine.remember_foreground()
             self.page_store.refresh_running_apps()
             foreground = self.action_engine.foreground_executable()
             if foreground in BROWSERS and self.page_store.show_browser_control_page:
                 tabs = await asyncio.to_thread(read_browser_tabs)
                 if tabs != self.page_store.browser_tabs:
                     self.page_store.browser_tabs = tabs
-                    self.page_store.notify_changes()
+                    if self.page_store.browser_active:
+                        self.page_store.notify_changes(save=False)
             self.page_store.set_browser_active(foreground in BROWSERS)
             target = None
             discord = self.page_store.live_pages.get(CALL_ID) if self.page_store.show_discord else None
             has_call = discord is not None and discord.name != "Discord"
             if discord and (foreground == "discord.exe" or (has_call and not had_call)):
                 target = CALL_ID
-            elif foreground in ("obs64.exe", "obs32.exe") and OBS_ID in self.page_store.live_pages:
+            elif self.page_store.show_obs and foreground in ("obs64.exe", "obs32.exe") and OBS_ID in self.page_store.live_pages:
                 target = OBS_ID
             elif self.page_store.show_browser_control_page and foreground in BROWSERS:
                 target = BROWSER_PAGE_ID

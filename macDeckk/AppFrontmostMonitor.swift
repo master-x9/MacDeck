@@ -19,6 +19,13 @@ final class AppFrontmostMonitor: ObservableObject {
 
     /// Bundle ID of the current frontmost app, if any.
     @Published private(set) var frontmostBundleID: String?
+    private(set) var previousApp: NSRunningApplication?
+
+    var targetApp: NSRunningApplication? {
+        let current = NSWorkspace.shared.frontmostApplication
+        let app = current?.processIdentifier == getpid() ? previousApp : current
+        return app?.isTerminated == false ? app : nil
+    }
 
     /// Bundle IDs of every currently-running app (regular + background),
     /// refreshed on launch/terminate. Used for "is OBS even open" checks
@@ -26,7 +33,9 @@ final class AppFrontmostMonitor: ObservableObject {
     @Published private(set) var runningBundleIDs: Set<String> = []
 
     private init() {
-        frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let app = NSWorkspace.shared.frontmostApplication
+        frontmostBundleID = app?.bundleIdentifier
+        if app?.processIdentifier != getpid() { previousApp = app }
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
 
         let nc = NSWorkspace.shared.notificationCenter
@@ -46,6 +55,9 @@ final class AppFrontmostMonitor: ObservableObject {
     @objc nonisolated private func appActivated(_ note: Notification) {
         let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
         Task { @MainActor in
+            if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() {
+                self.previousApp = app
+            }
             self.frontmostBundleID = bundleID
         }
     }

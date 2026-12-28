@@ -29,7 +29,7 @@ struct SidebarBottomSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header
-            Text("STREAM & SECURITY")
+            Text("Host settings")
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(Color.secondary.opacity(0.8))
                 .tracking(0.6)
@@ -216,7 +216,7 @@ struct SidebarBottomSection: View {
 
             // Footer Developer Credits
             HStack(spacing: 4) {
-                Text("Crafted for macOS by")
+                Text("Built by")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                 Button {

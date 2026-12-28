@@ -20,3 +20,5 @@ test_*.swift
 *.jks
 *.keystore
 keystore.properties
+/windows/.windeck_data/
+__pycache__/

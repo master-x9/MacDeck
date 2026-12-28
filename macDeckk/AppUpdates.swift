@@ -39,17 +39,18 @@ final class AppUpdates {
                              userDriver: UpdatePrompt(hostBundle: .main, delegate: nil), delegate: nil)
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
     static let releaseNotes = """
-    • Choose a phone from Devices and pair it using an encrypted connection.
-    • Custom icons survive a restart, and sidebar previews show two rows.
-    • Start at Login keeps the connection, running apps and browser tiles live with the editor closed.
-    • OBS and Discord are labeled Beta. Support opens the donation page.
+    • Open Edit → Tools to add an app mixer, soundboard, text snippet or live reading.
+    • Choose Multi Action and enable Alternate on success to switch between two sets of steps.
+    • Click a key to change its size and assign phone gestures. Choose Run to try it on your Mac.
+    • Install an editable page from Marketplace. Use the menu beside Pages to back up or import your deck.
 
-    Update the Android app before pairing again.
+    Pair in Devices to use dials and the trackpad on Android.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"
+    private static let notesRevision = version + "-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
     private var startupError: Error?
     var shouldShowReleaseNotes: Bool {
-        UserDefaults.standard.string(forKey: versionKey) != Self.version
+        UserDefaults.standard.string(forKey: versionKey) != Self.notesRevision
     }
 
     private init() {
@@ -61,7 +62,7 @@ final class AppUpdates {
     }
 
     func markReleaseNotesSeen() {
-        UserDefaults.standard.set(Self.version, forKey: versionKey)
+        UserDefaults.standard.set(Self.notesRevision, forKey: versionKey)
     }
 
     func start() {

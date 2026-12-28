@@ -15,7 +15,7 @@ extension NSImage {
     /// This is the conversion step between `NSWorkspace.shared.icon(forFile:)`
     /// (which returns `NSImage`) and `DeckTile.iconData` (which is `Data?`).
     /// Doing the render once at assignment time avoids image work on every sync.
-    func pngData(size: CGSize = CGSize(width: 128, height: 128)) -> Data? {
+    nonisolated func pngData(size: CGSize = CGSize(width: 128, height: 128)) -> Data? {
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int(size.width),

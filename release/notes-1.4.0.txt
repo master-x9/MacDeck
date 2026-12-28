@@ -1,0 +1,7 @@
+Use Edit → Tools to add a volume dial, an app mixer, a soundboard, text snippets, a trackpad or live system readings. Choose Alternate on success to make one key switch between two actions.
+
+Assign gestures, resize keys and save window layouts. Back up your pages with Export Profile. The Marketplace includes six editable packs. Spotify, Home Assistant and local programs can be configured on the desktop.
+
+Pair the updated Android companion to use live keys, gestures and the trackpad. Live readings pause when the phone goes into the background. Older phones keep their existing controls.
+
+Back up your deck before upgrading. Older hosts cannot edit the new key types.

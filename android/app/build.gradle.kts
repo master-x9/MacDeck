@@ -31,13 +31,14 @@ val bundleProjectLicense by tasks.registering(BundleProjectLicense::class) {
 android {
     namespace = "com.example.macdeck"
     compileSdk = 35
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.example.macdeck"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -56,8 +57,15 @@ android {
         release {
             signingConfig = signingConfigs.findByName("release")
             optimization {
-                enable = false
+                enable = true
             }
+        }
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            signingConfig = null
+            matchingFallbacks += "release"
         }
     }
     compileOptions {
@@ -79,6 +87,8 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    implementation("androidx.fragment:fragment:1.6.2")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

@@ -46,7 +46,7 @@ try {
     if ($LASTEXITCODE) { throw 'WinDeck tests failed' }
     python -c "from winrt.windows.devices.lights import LampArray; from winrt.windows.devices.enumeration import DeviceInformation; from winrt.windows.ui import Color; print('Windows lighting API available')"
     if ($LASTEXITCODE) { throw 'Windows lighting dependencies missing' }
-    python -m PyInstaller --noconfirm --onedir --windowed --collect-submodules winrt --collect-all pywinauto --collect-all velopack --hidden-import websockets.asyncio.server --icon windeck.ico --add-data 'ui;ui' --add-data '../LICENSE;.' --add-data "$bundledNotes;release-notes" --name WinDeck windeck.py
+    python -m PyInstaller --noconfirm --onedir --windowed --collect-submodules winrt --collect-all pywinauto --collect-submodules pycaw --collect-all velopack --hidden-import websockets.asyncio.server --icon windeck.ico --add-data 'ui;ui' --add-data '../macDeckk/DeckCatalog.json;.' --add-data '../LICENSE;.' --add-data "$bundledNotes;release-notes" --name WinDeck windeck.py
     if ($LASTEXITCODE) { throw 'WinDeck build failed' }
     $output = '../release/out/windows'
     vpk pack --runtime win-x64 --channel win --packId WinDeck --packVersion $Version --packDir dist/WinDeck --mainExe WinDeck.exe --releaseNotes $notesPath --outputDir $output @signing

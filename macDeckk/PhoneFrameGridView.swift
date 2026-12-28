@@ -1,611 +1,462 @@
-//
-//  PhoneFrameGridView.swift
-//  MacDeck (macOS Host)
-//
-//  A precision hardware deck / phone screen preview containing the live 2×5 grid.
-//  Provides tactile keycaps, instant drag-and-drop feedback, live drop targeting,
-//  subtle wobble edit physics, and inspector popovers.
-//
-
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+extension DragTilePayload {
+    var itemProvider: NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .data, visibility: .ownProcess) { complete in
+            do { complete(try JSONEncoder().encode(self), nil) }
+            catch { complete(nil, error) }
+            return nil
+        }
+        return provider
+    }
+}
+
 enum TileImageCache {
-    private static let cache = NSCache<NSData, NSImage>()
+    private static let cache: NSCache<NSData, NSImage> = {
+        let cache = NSCache<NSData, NSImage>()
+        cache.countLimit = 160
+        return cache
+    }()
 
     static func image(for data: Data) -> NSImage? {
-        let nsData = data as NSData
-        if let cached = cache.object(forKey: nsData) {
-            return cached
-        }
-        if let img = NSImage(data: data) {
-            cache.setObject(img, forKey: nsData)
-            return img
-        }
-        return nil
+        let key = data as NSData
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = NSImage(data: data) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
     }
+}
+
+private let keyColors: [String: Color] = [
+    "blue": .blue, "teal": .teal, "violet": .purple, "amber": .orange, "red": .red
+]
+private let selectionRing = Color(red: 0.39, green: 0.66, blue: 1)
+
+struct KeyEditorRequest: Identifiable {
+    let id = UUID()
+    let slot: Int
+    let kind: DeckTool.Kind?
 }
 
 struct PhoneFrameGridView: View {
     @EnvironmentObject var store: PageStore
     @EnvironmentObject var network: DeckNetworkManager
-
     @Binding var selectedSlot: Int?
-    @Binding var showingLibrary: Bool
+    let runMode: Bool
 
-    @State private var editingTileSlot: Int? = nil
-    @State private var showingTilePopover = false
-    @State private var isEditModeActive = false
-    @State private var tilesBackup: [Int: DeckTile]? = nil
+    @State private var inspecting: Int?
+    @Binding var editor: KeyEditorRequest?
+    @State private var options: DeckTile?
+    @State private var folderSlot: Int?
+    @State private var folderName = ""
+    @State private var copiedKey: DeckTile?
 
-    private let columns = [
-        GridItem(.fixed(88), spacing: 14),
-        GridItem(.fixed(88), spacing: 14),
-        GridItem(.fixed(88), spacing: 14),
-        GridItem(.fixed(88), spacing: 14),
-        GridItem(.fixed(88), spacing: 14)
-    ]
+    var body: some View {
+        if let page = store.activePage {
+            let editable = !runMode && store.activePageIndex != nil
+            let rows = store.gridRows
+            let target = selectedSlot ?? page.firstOpenSlot(rows: rows)
+            VStack(spacing: 10) {
+                GeometryReader { geometry in
+                    let gap = rows == 4 ? 9.0 : 12.0
+                    let width = (geometry.size.width - 40 - 4 * gap) / 5
+                    let height = (geometry.size.height - 32 - CGFloat(rows - 1) * gap) / CGFloat(rows)
+                    let size = max(40, min(runMode ? 146 : 102, width, height).rounded(.down))
+                    ZStack(alignment: .topLeading) {
+                        ForEach(page.cells(rows: rows)) { cell in
+                            gridKey(page: page, slot: cell.id, size: size, editable: editable, target: target,
+                                    width: size + CGFloat(cell.width - 1) * (size + gap),
+                                    height: size + CGFloat(cell.height - 1) * (size + gap))
+                                .offset(x: CGFloat(cell.id % 5) * (size + gap), y: CGFloat(cell.id / 5) * (size + gap))
+                        }
+                    }
+                    .frame(width: size * 5 + 4 * gap, height: CGFloat(rows) * (size + gap) - gap, alignment: .topLeading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(Color(white: 0.043))
+                            .strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.32), radius: 12, y: 7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
 
-    private var statusColor: Color {
-        switch network.status {
-        case .disconnected: return .red
-        case .waiting: return .orange
-        case .connected: return .green
+                HStack {
+                    Picker("Preview", selection: $store.gridRows) {
+                        ForEach(2...4, id: \.self) { Text("5 × \($0)").tag($0) }
+                    }
+                    .labelsHidden().frame(width: 90)
+                    .help("Preview size. Set the phone layout in Android Settings.")
+                    Spacer()
+                    pageControls(page: page)
+                    Spacer()
+                    if editable {
+                        Menu {
+                            if let target { keyMenu(slot: target, page: page) }
+                        } label: {
+                            Label(target.map { "Key \($0 + 1)" } ?? "Grid full", systemImage: "plus")
+                        }
+                        .disabled(target == nil)
+                        .frame(width: 106)
+                        .help("Make a folder, link to another page, or build a Multi Action.")
+                    } else {
+                        Label("Run", systemImage: "play.fill").foregroundStyle(.mint).frame(width: 90)
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: 570)
+            }
+            .padding(.horizontal, 18)
+            .onChange(of: store.selectedPageID) { _, _ in clearSelection() }
+            .onChange(of: rows) { _, _ in clearSelection() }
+            .onAppear { network.previewing = runMode }
+            .onDisappear { network.previewing = false }
+            .onChange(of: runMode) { _, _ in clearSelection(); network.previewing = runMode }
+            .sheet(item: $options) { KeyOptions(pageID: page.id, key: $0) }
+            .sheet(item: $editor) { request in
+                if let kind = request.kind {
+                    ToolEditor(page: page, slot: request.slot, kind: kind) { selectedSlot = nil }
+                } else {
+                    MultiActionEditor(page: page, slot: request.slot) { selectedSlot = nil }
+                }
+            }
+            .alert("Create Folder", isPresented: Binding(get: { folderSlot != nil }, set: { if !$0 { folderSlot = nil } }),
+                   presenting: folderSlot) { slot in
+                TextField("Folder name", text: $folderName)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") {
+                    if store.selectedPageID == page.id {
+                        store.createFolder(at: slot, name: folderName.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }.disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: { _ in
+                Text("This adds a linked page with a Back key.")
+            }
         }
     }
 
-    var body: some View {
-        ZStack {
-            // 1. Precision Anodized Aluminum Outer Bezel & Chassis
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(white: 0.16),
-                            Color(white: 0.09),
-                            Color(white: 0.05)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    // Precision chamfered metallic edge highlight
-                    RoundedRectangle(cornerRadius: 32, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.25),
-                                    Color.white.opacity(0.08),
-                                    Color.black.opacity(0.6)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.2
-                        )
-                )
-                .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
-
-            // 2. Inner Edge-to-Edge OLED Glass Screen Area
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(white: 0.04))
-                .padding(4)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .stroke(Color.black.opacity(0.8), lineWidth: 1)
-                        .padding(4)
-                )
-
-            // 3. Screen Elements (Dynamic Island, Home Bar, Live Grid)
-            ZStack {
-                // A. Left Side: Dynamic Island Accent
-                HStack {
-                    Capsule()
-                        .fill(Color.black)
-                        .frame(width: 14, height: 56)
-                        .overlay(
-                            Circle()
-                                .fill(Color.blue.opacity(0.2))
-                                .frame(width: 6, height: 6)
-                                .padding(.top, 8),
-                            alignment: .top
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(0.06), lineWidth: 0.8)
-                        )
-                        .padding(.leading, 12)
-                    Spacer()
+    private func gridKey(page: DeckPage, slot: Int, size: CGFloat, editable: Bool, target: Int?,
+                         width: CGFloat, height: CGFloat) -> some View {
+        let tile = page.key(at: slot, matching: nil)
+        return DeckKeyView(
+            tile: editable ? tile : tile.map(network.display), slot: slot, size: min(size * 1.65, width, height),
+            width: width, height: height, editable: editable,
+            setLevel: { value in
+                if let tile { network.setLevel(value, pageID: page.id, slot: slot, tileID: tile.id) }
+            },
+            selected: editable && target == slot,
+            active: tile.map(network.isActive) ?? false,
+            press: {
+                if let tile, !editable {
+                    network.trigger(pageID: page.id, slot: slot, tileID: tile.id)
+                } else if tile != nil {
+                    inspecting = slot
+                } else {
+                    selectedSlot = selectedSlot == slot ? nil : slot
                 }
-
-                // B. Right Side: Home Indicator Bar
-                HStack {
-                    Spacer()
-                    Capsule()
-                        .fill(Color.white.opacity(0.25))
-                        .frame(width: 4, height: 96)
-                        .padding(.trailing, 12)
-                }
-
-                // C. Main 2×5 Grid Viewport
-                ZStack {
-                    if let activePage = store.activePage {
-                        let isLivePage = store.activePageIndex == nil
-                        let tileCount = store.isRunningAppsSelected ? activePage.tiles.count : store.gridRows * 5
-
-                        ScrollView(.vertical, showsIndicators: false) {
-                            LazyVGrid(columns: columns, spacing: 14) {
-                                ForEach(0..<tileCount, id: \.self) { index in
-                                    DeckSlotView(
-                                        index: index,
-                                        tile: index < activePage.tiles.count ? activePage.tiles[index] : nil,
-                                        isSelected: selectedSlot == index,
-                                        isEditModeActive: isEditModeActive,
-                                        isRunningApps: isLivePage,
-                                        onSelectSlot: {
-                                            withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                                                selectedSlot = index
-                                                showingLibrary = true
-                                            }
-                                        },
-                                        onTileTapped: { tile in
-                                            if isLivePage {
-                                                SystemActionEngine.shared.execute(tile.tileType)
-                                            } else if !isEditModeActive {
-                                                editingTileSlot = index
-                                                showingTilePopover = true
-                                            }
-                                        },
-                                        onRemove: {
-                                            withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                                                store.removeTile(atSlot: index) {
-                                                    network.broadcastPageUpdate()
-                                                }
-                                            }
-                                        },
-                                        onDropPayload: { payload in
-                                            handleDropPayload(payload, into: index)
-                                        }
-                                    )
-                                }
-                            }
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 32)
+            },
+            drop: { payload in
+                guard store.selectedPageID == page.id,
+                      store.activePage?.tiles[slot]?.id == tile?.id else { return }
+                handleDropPayload(payload, into: slot)
+                selectedSlot = nil
+            }
+        )
+        .contextMenu {
+            if editable { keyMenu(slot: slot, page: page) }
+            else if let tile {
+                ForEach(KeyInput.gestures, id: \.self) { kind in
+                    if let step = tile.bindings?[kind] {
+                        Button(KeyInput.title(kind) + " · " + step.label) {
+                            network.input(KeyInput(kind: kind), pageID: page.id, slot: slot, tileID: tile.id)
                         }
-                    } else {
-                        VStack(spacing: 8) {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.system(size: 28))
-                                .foregroundStyle(.secondary)
-                            Text("No Active Page")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    // Bottom Overlay: Status Light & Page Switcher Dots
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 8) {
-                            // Left Status Light
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(statusColor)
-                                    .frame(width: 7, height: 7)
-                                    .shadow(color: statusColor.opacity(0.8), radius: 3)
-
-                                Text({ if case .connected = network.status { return "Live" } else { return "Deck" } }())
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.leading, 32)
-
-                            Spacer()
-
-                            // Center Page Pills
-                            HStack(spacing: 6) {
-                                ForEach(store.pages) { page in
-                                    if page.id == store.selectedPageID {
-                                        Capsule()
-                                            .fill(Color.white)
-                                            .frame(width: 16, height: 4)
-                                            .shadow(color: Color.white.opacity(0.6), radius: 3)
-                                    } else {
-                                        Circle()
-                                            .fill(Color.white.opacity(0.25))
-                                            .frame(width: 4, height: 4)
-                                            .onTapGesture {
-                                                if !isEditModeActive {
-                                                    withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                                                        store.selectedPageID = page.id
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-
-                            Spacer()
-
-                            // Right Spacer for symmetry
-                            Color.clear
-                                .frame(width: 60, height: 1)
-                                .padding(.trailing, 32)
-                        }
-                        .padding(.bottom, 12)
                     }
                 }
             }
         }
-        .colorScheme(.dark)
-        .frame(width: 590, height: 285 + CGFloat((store.gridRows - 2) * 102))
-        .fixedSize()
-        .popover(isPresented: $showingTilePopover, arrowEdge: .bottom) {
-            if let slot = editingTileSlot, let tile = store.activePage?.tiles[slot] {
-                TileInspectorPopover(tile: tile, slotIndex: slot)
-                    .environmentObject(store)
-                    .environmentObject(network)
-                    .frame(width: 290)
+        .popover(isPresented: Binding(get: { inspecting == slot }, set: { if !$0 { inspecting = nil } })) {
+            if let tile {
+                TileInspectorPopover(tile: tile, slotIndex: slot, editSteps: {
+                    inspecting = nil
+                    if case .tool(let tool) = tile.tileType { editor = KeyEditorRequest(slot: slot, kind: tool.kind) }
+                    else { editor = KeyEditorRequest(slot: slot, kind: nil) }
+                }, options: {
+                    inspecting = nil
+                    options = tile
+                }, replace: {
+                    inspecting = nil
+                    selectedSlot = slot
+                })
+                .frame(width: 300)
             }
         }
+    }
+
+    private func clearSelection() {
+        options = nil
+        selectedSlot = nil
+        editor = nil
+        inspecting = nil
+        folderSlot = nil
+    }
+
+    private func pageControls(page: DeckPage) -> some View {
+        let pages = store.allPages
+        let index = pages.firstIndex { $0.id == page.id } ?? 0
+        return HStack(spacing: 12) {
+            Button("Previous Page", systemImage: "chevron.left") {
+                if index > 0 { store.selectedPageID = pages[index - 1].id }
+            }.disabled(index == 0).labelStyle(.iconOnly)
+            Menu {
+                ForEach(pages) { other in
+                    Button(other.name) { store.selectedPageID = other.id }
+                }
+            } label: {
+                Text("\(page.name)  ·  \(index + 1) / \(pages.count)")
+                    .lineLimit(1).monospacedDigit()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 186)
+            Button("Next Page", systemImage: "chevron.right") {
+                if index + 1 < pages.count { store.selectedPageID = pages[index + 1].id }
+            }.disabled(index + 1 >= pages.count).labelStyle(.iconOnly)
+        }
+    }
+
+    @ViewBuilder
+    private func keyMenu(slot: Int, page: DeckPage) -> some View {
+        let key = page.tiles[slot]
+        if let key {
+            Button("Edit Key…", systemImage: "pencil") { inspecting = slot }
+            Button("Size & Gestures…", systemImage: "hand.tap") { options = key }
+            Button("Copy Key", systemImage: "doc.on.doc") { copiedKey = key }
+        } else {
+            Button("Create Folder…", systemImage: "folder.badge.plus") {
+                folderName = ""
+                folderSlot = slot
+            }
+        }
+        if let copy = copiedKey {
+            Button("Paste Key", systemImage: "doc.on.clipboard") {
+                var newKey = copy
+                newKey.id = UUID()
+                store.assignTile(newKey, toSlot: slot)
+                selectedSlot = nil
+            }.disabled(!canPaste(copy, on: page))
+        }
+        Menu("Go to Page", systemImage: "folder") {
+            ForEach(store.pages.filter { $0.id != page.id }) { other in
+                Button(other.name) {
+                    let link = TileType.pageLink(pageID: other.id, name: other.name)
+                    store.assignTile(DeckTile(slotIndex: slot, tileType: link), toSlot: slot)
+                    selectedSlot = nil
+                }
+            }
+        }.disabled(store.pages.count < 2)
+        Button("Multi Action…", systemImage: "square.stack.3d.up") { editor = KeyEditorRequest(slot: slot, kind: nil) }
+        Divider()
+        ForEach(DeckTool.Kind.allCases, id: \.self) { kind in
+            Button(kind.title + "…", systemImage: kind.symbol) { editor = KeyEditorRequest(slot: slot, kind: kind) }
+        }
+        if key != nil {
+            Divider()
+            Button("Remove Key", systemImage: "trash", role: .destructive) {
+                store.removeTile(atSlot: slot)
+                selectedSlot = nil
+            }
+        }
+    }
+
+    private func canPaste(_ key: DeckTile, on page: DeckPage) -> Bool {
+        if case .pageLink(let id, _) = key.tileType {
+            return id != page.id && store.pages.contains { $0.id == id }
+        }
+        return true
     }
 
     private func handleDropPayload(_ payload: DragTilePayload, into slot: Int) {
         switch payload.kind {
+        case .tool:
+            if let kind = payload.tool { editor = KeyEditorRequest(slot: slot, kind: kind) }
+        case .multiAction:
+            editor = KeyEditorRequest(slot: slot, kind: nil)
         case .app:
             guard let bundleID = payload.bundleID, let name = payload.appName else { return }
             let appIcon: NSImage = AppsCache.shared.apps.first(where: { $0.bundleID == bundleID })?.icon ?? {
                 let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? ""
                 return path.isEmpty ? NSImage() : NSWorkspace.shared.icon(forFile: path)
             }()
-            store.assignAppTile(bundleID: bundleID, name: name, icon: appIcon, toSlot: slot) {
-                network.broadcastPageUpdate()
-            }
+            store.assignAppTile(bundleID: bundleID, name: name, icon: appIcon, toSlot: slot)
         case .control:
             guard let action = payload.control else { return }
             let tile = DeckTile(slotIndex: slot, tileType: .systemControl(action: action))
-            store.assignTile(tile, toSlot: slot) {
-                network.broadcastPageUpdate()
-            }
+            store.assignTile(tile, toSlot: slot)
         case .website:
             guard let url = payload.url else { return }
             let name = payload.websiteName ?? url
             let cached = WebsiteIconLoader.cachedIconData(for: url)
             let tile = DeckTile(slotIndex: slot, tileType: .website(url: url, name: name), iconData: cached)
-            store.assignTile(tile, toSlot: slot) {
-                network.broadcastPageUpdate()
-            }
+            store.assignTile(tile, toSlot: slot)
         case .existingTile:
-            guard let sourceSlot = payload.sourceSlot else { return }
-            store.moveTile(from: sourceSlot, to: slot) {
-                if !isEditModeActive {
-                    network.broadcastPageUpdate()
-                }
-            }
+            guard let sourceSlot = payload.sourceSlot, let sourceID = payload.sourceID,
+                  store.activePage?.key(at: sourceSlot, matching: sourceID) != nil else { return }
+            store.moveTile(from: sourceSlot, to: slot)
         case .shortcut:
             guard let name = payload.shortcutName else { return }
             let tile = DeckTile(slotIndex: slot, tileType: .shortcut(name: name))
-            store.assignTile(tile, toSlot: slot) {
-                network.broadcastPageUpdate()
-            }
+            store.assignTile(tile, toSlot: slot)
         }
     }
 }
 
-// MARK: - Individual Deck Slot View (Keycap + Drop Target)
-
-private struct DeckSlotView: View {
-    @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
-
-    let index: Int
+private struct DeckKeyView: View {
     let tile: DeckTile?
-    let isSelected: Bool
-    let isEditModeActive: Bool
-    let isRunningApps: Bool
+    let slot: Int
+    let size: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let editable: Bool
+    let setLevel: (Int) -> Void
+    let selected: Bool
+    let active: Bool
+    let press: () -> Void
+    let drop: (DragTilePayload) -> Void
 
-    let onSelectSlot: () -> Void
-    let onTileTapped: (DeckTile) -> Void
-    let onRemove: () -> Void
-    let onDropPayload: (DragTilePayload) -> Void
+    @State private var targeted = false
+    @State private var hovered = false
+    @State private var dragLevel: Int?
 
-    @State private var isTargeted = false
-    @State private var isHovered = false
-    @State private var showingIconCustomizer = false
-    @State private var wiggleAngle = Angle.degrees(0)
-
-    private var isControl: Bool {
-        guard let tile else { return false }
-        switch tile.tileType {
-        case .systemControl, .browserControl: return true
-        default: return false
+    var body: some View {
+        if editable {
+            key
+                .onDrag {
+                    guard let tile else { return NSItemProvider() }
+                    let payload = DragTilePayload(kind: .existingTile, bundleID: nil, appName: nil, control: nil,
+                                                  url: nil, websiteName: nil, shortcutName: nil, sourceSlot: slot, sourceID: tile.id)
+                    return payload.itemProvider
+                }
+                .onDrop(of: [UTType.data], isTargeted: $targeted) { providers in
+                    guard let provider = providers.first else { return false }
+                    provider.loadDataRepresentation(forTypeIdentifier: UTType.data.identifier) { data, _ in
+                        guard let data, data.count <= 65_536,
+                              let payload = try? JSONDecoder().decode(DragTilePayload.self, from: data) else { return }
+                        DispatchQueue.main.async { drop(payload) }
+                    }
+                    return true
+                }
+        } else if let tile, tile.control != nil, let level = tile.level {
+            key.highPriorityGesture(DragGesture(minimumDistance: 5)
+                .onChanged { drag in
+                    dragLevel = min(100, max(0, Int(((height - drag.location.y) * 100 / height).rounded())))
+                }
+                .onEnded { _ in
+                    if let dragLevel { setLevel(dragLevel) }
+                    dragLevel = nil
+                })
+                .accessibilityAdjustableAction { direction in
+                    setLevel(min(100, max(0, level + (direction == .increment ? 5 : -5))))
+                }
+        } else if tile != nil {
+            key
+        } else {
+            face.accessibilityHidden(true)
         }
     }
+
+    private var key: some View {
+        Button(action: press) { face }
+            .buttonStyle(KeyPressStyle())
+            .onHover { hovered = $0 }
+            .accessibilityLabel("Key \(slot + 1), \(tile?.label ?? "empty")")
+            .accessibilityValue(tile?.detail ?? (active ? "Active" : selected ? "Selected" : ""))
+            .help(tile?.detail ?? tile?.label ?? "Choose key \(slot + 1)")
+    }
+
+    private var face: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.17, style: .continuous)
+        let tint = tile?.keyColor.flatMap { keyColors[$0] }
+        let outline: Color = selected || targeted ? selectionRing : active ? .mint : .white.opacity(hovered ? 0.42 : 0.15)
+        return ZStack {
+            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.13, green: 0.145, blue: 0.17))
+            if let tint { shape.fill(tint.opacity(0.34)) }
+            shape.fill(LinearGradient(colors: [.white.opacity(hovered ? 0.13 : 0.055), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom))
+            if let tile {
+                VStack(spacing: size * 0.055) {
+                    if let level = dragLevel ?? tile.level, let style = tile.control {
+                        LevelGauge(level: level, style: style, size: size, muted: active && dragLevel == nil)
+                            .frame(height: size * 0.55)
+                    } else if tile.progress == nil, let detail = tile.detail {
+                        Text(detail).font(.system(size: size * 0.20, weight: .semibold, design: .rounded))
+                            .monospacedDigit().minimumScaleFactor(0.54).lineLimit(2)
+                            .frame(width: size * 0.88, height: size * 0.55)
+                    } else if let data = tile.iconData, let image = TileImageCache.image(for: data) {
+                        Image(nsImage: image).resizable().scaledToFit()
+                            .frame(width: size * 0.58, height: size * 0.55)
+                            .clipShape(RoundedRectangle(cornerRadius: size * 0.08))
+                    } else {
+                        Image(systemName: tile.tileType.systemImageName)
+                            .font(.system(size: size * 0.33, weight: .medium))
+                            .frame(height: size * 0.55)
+                    }
+                    if let progress = tile.progress {
+                        ProgressView(value: Double(progress), total: 100)
+                            .tint(.mint).frame(width: size * 0.8, height: 2)
+                    }
+                    Text(tile.progress != nil ? tile.detail ?? tile.label : tile.label)
+                        .font(.system(size: min(14, max(10, size * 0.13)), weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.82)
+                        .frame(width: width * 0.88)
+                }.foregroundStyle(.white)
+            } else if editable {
+                Image(systemName: targeted ? "arrow.down.circle.fill" : "plus")
+                    .font(.system(size: size * 0.22, weight: .medium))
+                    .foregroundStyle(selected || targeted ? selectionRing : .white.opacity(0.33))
+            }
+            if active {
+                Capsule().fill(.mint).frame(width: size * 0.27, height: 3)
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 5)
+            }
+            shape.strokeBorder(outline, lineWidth: active || selected || targeted ? 2 : 1)
+        }
+        .frame(width: width, height: height)
+        .background(shape.fill(.black).offset(y: 3))
+        .contentShape(shape)
+    }
+}
+
+private struct LevelGauge: View {
+    let level: Int
+    let style: String
+    let size: CGFloat
+    let muted: Bool
 
     var body: some View {
         ZStack {
-            if let tile {
-                // Occupied Keycap Tile
-                ZStack {
-                    VStack(spacing: 4) {
-                        // Keycap Icon
-                        keycapIcon(for: tile)
-                            .frame(width: 44, height: 44)
-
-                        // Keycap Label
-                        Text(tile.label)
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: 76)
-                    }
-                    .frame(width: 88, height: 88)
-                    .keycapSurface(
-                        isHovered: isHovered,
-                        isTargeted: isTargeted,
-                        isSelected: isSelected,
-                        isControl: isControl
-                    )
-                    .scaleEffect(isEditModeActive ? 1.04 : (isTargeted ? 1.08 : (isHovered ? 1.03 : 1.0)))
-                    .rotationEffect(wiggleAngle)
-
-                    // Edit Mode Badges (Pencil on top-left, Minus on top-right)
-                    if (isHovered || showingIconCustomizer || isEditModeActive) && !isRunningApps {
-                        VStack {
-                            HStack {
-                                // Top-Left Customize Icon Button
-                                Button {
-                                    showingIconCustomizer = true
-                                } label: {
-                                    Image(systemName: "pencil.circle.fill")
-                                        .font(.system(size: 18, weight: .bold))
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(Color.white, Color.accentColor)
-                                        .shadow(color: Color.black.opacity(0.5), radius: 3, y: 1)
-                                }
-                                .buttonStyle(.plain)
-
-                                Spacer()
-
-                                // Top-Right Remove Button
-                                Button {
-                                    onRemove()
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .font(.system(size: 18, weight: .bold))
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(Color.white, Color.red)
-                                        .shadow(color: Color.black.opacity(0.5), radius: 3, y: 1)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(4)
-                            Spacer()
-                        }
-                        .transition(.opacity)
-                    }
-                }
-                .popover(isPresented: $showingIconCustomizer, arrowEdge: .top) {
-                    IconCustomizerSheet(tile: tile, slotIndex: index)
-                        .environmentObject(store)
-                        .environmentObject(network)
-                }
-                .onTapGesture {
-                    onTileTapped(tile)
-                }
-                .onDrag {
-                    if !isRunningApps {
-                        let payload = DragTilePayload(
-                            kind: .existingTile,
-                            bundleID: nil,
-                            appName: nil,
-                            control: nil,
-                            url: nil,
-                            websiteName: nil,
-                            shortcutName: nil,
-                            sourceSlot: index
-                        )
-                        if let data = try? JSONEncoder().encode(payload) {
-                            return NSItemProvider(item: data as NSData, typeIdentifier: UTType.data.identifier)
-                        }
-                    }
-                    return NSItemProvider()
-                }
-                .contextMenu {
-                    if !isRunningApps {
-                        Button {
-                            showingIconCustomizer = true
-                        } label: {
-                            Label("Customize Icon", systemImage: "paintbrush")
-                        }
-
-                        Divider()
-
-                        Button(role: .destructive) {
-                            onRemove()
-                        } label: {
-                            Label("Remove Tile", systemImage: "trash")
-                        }
-                    }
-                }
-            } else if !isRunningApps {
-                EmptyDeckSlotKeycapView(
-                    isSelected: isSelected,
-                    isTargeted: isTargeted,
-                    isHovered: isHovered,
-                    onSelectSlot: onSelectSlot
-                )
-            }
-        }
-        .frame(width: 88, height: 88)
-        .animation(.spring(response: 0.15, dampingFraction: 0.8), value: isHovered)
-        .animation(.spring(response: 0.15, dampingFraction: 0.8), value: isTargeted)
-        .animation(.spring(response: 0.15, dampingFraction: 0.8), value: isEditModeActive)
-        .onHover { hovering in
-            if !isEditModeActive {
-                isHovered = hovering
-            }
-        }
-        .onChange(of: isEditModeActive) { _, active in
-            if active {
-                isHovered = false
-                startWiggle()
+            if style == "dial" {
+                let arc = Circle().trim(from: 0, to: 0.8)
+                arc.stroke(.white.opacity(0.18), lineWidth: size * 0.052).rotationEffect(.degrees(126))
+                Circle().trim(from: 0, to: Double(level) * 0.008)
+                    .stroke(.mint, style: StrokeStyle(lineWidth: size * 0.052, lineCap: .round))
+                    .rotationEffect(.degrees(126))
             } else {
-                withAnimation(.linear(duration: 0.1)) {
-                    wiggleAngle = .degrees(0)
-                }
+                ProgressView(value: Double(level), total: 100).tint(.mint)
+                    .frame(width: size * 0.72).offset(y: size * 0.17)
             }
-        }
-        .onAppear {
-            if isEditModeActive {
-                startWiggle()
-            }
-        }
-        // Universal Drop Target
-        .onDrop(of: isRunningApps ? [] : [UTType.data.identifier], isTargeted: $isTargeted) { providers in
-            guard !isRunningApps, let provider = providers.first else { return false }
-            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.data.identifier) { data, _ in
-                guard let data else { return }
-                DispatchQueue.main.async {
-                    if let payload = try? JSONDecoder().decode(DragTilePayload.self, from: data) {
-                        onDropPayload(payload)
-                    }
-                }
-            }
-            return true
-        }
-    }
-
-    private func startWiggle() {
-        withAnimation(.easeInOut(duration: 0.12)) {
-            wiggleAngle = .degrees(1.2)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            guard isEditModeActive else { return }
-            withAnimation(.easeInOut(duration: 0.2).repeatForever(autoreverses: true)) {
-                wiggleAngle = .degrees(-1.2)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func keycapIcon(for tile: DeckTile) -> some View {
-        if let data = tile.iconData, let nsImage = TileImageCache.image(for: data) {
-            Image(nsImage: nsImage)
-                .resizable()
-                .scaledToFit()
-                .cornerRadius(8)
-                .shadow(color: Color.black.opacity(0.3), radius: 2, y: 1)
-        } else {
-            // Authentic Mac laser-etched keyboard symbol look
-            ZStack {
-                Image(systemName: systemImageName(for: tile.tileType))
-                    .resizable()
-                    .scaledToFit()
-                    .padding(8)
-                    .fontWeight(isControl ? .medium : .regular)
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .shadow(color: Color.white.opacity(0.2), radius: 3)
-            }
-        }
-    }
-
-    private func systemImageName(for type: TileType) -> String {
-        switch type {
-        case .app: return "app.dashed"
-        case .website: return "globe"
-        case .shortcut: return "bolt.fill"
-        case .browserControl(let action):
-            switch action {
-            case .back: return "arrow.left"
-            case .forward: return "arrow.right"
-            case .refresh: return "arrow.clockwise"
-            case .newTab: return "plus"
-            case .closeTab: return "xmark"
-            default: return "safari"
-            }
-        case .systemControl(let action):
-            return action.defaultSystemImageName
-        case .obsControl(let action):
-            return action.defaultSystemImageName
-        case .discordControl(let action):
-            return action.defaultSystemImageName
+            Text(muted ? "Mute" : "\(level)%")
+                .font(.system(size: size * 0.145, weight: .bold, design: .rounded)).monospacedDigit()
         }
     }
 }
 
-// MARK: - Empty Deck Slot Keycap View
-
-private struct EmptyDeckSlotKeycapView: View {
-    let isSelected: Bool
-    let isTargeted: Bool
-    let isHovered: Bool
-    let onSelectSlot: () -> Void
-
-    private var strokeColor: Color {
-        if isTargeted { return Color.accentColor }
-        if isSelected { return Color.accentColor.opacity(0.9) }
-        if isHovered { return Color.white.opacity(0.35) }
-        return Color.white.opacity(0.12)
-    }
-
-    private var strokeWidth: CGFloat {
-        if isTargeted { return 2.5 }
-        if isSelected { return 1.8 }
-        return 1.2
-    }
-
-    private var dashPattern: [CGFloat] {
-        if isTargeted || isSelected { return [] }
-        return [5, 4]
-    }
-
-    private var fillColor: Color {
-        if isTargeted { return Color.accentColor.opacity(0.2) }
-        if isHovered { return Color.white.opacity(0.06) }
-        return Color.white.opacity(0.02)
-    }
-
-    private var shadowColor: Color {
-        if isTargeted { return Color.accentColor.opacity(0.6) }
-        if isSelected { return Color.accentColor.opacity(0.3) }
-        return Color.clear
-    }
-
-    private var iconName: String {
-        isTargeted ? "arrow.down.circle.fill" : "plus"
-    }
-
-    private var iconColor: Color {
-        if isTargeted || isSelected { return Color.accentColor }
-        if isHovered { return Color.white }
-        return Color.white.opacity(0.35)
-    }
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(strokeColor, style: StrokeStyle(lineWidth: strokeWidth, dash: dashPattern))
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(fillColor)
-                )
-                .shadow(color: shadowColor, radius: isTargeted ? 10 : 4)
-
-            Image(systemName: iconName)
-                .font(.system(size: isTargeted ? 24 : 20, weight: .light))
-                .foregroundStyle(iconColor)
-                .scaleEffect(isHovered ? 1.15 : 1.0)
-        }
-        .frame(width: 88, height: 88)
-        .contentShape(Rectangle())
-        .scaleEffect(isTargeted ? 1.06 : (isHovered ? 1.02 : 1.0))
-        .onTapGesture {
-            onSelectSlot()
-        }
+private struct KeyPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .brightness(configuration.isPressed ? 0.12 : 0)
     }
 }
 
@@ -613,12 +464,14 @@ private struct EmptyDeckSlotKeycapView: View {
 
 struct TileInspectorPopover: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
 
     let tile: DeckTile
     let slotIndex: Int
 
     @Environment(\.dismiss) private var dismiss
+    let editSteps: () -> Void
+    let options: () -> Void
+    let replace: () -> Void
     @State private var customLabel: String = ""
     @State private var showingIconCustomizer = false
 
@@ -631,14 +484,14 @@ struct TileInspectorPopover: View {
                         .fill(Color.white.opacity(0.08))
                         .frame(width: 48, height: 48)
 
-                    if let data = tile.iconData, let nsImage = NSImage(data: data) {
+                    if let data = tile.iconData, let nsImage = TileImageCache.image(for: data) {
                         Image(nsImage: nsImage)
                             .resizable()
                             .scaledToFit()
                             .frame(width: 40, height: 40)
                             .cornerRadius(8)
                     } else {
-                        Image(systemName: systemImageName(for: tile.tileType))
+                        Image(systemName: tile.tileType.systemImageName)
                             .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(.white)
                     }
@@ -670,10 +523,35 @@ struct TileInspectorPopover: View {
                     saveLabel()
                 }
                 .controlSize(.small)
-                .disabled(customLabel.isEmpty || customLabel == tile.label)
+                .disabled(customLabel == tile.label)
             }
 
-            // Quick Actions
+            HStack(spacing: 12) {
+                ForEach(["graphite", "blue", "teal", "violet", "amber", "red"], id: \.self) { name in
+                    Button {
+                        guard var updated = store.activePage?.key(at: slotIndex, matching: tile.id) else { return }
+                        updated.keyColor = name == "graphite" ? nil : name
+                        store.assignTile(updated, toSlot: slotIndex)
+                    } label: {
+                        Circle().fill(keyColors[name] ?? Color(white: 0.26))
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                if name == tile.keyColor ?? "graphite" {
+                                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name.capitalized)
+                }
+            }
+            if case .multiAction(let steps, let alternate) = tile.tileType {
+                Button(alternate == nil ? "Edit \(steps.count) Steps…" : "Edit Switch…", systemImage: "square.stack.3d.up", action: editSteps)
+            }
+            if case .tool(let tool) = tile.tileType {
+                Button("Edit \(tool.title)…", systemImage: tool.kind.symbol, action: editSteps)
+            }
+
             VStack(spacing: 8) {
                 Button {
                     showingIconCustomizer = true
@@ -685,28 +563,23 @@ struct TileInspectorPopover: View {
                 .popover(isPresented: $showingIconCustomizer, arrowEdge: .top) {
                     IconCustomizerSheet(tile: tile, slotIndex: slotIndex)
                         .environmentObject(store)
-                        .environmentObject(network)
                 }
 
-                Button {
-                    store.removeTile(atSlot: slotIndex) {
-                        network.broadcastPageUpdate()
-                    }
-                    dismiss()
-                    NotificationCenter.default.post(
-                        name: .openTileLibraryForSlot,
-                        object: slotIndex
-                    )
-                } label: {
+                Button(action: options) {
+                    Label("Size & Gestures…", systemImage: "hand.tap")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+
+                Button(action: replace) {
                     Label("Replace Tile…", systemImage: "arrow.triangle.2.circlepath")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
 
                 Button(role: .destructive) {
-                    store.removeTile(atSlot: slotIndex) {
-                        network.broadcastPageUpdate()
-                    }
+                    guard store.activePage?.key(at: slotIndex, matching: tile.id) != nil else { return }
+                    store.removeTile(atSlot: slotIndex)
                     dismiss()
                 } label: {
                     Label("Remove Tile", systemImage: "trash")
@@ -722,43 +595,21 @@ struct TileInspectorPopover: View {
     }
 
     private func saveLabel() {
-        var updated = tile
-        updated.customLabel = customLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        store.assignTile(updated, toSlot: slotIndex) {
-            network.broadcastPageUpdate()
-        }
+        guard var updated = store.activePage?.key(at: slotIndex, matching: tile.id) else { return }
+        let name = customLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.customLabel = name.isEmpty || name == updated.tileType.defaultLabel ? nil : name
+        store.assignTile(updated, toSlot: slotIndex)
         dismiss()
     }
 
-    private func systemImageName(for type: TileType) -> String {
-        switch type {
-        case .app: return "app.dashed"
-        case .website: return "globe"
-        case .shortcut: return "bolt.fill"
-        case .browserControl(let action):
-            switch action {
-            case .back: return "arrow.left"
-            case .forward: return "arrow.right"
-            case .refresh: return "arrow.clockwise"
-            case .newTab: return "plus"
-            case .closeTab: return "xmark"
-            default: return "safari"
-            }
-        case .systemControl(let action):
-            return action.defaultSystemImageName
-        case .obsControl(let action):
-            return action.defaultSystemImageName
-        case .discordControl(let action):
-            return action.defaultSystemImageName
-        }
-    }
+
 }
 
 // MARK: - Icon Customizer Sheet
 
 struct IconCustomizerSheet: View {
     @EnvironmentObject var store: PageStore
-    @EnvironmentObject var network: DeckNetworkManager
+    @State private var imageError: String?
 
     let tile: DeckTile
     let slotIndex: Int
@@ -779,14 +630,14 @@ struct IconCustomizerSheet: View {
                             .stroke(Color.white.opacity(0.15), lineWidth: 1)
                     )
 
-                if let data = tile.iconData, let nsImage = NSImage(data: data) {
+                if let data = tile.iconData, let nsImage = TileImageCache.image(for: data) {
                     Image(nsImage: nsImage)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 54, height: 54)
                         .cornerRadius(10)
                 } else {
-                    Image(systemName: systemImageName(for: tile.tileType))
+                    Image(systemName: tile.tileType.systemImageName)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 36, height: 36)
@@ -810,7 +661,8 @@ struct IconCustomizerSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                if tile.iconData != nil {
+                if let imageError { Text(imageError).font(.caption).foregroundStyle(.orange) }
+                if tile.hasCustomIcon == true {
                     Button(role: .destructive) {
                         resetIcon()
                     } label: {
@@ -833,48 +685,44 @@ struct IconCustomizerSheet: View {
         panel.canChooseDirectories = false
         panel.canCreateDirectories = false
 
-        if panel.runModal() == .OK, let url = panel.url {
-            if let data = try? Data(contentsOf: url) {
-                var updatedTile = tile
-                updatedTile.hasCustomIcon = true
-                updatedTile.iconData = data
-                store.assignTile(updatedTile, toSlot: slotIndex) {
-                    network.broadcastPageUpdate()
-                }
-                dismiss()
-            }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= 8 * 1024 * 1024,
+              let data = try? Data(contentsOf: url), let image = NSImage(data: data),
+              image.size.width > 0, image.size.height > 0 else {
+            imageError = "Choose a valid image up to 8 MB."
+            return
         }
+        let isGIF = data.starts(with: Data("GIF8".utf8))
+        guard !isGIF || DeckProfile.validImage(data) else {
+            imageError = "Choose a smaller GIF, up to 1 MB and 64 megapixels across all frames."
+            return
+        }
+        let scale = 256 / max(image.size.width, image.size.height)
+        let size = CGSize(width: max(1, round(image.size.width * scale)), height: max(1, round(image.size.height * scale)))
+        guard let icon = isGIF ? data : image.pngData(size: size) else {
+            imageError = "Couldn’t read this image."
+            return
+        }
+        saveIcon(icon)
     }
 
-    private func resetIcon() {
-        var updatedTile = tile
-        updatedTile.hasCustomIcon = false
-        switch tile.tileType {
-        case .app(let bundleID, _):
-            let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? ""
-            let appIcon = NSWorkspace.shared.icon(forFile: path)
-            updatedTile.iconData = appIcon.pngData(size: CGSize(width: 128, height: 128))
-            store.assignTile(updatedTile, toSlot: slotIndex) {
-                network.broadcastPageUpdate()
-            }
-            dismiss()
-        case .website(let url, _):
-            updatedTile.iconData = WebsiteIconLoader.cachedIconData(for: url)
-            store.assignTile(updatedTile, toSlot: slotIndex) {
-                network.broadcastPageUpdate()
-            }
-            dismiss()
-        default:
-            updatedTile.iconData = nil
-            store.assignTile(updatedTile, toSlot: slotIndex) {
-                network.broadcastPageUpdate()
-            }
-            dismiss()
-        }
-    }
+    private func resetIcon() { saveIcon(nil) }
 
-    private func systemImageName(for type: TileType) -> String {
-        switch type {
+    private func saveIcon(_ data: Data?) {
+        guard var current = store.activePage?.key(at: slotIndex, matching: tile.id) else { return }
+        current.hasCustomIcon = data != nil
+        current.iconData = data
+        store.assignTile(current, toSlot: slotIndex)
+        dismiss()
+    }
+}
+
+extension TileType {
+    var systemImageName: String {
+        switch self {
+        case .pageLink: return "folder.fill"
+        case .multiAction(_, let alternate): return alternate == nil ? "square.stack.3d.up.fill" : "arrow.triangle.2.circlepath"
+        case .tool(let tool): return tool.kind.symbol
         case .app: return "app.dashed"
         case .website: return "globe"
         case .shortcut: return "bolt.fill"
@@ -895,8 +743,4 @@ struct IconCustomizerSheet: View {
             return action.defaultSystemImageName
         }
     }
-}
-
-extension Notification.Name {
-    static let openTileLibraryForSlot = Notification.Name("openTileLibraryForSlot")
 }

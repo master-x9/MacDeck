@@ -88,7 +88,7 @@ final class OBSControlManager: NSObject, ObservableObject {
     private var micInputName: String?
     private var frontmostCancellable: AnyCancellable?
     private var reconnectWorkItem: DispatchWorkItem?
-    private var pendingRequests: [String: (requestType: String, completion: (([String: Any]?) -> Void)?)] = [:]
+    private var pendingRequests: [String: (requestType: String, completion: ([String: Any]?) -> Void)] = [:]
 
     private override init() {
         super.init()
@@ -112,7 +112,7 @@ final class OBSControlManager: NSObject, ObservableObject {
 
     // MARK: - Connection
 
-    private func connect() {
+    func connect() {
         guard webSocketTask == nil else { return }
         guard let url = URL(string: "ws://\(host):\(port)") else { return }
         let session = URLSession(configuration: .default)
@@ -133,19 +133,14 @@ final class OBSControlManager: NSObject, ObservableObject {
         identified = false
         isConnected = false
         obsPage = nil
+        let pending = pendingRequests.values
         pendingRequests.removeAll()
+        for request in pending { request.completion(nil) }
     }
 
     private func scheduleReconnect() {
-        webSocketTask = nil
-        session?.invalidateAndCancel()
-        session = nil
-        identified = false
-        isConnected = false
-        obsPage = nil
-        pendingRequests.removeAll()
+        disconnect()
         guard AppFrontmostMonitor.shared.isRunning(Self.obsBundleID) else { return }
-        reconnectWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.connect() }
         reconnectWorkItem = work
         // OBS may still be launching, or the WebSocket server may not be
@@ -241,10 +236,13 @@ final class OBSControlManager: NSObject, ObservableObject {
         return sha256Base64(secret + challenge)
     }
 
-    private func sendRequest(_ type: String, data reqData: [String: Any]? = nil, completion: (([String: Any]?) -> Void)? = nil) {
-        guard identified else { return }
+    private func sendRequest(_ type: String, data reqData: [String: Any]? = nil, completion: @escaping ([String: Any]?) -> Void) {
+        guard identified else { return completion(nil) }
         let requestId = UUID().uuidString
         pendingRequests[requestId] = (type, completion)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            self?.pendingRequests.removeValue(forKey: requestId)?.completion(nil)
+        }
         var d: [String: Any] = ["requestType": type, "requestId": requestId]
         if let reqData { d["requestData"] = reqData }
         sendRaw(["op": 6, "d": d])
@@ -256,8 +254,9 @@ final class OBSControlManager: NSObject, ObservableObject {
         let status = d["requestStatus"] as? [String: Any]
         if (status?["result"] as? Bool) != true {
             NSLog("MacDeck[OBS]: \(pending.requestType) failed: \(status?["comment"] ?? "unknown")")
+            return pending.completion(nil)
         }
-        pending.completion?(d["responseData"] as? [String: Any])
+        pending.completion(d["responseData"] as? [String: Any] ?? [:])
     }
 
     private func handleEvent(_ d: [String: Any]) {
@@ -318,22 +317,24 @@ final class OBSControlManager: NSObject, ObservableObject {
 
     // MARK: - Executing actions (called from SystemActionEngine)
 
-    func execute(_ action: OBSControlAction) {
+    func execute(_ action: OBSControlAction, completion: @escaping (Bool) -> Void) {
+        let type: String
+        var data: [String: Any]?
         switch action {
         case .switchScene(let name):
-            sendRequest("SetCurrentProgramScene", data: ["sceneName": name])
-        case .startRecording: sendRequest("StartRecord")
-        case .stopRecording: sendRequest("StopRecord")
-        case .toggleRecording:
-            sendRequest("ToggleRecord")
-        case .toggleStreaming:
-            sendRequest("ToggleStream")
-        case .toggleReplayBuffer:
-            sendRequest("ToggleReplayBuffer")
+            type = "SetCurrentProgramScene"
+            data = ["sceneName": name]
+        case .startRecording: type = "StartRecord"
+        case .stopRecording: type = "StopRecord"
+        case .toggleRecording: type = "ToggleRecord"
+        case .toggleStreaming: type = "ToggleStream"
+        case .toggleReplayBuffer: type = "ToggleReplayBuffer"
         case .toggleMicMute:
-            guard let micInputName else { return }
-            sendRequest("ToggleInputMute", data: ["inputName": micInputName])
+            guard let micInputName else { return completion(false) }
+            type = "ToggleInputMute"
+            data = ["inputName": micInputName]
         }
+        sendRequest(type, data: data) { completion($0 != nil) }
     }
 
     // MARK: - Page generation
@@ -351,7 +352,7 @@ final class OBSControlManager: NSObject, ObservableObject {
                 foreground: .white,
                 background: active ? tint : tint.withAlphaComponent(0.35)
             )
-            tiles[slot] = DeckTile(slotIndex: slot, tileType: type, customLabel: label, iconData: icon)
+            tiles[slot] = DeckTile(slotIndex: slot, tileType: type, customLabel: label, iconData: icon, isActive: active)
             slot += 1
         }
 
@@ -380,6 +381,7 @@ final class OBSControlManager: NSObject, ObservableObject {
         }
 
         obsPage = DeckPage(id: Self.obsPageID, name: "OBS", pageNumber: -2, tiles: tiles)
+            .retainingKeyIDs(from: obsPage)
     }
 
     // MARK: - Keychain (password only — host/port aren't sensitive)

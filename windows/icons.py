@@ -94,11 +94,80 @@ def browser_icon(action):
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
+TOOL_ICONS = ("multiAction", "text", "volume", "sound", "widget", "window", "workspace", "spotify",
+              "developer", "home", "switchApp", "trackpad")
+
+
+def tool_icon(name):
+    # Match the other keys with a padded, antialiased glyph on a transparent face.
+    image = Image.new("RGBA", (384, 384))
+    draw = ImageDraw.Draw(image)
+
+    def line(*points):
+        draw.line([(x*3, y*3) for x, y in points], fill="white", width=16, joint="curve")
+
+    def box(x, y, w, h, r=7):
+        draw.rounded_rectangle((x*3, y*3, (x+w)*3, (y+h)*3), radius=r*3, outline="white", width=15)
+
+    if name == "home":
+        line((10, 60), (64, 15), (118, 60))
+        line((24, 52), (24, 110), (52, 110), (52, 76), (76, 76), (76, 110), (104, 110), (104, 52))
+    elif name == "text":
+        line((20, 42), (20, 23), (108, 23), (108, 42))
+        line((64, 23), (64, 106))
+        line((43, 106), (85, 106))
+    elif name == "sound":
+        for n, h in enumerate((13, 30, 47, 19, 35, 11)):
+            line((14+n*20, 64-h), (14+n*20, 64+h))
+    elif name == "volume":
+        for x, y in [(28, 45), (64, 80), (100, 30)]:
+            line((x, 15), (x, y-11))
+            box(x-11, y-11, 22, 22, 11)
+            line((x, y+11), (x, 113))
+    elif name == "spotify":
+        line((47, 91), (47, 31), (105, 16), (105, 78))
+        line((47, 51), (105, 36))
+        for x, y in [(29, 94), (87, 81)]:
+            draw.ellipse(((x-18)*3, (y-14)*3, (x+18)*3, (y+14)*3), fill="white")
+    elif name == "switchApp":
+        box(14, 15, 70, 50)
+        box(44, 72, 70, 41)
+        line((93, 44), (110, 44), (110, 62))
+        line((35, 92), (18, 92), (18, 74))
+    elif name == "multiAction":
+        line((64, 12), (115, 42), (64, 71), (13, 42), (64, 12))
+        for h in (64, 86):
+            line((13, h), (64, h+28), (115, h))
+    elif name == "pageLink":
+        line((14, 46), (14, 25), (49, 25), (63, 41), (114, 41), (114, 104), (14, 104), (14, 45), (114, 45))
+    else:
+        box(10, 21, 108, 86, 11)
+        if name == "developer":
+            line((28, 44), (48, 64), (28, 84))
+            line((57, 84), (92, 84))
+        elif name == "widget":
+            line((19, 68), (43, 68), (53, 40), (71, 90), (82, 57), (90, 68), (109, 68))
+        elif name == "trackpad":
+            line((12, 84), (116, 84))
+            line((64, 84), (64, 105))
+            box(52, 39, 24, 24, 12)
+        else:
+            line((12, 44), (116, 44))
+            if name == "workspace":
+                line((62, 44), (62, 106))
+                line((62, 75), (116, 75))
+    output = BytesIO()
+    image.resize((128, 128), Image.Resampling.LANCZOS).save(output, "PNG")
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 @lru_cache(maxsize=128)
 def get_icon(action_or_type: str) -> Optional[str]:
     """Resolves a base64 icon string for a given action or tile type."""
     if action_or_type in ("switchTab1", "switchTab2", "switchTab3", "switchTab4", "switchTab5", "back", "forward", "refresh", "newTab", "closeTab"):
         return browser_icon(action_or_type)
+    if action_or_type in TOOL_ICONS or action_or_type == "pageLink":
+        return tool_icon(action_or_type)
     if action_or_type in ICONS:
         with Image.open(BytesIO(base64.b64decode(ICONS[action_or_type]))) as source:
             image = source.convert("RGBA")

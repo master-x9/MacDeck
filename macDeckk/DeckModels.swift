@@ -10,7 +10,30 @@ import Foundation
 
 // MARK: - Tile / Page models
 
-enum TileType: Codable, Hashable {
+nonisolated struct DeckStep: Codable, Hashable, Sendable {
+    static let limit = 16
+    static let maxDelay = 60_000
+    var action: TileType
+    var label: String
+    var delayMs: Int
+
+    var isValid: Bool { (0...Self.maxDelay).contains(delayMs) && action.canSequence }
+
+    static func valid(_ steps: [Self], minimum: Int = 2) -> Bool {
+        (minimum...limit).contains(steps.count) && steps.allSatisfy(\.isValid)
+    }
+}
+
+nonisolated struct SwitchSide: Codable, Hashable, Sendable {
+    let label: String
+    let steps: [DeckStep]
+    var isValid: Bool {
+        !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && label.count <= 100 &&
+        DeckStep.valid(steps, minimum: 1)
+    }
+}
+
+nonisolated enum TileType: Codable, Hashable, Sendable {
     case app(bundleIdentifier: String, name: String)
     case systemControl(action: SystemControlAction)
     case browserControl(action: BrowserControlAction)
@@ -18,15 +41,38 @@ enum TileType: Codable, Hashable {
     case shortcut(name: String)
     case obsControl(action: OBSControlAction)
     case discordControl(action: DiscordControlAction)
+    case pageLink(pageID: UUID, name: String)
+    case multiAction(steps: [DeckStep], alternate: SwitchSide? = nil)
+    case tool(DeckTool)
+
+    var isValid: Bool {
+        switch self {
+        case .multiAction(let steps, let alternate):
+            DeckStep.valid(steps, minimum: alternate == nil ? 2 : 1) && alternate?.isValid != false
+        case .tool(let tool): tool.isValid
+        case .systemControl(.unlockMac): false
+        default: true
+        }
+    }
+
+    var canSequence: Bool {
+        switch self {
+        case .tool(let tool): tool.canSequence && tool.isValid
+        case .pageLink, .multiAction, .discordControl: false
+        case .systemControl(let action):
+            ![.unlockMac, .lockScreen, .emptyTrash, .sleepMac, .quitFrontmostApp].contains(action)
+        default: true
+        }
+    }
 
     // Custom coding so this enum serializes as a flat, phone-friendly JSON
     // object instead of Swift's default nested single-key-dictionary form.
     private enum CodingKeys: String, CodingKey {
-        case type, bundleIdentifier, name, action, url
+        case type, bundleIdentifier, name, action, url, pageID, steps, alternate
     }
 
     private enum Kind: String, Codable {
-        case app, systemControl, browserControl, website, shortcut, obsControl, discordControl
+        case app, systemControl, browserControl, website, shortcut, obsControl, discordControl, pageLink, multiAction, tool
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +98,13 @@ enum TileType: Codable, Hashable {
             self = .obsControl(action: try c.decode(OBSControlAction.self, forKey: .action))
         case .discordControl:
             self = .discordControl(action: try c.decode(DiscordControlAction.self, forKey: .action))
+        case .pageLink:
+            self = .pageLink(pageID: try c.decode(UUID.self, forKey: .pageID), name: try c.decode(String.self, forKey: .name))
+        case .multiAction:
+            self = .multiAction(steps: try c.decode([DeckStep].self, forKey: .steps),
+                                alternate: try c.decodeIfPresent(SwitchSide.self, forKey: .alternate))
+        case .tool:
+            self = .tool(try c.decode(DeckTool.self, forKey: .action))
         }
     }
 
@@ -81,6 +134,17 @@ enum TileType: Codable, Hashable {
         case .discordControl(let action):
             try c.encode(Kind.discordControl, forKey: .type)
             try c.encode(action, forKey: .action)
+        case .pageLink(let pageID, let name):
+            try c.encode(Kind.pageLink, forKey: .type)
+            try c.encode(pageID, forKey: .pageID)
+            try c.encode(name, forKey: .name)
+        case .multiAction(let steps, let alternate):
+            try c.encode(Kind.multiAction, forKey: .type)
+            try c.encode(steps, forKey: .steps)
+            try c.encodeIfPresent(alternate, forKey: .alternate)
+        case .tool(let tool):
+            try c.encode(Kind.tool, forKey: .type)
+            try c.encode(tool, forKey: .action)
         }
     }
 
@@ -94,6 +158,9 @@ enum TileType: Codable, Hashable {
         case .browserControl(let action): return action.displayName
         case .obsControl(let action): return action.displayName
         case .discordControl(let action): return action.displayName
+        case .pageLink(_, let name): return name
+        case .multiAction(_, let alternate): return alternate == nil ? "Multi Action" : "Multi Action Switch"
+        case .tool(let tool): return tool.title
         }
     }
 }
@@ -101,7 +168,7 @@ enum TileType: Codable, Hashable {
 /// Actions for the auto-generated OBS control page. Sent to OBS over the
 /// built-in obs-websocket server (OBS 28+, Tools ▸ WebSocket Server
 /// Settings) — see OBSControlManager.
-enum OBSControlAction: Codable, Hashable {
+nonisolated enum OBSControlAction: Codable, Hashable, Sendable {
     case switchScene(name: String)
     case startRecording, stopRecording
     case toggleRecording
@@ -164,7 +231,7 @@ enum OBSControlAction: Codable, Hashable {
 }
 
 /// Pinned bot channels and the local desktop client’s call controls.
-enum DiscordControlAction: Codable, Hashable {
+nonisolated enum DiscordControlAction: Codable, Hashable, Sendable {
     case openChannel(guildID: String, channelID: String, isDM: Bool)
 
     case call(DiscordCallButton)
@@ -221,7 +288,7 @@ enum DiscordControlAction: Codable, Hashable {
     }
 }
 
-enum BrowserControlAction: String, Codable, CaseIterable {
+nonisolated enum BrowserControlAction: String, Codable, CaseIterable, Sendable {
     case switchTab1, switchTab2, switchTab3, switchTab4, switchTab5
     case back, forward, refresh, newTab, closeTab
     
@@ -241,7 +308,7 @@ enum BrowserControlAction: String, Codable, CaseIterable {
     }
 }
 
-enum SystemControlAction: String, Codable, CaseIterable {
+nonisolated enum SystemControlAction: String, Codable, CaseIterable, Sendable {
     case brightnessUp, brightnessDown
     case kbBrightnessUp, kbBrightnessDown
     case playPause, nextTrack, previousTrack
@@ -330,20 +397,41 @@ enum SystemControlAction: String, Codable, CaseIterable {
     }
 }
 
-struct DeckTile: Identifiable, Codable, Hashable {
+nonisolated struct DeckTile: Identifiable, Codable, Hashable, Sendable {
     var id = UUID()
-    var slotIndex: Int // 0..<DeckPage.slotCount for the 2x5 grid
+    var slotIndex: Int
     var tileType: TileType
     var customLabel: String?
     var hasCustomIcon: Bool?
     var iconData: Data? // PNG payload, base64-encoded over the wire by Codable
+    var keyColor: String?
+    var span: String?
+    var bindings: [String: DeckStep]?
+    var gestureLabels: [String: String]?
+    var isActive: Bool?
+    var reuseIcon: Bool?
+    // Display state is populated on a copy for the editor and phone.
+    var detail: String?
+    var level: Int?
+    var control: String?
+    var progress: Int?
+
+    mutating func clearDisplayState() {
+        isActive = nil
+        reuseIcon = nil
+        detail = nil
+        level = nil
+        control = nil
+        progress = nil
+        gestureLabels = nil
+    }
 
     var label: String { customLabel ?? tileType.defaultLabel }
 }
 
 // MARK: - Drag payload (shared with PhoneFrameGridView for drop handling)
 nonisolated struct DragTilePayload: Codable, Sendable {
-    nonisolated enum Kind: String, Codable, Sendable { case app, control, website, shortcut, existingTile }
+    nonisolated enum Kind: String, Codable, Sendable { case app, control, website, shortcut, existingTile, tool, multiAction }
     let kind: Kind
     let bundleID: String?
     let appName: String?
@@ -352,9 +440,11 @@ nonisolated struct DragTilePayload: Codable, Sendable {
     let websiteName: String?
     let shortcutName: String?
     var sourceSlot: Int? = nil
+    var sourceID: UUID? = nil
+    var tool: DeckTool.Kind? = nil
 }
 
-struct DeckPage: Identifiable, Codable, Hashable {
+nonisolated struct DeckPage: Identifiable, Codable, Hashable, Sendable {
     static let slotCount = 20
 
     var id = UUID()
@@ -408,8 +498,8 @@ struct DeckPage: Identifiable, Codable, Hashable {
 // MARK: - Wire protocol (Mac <-> Phone JSON payloads)
 
 /// Messages the Mac host sends down to the phone client.
-enum ServerMessage: Codable {
-    case pageSync([DeckPage])
+nonisolated enum ServerMessage: Codable, Sendable {
+    case pageSync([DeckPage], partial: Bool = false)
     case switchToPage(pageID: UUID)
     case pong
     case error(message: String)
@@ -419,7 +509,7 @@ enum ServerMessage: Codable {
     case versionMismatch(requiredVersion: Int)
     case lockStateChanged(isLocked: Bool)
 
-    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, message, requiredVersion, isLocked }
+    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, message, requiredVersion, isLocked, partial, reportsPage }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -427,14 +517,10 @@ enum ServerMessage: Codable {
         let type = rawType.uppercased()
 
         switch type {
-        case "PAGE_SYNC":
-            // Support both legacy key ("page") and newer ("pages").
-            if let p = try? c.decode([DeckPage].self, forKey: .page) {
-                self = .pageSync(p)
-            } else {
-                self = .pageSync(try c.decode([DeckPage].self, forKey: .pages))
-            }
-        case "SWITCH_TO_PAGE":
+        case "PAGE_SYNC", "PAGESYNC":
+            let pages = try c.decode([DeckPage].self, forKey: c.contains(.page) ? .page : .pages)
+            self = .pageSync(pages, partial: try c.decodeIfPresent(Bool.self, forKey: .partial) ?? false)
+        case "SWITCH_TO_PAGE", "SWITCHTOPAGE":
             self = .switchToPage(pageID: try c.decode(UUID.self, forKey: .pageID))
         case "PONG":
             self = .pong
@@ -453,12 +539,6 @@ enum ServerMessage: Codable {
         default:
             // Backwards-compatibility for older lowercase encodings
             switch rawType {
-            case "pageSync":
-                if let p = try? c.decode([DeckPage].self, forKey: .page) {
-                    self = .pageSync(p)
-                } else {
-                    self = .pageSync(try c.decode([DeckPage].self, forKey: .pages))
-                }
             case "pong": self = .pong
             case "error": self = .error(message: try c.decode(String.self, forKey: .message))
             case "pairingPending": self = .pairingPending
@@ -475,7 +555,7 @@ enum ServerMessage: Codable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .pageSync(let pages):
+        case .pageSync(let pages, let partial):
             // Encode once, under "page" — the key the phone clients actually
             // read (non-optional field, no fallback). Writing an identical
             // second copy under "pages" was silently doubling the payload
@@ -483,6 +563,8 @@ enum ServerMessage: Codable {
             // icon data. Decode still accepts either key for old servers.
             try c.encode("pageSync", forKey: .type)
             try c.encode(pages, forKey: .page)
+            try c.encode(true, forKey: .reportsPage)
+            if partial { try c.encode(true, forKey: .partial) }
         case .switchToPage(let pageID):
             try c.encode("switchToPage", forKey: .type)
             try c.encode(pageID, forKey: .pageID)
@@ -508,13 +590,17 @@ enum ServerMessage: Codable {
 }
 
 /// Messages the phone client sends up to the Mac host.
-enum ClientCommand: Codable {
-    case triggerSlot(pageID: UUID, slotIndex: Int)
+nonisolated enum ClientCommand: Codable {
+    case triggerSlot(pageID: UUID, slotIndex: Int, tileID: UUID? = nil)
+    case pageVisible(UUID?)
+    case keyInput(pageID: UUID, slotIndex: Int, tileID: UUID, input: KeyInput)
+    case setLevel(pageID: UUID, slotIndex: Int, tileID: UUID, value: Int)
     case requestSync
     case ping
-    case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?)
+    case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?,
+               supportsIconReuse: Bool = false, reportsPage: Bool = false)
 
-    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, clientID, deviceName, protocolVersion, gridRows, nonce }
+    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -523,8 +609,20 @@ enum ClientCommand: Codable {
         case "TRIGGER_SLOT":
             self = .triggerSlot(
                 pageID: try c.decode(UUID.self, forKey: .pageID),
-                slotIndex: try c.decode(Int.self, forKey: .slotIndex)
+                slotIndex: try c.decode(Int.self, forKey: .slotIndex),
+                tileID: try c.decodeIfPresent(UUID.self, forKey: .tileID)
             )
+        case "PAGE_VISIBLE": self = .pageVisible(try c.decodeIfPresent(UUID.self, forKey: .pageID))
+        case "KEY_INPUT":
+            self = .keyInput(pageID: try c.decode(UUID.self, forKey: .pageID),
+                             slotIndex: try c.decode(Int.self, forKey: .slotIndex),
+                             tileID: try c.decode(UUID.self, forKey: .tileID),
+                             input: try c.decode(KeyInput.self, forKey: .input))
+        case "SET_LEVEL":
+            self = .setLevel(pageID: try c.decode(UUID.self, forKey: .pageID),
+                             slotIndex: try c.decode(Int.self, forKey: .slotIndex),
+                             tileID: try c.decode(UUID.self, forKey: .tileID),
+                             value: try c.decode(Int.self, forKey: .value))
         case "REQUEST_SYNC":
             self = .requestSync
         case "PING":
@@ -535,7 +633,9 @@ enum ClientCommand: Codable {
                 deviceName: try c.decode(String.self, forKey: .deviceName),
                 protocolVersion: try c.decodeIfPresent(Int.self, forKey: .protocolVersion) ?? 1,
                 gridRows: try c.decodeIfPresent(Int.self, forKey: .gridRows) ?? 2,
-                nonce: try c.decodeIfPresent(Data.self, forKey: .nonce)
+                nonce: try c.decodeIfPresent(Data.self, forKey: .nonce),
+                supportsIconReuse: try c.decodeIfPresent(Bool.self, forKey: .supportsIconReuse) ?? false,
+                reportsPage: try c.decodeIfPresent(Bool.self, forKey: .reportsPage) ?? false
             )
         default:
             throw DecodingError.dataCorruptedError(
@@ -547,21 +647,39 @@ enum ClientCommand: Codable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .triggerSlot(let pageID, let slotIndex):
+        case .triggerSlot(let pageID, let slotIndex, let tileID):
             try c.encode("TRIGGER_SLOT", forKey: .command)
             try c.encode(pageID, forKey: .pageID)
             try c.encode(slotIndex, forKey: .slotIndex)
+            try c.encodeIfPresent(tileID, forKey: .tileID)
+        case .pageVisible(let id):
+            try c.encode("PAGE_VISIBLE", forKey: .command)
+            try c.encode(id, forKey: .pageID)
+        case .keyInput(let pageID, let slot, let id, let input):
+            try c.encode("KEY_INPUT", forKey: .command)
+            try c.encode(pageID, forKey: .pageID)
+            try c.encode(slot, forKey: .slotIndex)
+            try c.encode(id, forKey: .tileID)
+            try c.encode(input, forKey: .input)
+        case .setLevel(let pageID, let slot, let id, let level):
+            try c.encode("SET_LEVEL", forKey: .command)
+            try c.encode(pageID, forKey: .pageID)
+            try c.encode(slot, forKey: .slotIndex)
+            try c.encode(id, forKey: .tileID)
+            try c.encode(level, forKey: .value)
         case .requestSync:
             try c.encode("REQUEST_SYNC", forKey: .command)
         case .ping:
             try c.encode("PING", forKey: .command)
-        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce):
+        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage):
             try c.encode("HELLO", forKey: .command)
             try c.encode(clientID, forKey: .clientID)
             try c.encode(deviceName, forKey: .deviceName)
             try c.encode(protocolVersion, forKey: .protocolVersion)
             try c.encode(gridRows, forKey: .gridRows)
             try c.encodeIfPresent(nonce, forKey: .nonce)
+            try c.encode(supportsIconReuse, forKey: .supportsIconReuse)
+            try c.encode(reportsPage, forKey: .reportsPage)
         }
     }
 }

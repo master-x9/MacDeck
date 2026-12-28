@@ -6,14 +6,6 @@ package com.example.macdeck
  * PAGE_SYNC because the Mac deliberately never includes this page in the
  * synced list (it's not one of the user's editable pages) — the phone
  * switches to it purely based on `LockStateChanged`.
- *
- * Slot layout (0-indexed), matching the Mac 1:1:
- *   0: Brightness down     1: Brightness up
- *   2: Volume down         3: Volume up
- *   4: KB brightness down  5: Play/Pause
- *   6: Unlock Mac
- *   7,8: (empty)
- *   9: KB brightness up
  */
 object LockedPage {
 
@@ -50,7 +42,7 @@ val brightnessDownBase64 = "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAAAAXNS
         tiles = listOf(
             controlTile(0, "brightnessUp", brightnessUpBase64),
             controlTile(1, "sleepMac", sleepMacBase64),
-            controlTile(2, "unlockMac", unlockMacBase64),
+            controlTile(UNLOCK_SLOT_INDEX, "unlockMac", unlockMacBase64),
             controlTile(3, "keepAwake", keepAwakeBase64),
             controlTile(4, "volumeUp", volumeUpBase64),
             controlTile(5, "brightnessDown", brightnessDownBase64),

@@ -29,16 +29,20 @@ class WebSocketManager(
     private var session: SecureDeckSession? = null
     private var code: String? = null
     private var paired = false
+    private var lastPages = emptyList<DeckPage>()
+    @Volatile private var reportsPage = false
 
     @Synchronized
     fun connect(host: String, port: Int) {
         val url = HttpUrl.Builder().scheme("http").host(host).port(port).build()
         val request = Request.Builder().url(url).build()
         webSocket = sharedClient.newWebSocket(request, object : WebSocketListener() {
+            private var waitingForSnapshot = false
+
             override fun onOpen(webSocket: WebSocket, response: Response): Unit = synchronized(this@WebSocketManager) {
                 if (this@WebSocketManager.webSocket === webSocket) {
                     val hello = HelloCommand(clientID, deviceName, 2, gridRows,
-                        Base64.encodeToString(clientNonce, Base64.NO_WRAP))
+                        Base64.encodeToString(clientNonce, Base64.NO_WRAP), supportsIconReuse = true, reportsPage = true)
                     webSocket.send(clientJson.encodeToString(ClientCommand.serializer(), hello))
                 }
             }
@@ -65,19 +69,43 @@ class WebSocketManager(
                 }
             }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString): Unit = synchronized(this@WebSocketManager) {
-                if (this@WebSocketManager.webSocket !== webSocket) return@synchronized
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                val manager = this@WebSocketManager
                 try {
-                    val plaintext = requireNotNull(session).open(bytes.toByteArray())
-                    val message = json.decodeFromString<ServerMessage>(plaintext.decodeToString())
-                    if (!paired) {
-                        require(message is PairingApproved)
-                        paired = true
-                        onPaired(requireNotNull(code))
+                    val active = synchronized(manager) {
+                        if (manager.webSocket !== webSocket) return
+                        requireNotNull(session)
                     }
-                    onMessage(message)
+                    // OkHttp serializes reads. Large artwork must not hold the UI send lock.
+                    val plaintext = active.open(bytes.toByteArray())
+                    val message = json.decodeFromString<ServerMessage>(plaintext.decodeToString())
+                    synchronized(manager) {
+                        if (manager.webSocket !== webSocket) return
+                        if (!paired) {
+                            require(message is PairingApproved)
+                            paired = true
+                            onPaired(requireNotNull(code))
+                        }
+                    }
+                    if (message is PageSync) {
+                        if (waitingForSnapshot && message.partial) return
+                        val restored = message.restoreIcons(lastPages)
+                        if (restored == null) {
+                            check(!waitingForSnapshot)
+                            waitingForSnapshot = true
+                            requestSync()
+                            return
+                        }
+                        waitingForSnapshot = false
+                        lastPages = restored.page
+                        reportsPage = restored.reportsPage
+                        onMessage(restored)
+                    } else {
+                        if (message is LockStateChanged && message.isLocked) lastPages = emptyList()
+                        onMessage(message)
+                    }
                 } catch (_: Exception) {
-                    closeCurrent(webSocket)
+                    synchronized(manager) { closeCurrent(webSocket) }
                 }
             }
 
@@ -114,7 +142,16 @@ class WebSocketManager(
         }
     }
 
-    fun triggerSlot(pageID: String, index: Int) = send(TriggerSlotCommand(pageID, index))
+    fun pageVisible(pageID: String?) {
+        if (reportsPage) send(PageVisibleCommand(pageID))
+    }
+
+    fun keyInput(pageID: String, index: Int, tileID: String, input: KeyInput) =
+        send(KeyInputCommand(pageID, index, tileID, input))
+
+    fun setLevel(pageID: String, index: Int, tileID: String, value: Int) = send(SetLevelCommand(pageID, index, tileID, value))
+
+    fun triggerSlot(pageID: String, index: Int, tileID: String?) = send(TriggerSlotCommand(pageID, index, tileID))
     fun requestSync() = send(RequestSyncCommand())
 
     private fun closeCurrent(socket: WebSocket) {

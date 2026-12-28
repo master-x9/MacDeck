@@ -4,8 +4,7 @@
 //
 //  Observable page state that owns the array of DeckPage objects,
 //  tracks the currently-selected (active) page, and persists to disk.
-//  All mutation methods accept a broadcastUpdate closure so the view
-//  layer can trigger network.broadcastPageUpdate() after any edit.
+//  The network manager observes saved and live pages for phone updates.
 //
 
 import AppKit
@@ -25,7 +24,7 @@ final class PageStore: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
 
     @Published var pages: [DeckPage] {
-        didSet { save() }
+        didSet { if !alreadySaved { save() } }
     }
     @Published var selectedPageID: UUID? {
         didSet {
@@ -49,6 +48,7 @@ final class PageStore: ObservableObject {
     @Published var showBrowserControlPage: Bool = true {
         didSet {
             UserDefaults.standard.set(showBrowserControlPage, forKey: "phonedeck.showBrowserControlPage")
+            browserMonitor.isEnabled = showBrowserControlPage
             if !showBrowserControlPage && isBrowserControlSelected {
                 selectedPageID = previousNonDynamicPageID ?? pages.first?.id
             }
@@ -165,7 +165,9 @@ final class PageStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private static let storageKey = "phonedeck.pages"
+    @Published private(set) var saveError: String?
+    private var canSave = true
+    private var alreadySaved = false
 
     private static var storageURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -188,21 +190,29 @@ final class PageStore: ObservableObject {
         self.showOBSPage = UserDefaults.standard.bool(forKey: "phonedeck.showOBSPage")
         self.showDiscordPage = UserDefaults.standard.bool(forKey: "phonedeck.showDiscordPage")
         
-        if let data = try? Data(contentsOf: Self.storageURL),
-           let decoded = try? JSONDecoder().decode([DeckPage].self, from: data),
-           !decoded.isEmpty {
-            let normalized = Self.normalizedPages(decoded)
-            self.pages = normalized
-            self.selectedPageID = normalized.first?.id
-
+        let file = Self.storageURL
+        let exists = FileManager.default.fileExists(atPath: file.path)
+        if exists, let data = try? Data(contentsOf: file),
+           let decoded = try? JSONDecoder().decode([DeckPage].self, from: data), !decoded.isEmpty {
+            self.pages = Self.normalizedPages(decoded)
         } else {
-            // Start with one empty default page.
-            let defaultPage = DeckPage(name: "Main", pageNumber: 1)
-            self.pages = [defaultPage]
-            self.selectedPageID = defaultPage.id
+            self.pages = Self.normalizedPages([Self.starterPage()])
+            if exists {
+                // Never overwrite an unrecognized deck with a blank one.
+                do {
+                    let backup = file.deletingLastPathComponent().appendingPathComponent("pages-\(UUID()).json")
+                    try FileManager.default.copyItem(at: file, to: backup)
+                    saveError = "Couldn’t read the saved deck. A copy is in PhoneDeck/\(backup.lastPathComponent)."
+                } catch {
+                    canSave = false
+                    saveError = "Couldn’t read or back up pages.json. Edits won’t be saved."
+                }
+            }
         }
+        self.selectedPageID = self.pages.first?.id
+        runningAppsMonitor.isEnabled = showRunningAppsPage
+        browserMonitor.isEnabled = showBrowserControlPage
 
-        // Re-publish when dynamic pages change so the UI updates.
         runningAppsMonitor.$runningAppsPage
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
@@ -249,78 +259,54 @@ final class PageStore: ObservableObject {
         self.previousNonDynamicPageID = self.selectedPageID
     }
 
-    private static func normalizedPages(_ pages: [DeckPage]) -> [DeckPage] {
-        pages.map { page in
-            var normalizedPage = page
-            if normalizedPage.tiles.count < DeckPage.slotCount {
-                normalizedPage.tiles.append(
-                    contentsOf: Array(repeating: nil, count: DeckPage.slotCount - normalizedPage.tiles.count)
-                )
-            } else if normalizedPage.tiles.count > DeckPage.slotCount {
-                normalizedPage.tiles = Array(normalizedPage.tiles.prefix(DeckPage.slotCount))
-            }
-            normalizedPage.tiles = normalizedPage.tiles.map { tile -> DeckTile? in
-                guard var tile else { return nil }
-
-                // If icon already present, keep it.
-                if tile.iconData != nil { return tile }
-
-                switch tile.tileType {
-                case .app(let bundleID, _):
-                    if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-                        tile.iconData = icon.pngData(size: CGSize(width: 128, height: 128))
-                    } else {
-                        tile.iconData = SFSymbolIconGenerator.generate(
-                            symbolName: "app.dashed",
-                            foreground: NSColor.white,
-                            background: NSColor.systemGray
-                        )
-                    }
-                case .systemControl(let action):
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: action.defaultSystemImageName,
-                        foreground: NSColor.white,
-                        background: NSColor.clear
-                    )
-                case .website:
-                    // Leave nil here so populateMissingWebsiteIcons() can fetch a favicon async.
-                    // Provide a temporary fallback so the phone has something to render until then.
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: "globe",
-                        foreground: NSColor.white,
-                        background: NSColor.systemBlue
-                    )
-                case .shortcut:
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: "bolt.fill",
-                        foreground: NSColor.white,
-                        background: NSColor.systemPurple
-                    )
-                case .browserControl:
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: "safari",
-                        foreground: NSColor.white,
-                        background: NSColor.clear
-                    )
-                case .obsControl(let action):
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: action.defaultSystemImageName,
-                        foreground: NSColor.white,
-                        background: NSColor.systemRed
-                    )
-                case .discordControl(let action):
-                    tile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: action.defaultSystemImageName,
-                        foreground: NSColor.white,
-                        background: NSColor(calibratedRed: 0.345, green: 0.396, blue: 0.949, alpha: 1)
-                    )
-                }
-
-                return tile
-            }
-            return normalizedPage
+    private static func starterPage() -> DeckPage {
+        var page = DeckPage(name: "Main", pageNumber: 1)
+        let controls: [SystemControlAction?] = [.previousTrack, .playPause, .nextTrack, .mute, .volumeUp,
+                                                .brightnessDown, .brightnessUp, .keepAwake, nil, .volumeDown]
+        for (index, action) in controls.enumerated() {
+            guard let action else { continue }
+            let color = index < 3 ? "blue" : [3, 4, 9].contains(index) ? "teal" : nil
+            page.tiles[index] = DeckTile(slotIndex: index, tileType: .systemControl(action: action), keyColor: color)
         }
+        return page
+    }
+
+    private static func normalizedPages(_ pages: [DeckPage]) -> [DeckPage] {
+        var pageIDs = Set<UUID>()
+        var keyIDs = Set<UUID>()
+        return pages.enumerated().map { position, original in
+            var page = original
+            if !pageIDs.insert(page.id).inserted { page.id = UUID() }
+            page.pageNumber = position + 1
+            page.tiles = (0..<DeckPage.slotCount).map { i in
+                guard original.tiles.indices.contains(i), var key = original.tiles[i] else { return nil }
+                key.slotIndex = i
+                if !keyIDs.insert(key.id).inserted { key.id = UUID() }
+                key.clearDisplayState()
+                if key.iconData == nil { key.iconData = defaultIcon(for: key.tileType) }
+                return key
+            }
+            return page
+        }
+    }
+
+    private static func defaultIcon(for type: TileType) -> Data? {
+        let background: NSColor
+        switch type {
+        case .app(let id, _):
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                return NSWorkspace.shared.icon(forFile: url.path).pngData()
+            }
+            background = .systemGray
+        case .website(let url, _):
+            if let cached = WebsiteIconLoader.cachedIconData(for: url) { return cached }
+            background = .systemBlue
+        case .shortcut: background = .systemPurple
+        case .obsControl: background = .systemRed
+        case .discordControl: background = .systemIndigo
+        default: background = .clear
+        }
+        return SFSymbolIconGenerator.generate(symbolName: type.systemImageName, foreground: .white, background: background)
     }
 
     private let saveQueue = DispatchQueue(label: "com.macdeck.pagestore.save", qos: .utility)
@@ -328,7 +314,26 @@ final class PageStore: ObservableObject {
 
     func flushPendingSave() { saveQueue.sync {} }
 
+    nonisolated private static func writeDeck(_ data: Data, pages: [DeckPage], to url: URL) throws {
+        // Older releases cannot decode a link or a sequence. Preserve the pre-upgrade file once.
+        let backup = url.deletingLastPathComponent().appendingPathComponent("pages-before-workflows.json")
+        if !FileManager.default.fileExists(atPath: backup.path),
+           FileManager.default.fileExists(atPath: url.path),
+           pages.contains(where: { page in
+               page.tiles.contains { key in
+                   switch key?.tileType {
+                   case .pageLink, .multiAction, .tool: true
+                   default: false
+                   }
+               }
+           }) {
+            try FileManager.default.copyItem(at: url, to: backup)
+        }
+        try data.write(to: url, options: .atomic)
+    }
+
     private func save() {
+        guard canSave else { return }
         #if DEBUG
         let start = CFAbsoluteTimeGetCurrent()
         #endif
@@ -336,15 +341,16 @@ final class PageStore: ObservableObject {
         let url = Self.storageURL
 
         saveWorkItem?.cancel()
-        let workItem = DispatchWorkItem {
+        let workItem = DispatchWorkItem { [weak self] in
             #if DEBUG
             let workStart = CFAbsoluteTimeGetCurrent()
             #endif
             do {
                 let data = try JSONEncoder().encode(pagesCopy)
-                try data.write(to: url, options: .atomic)
+                try Self.writeDeck(data, pages: pagesCopy, to: url)
             } catch {
-                NSLog("MacDeck: failed to persist pages: \(error)")
+                let description = error.localizedDescription
+                Task { @MainActor [weak self] in self?.saveError = "Couldn’t save this deck. \(description)" }
             }
             #if DEBUG
             let workEnd = CFAbsoluteTimeGetCurrent()
@@ -368,171 +374,148 @@ final class PageStore: ObservableObject {
         selectedPageID = page.id
     }
 
+    func duplicatePage(_ source: DeckPage) {
+        var copy = source
+        copy.id = UUID()
+        copy.name += " Copy"
+        copy.pageNumber = pages.count + 1
+        copy.triggerBundleIDs = []
+        for slot in copy.tiles.indices { copy.tiles[slot]?.id = UUID() }
+        pages.append(copy)
+        selectedPageID = copy.id
+    }
+
+    func installPlugin(_ plugin: DeckPlugin) async throws {
+        try await addImportedPages([plugin.page()], backup: false)
+    }
+
+    func addImportedPages(_ imported: [DeckPage], backup: Bool = true) async throws {
+        guard canSave, !imported.isEmpty, pages.count + imported.count <= 256 else {
+            throw DeckError("Check deck storage and the 256 page limit.")
+        }
+        let original = pages
+        var incoming = Self.normalizedPages(imported)
+        for i in incoming.indices { incoming[i].pageNumber += original.count }
+        let combined = original + incoming
+        let url = Self.storageURL
+        let (data, prior) = try await Task.detached(priority: .utility) {
+            let data = try JSONEncoder().encode(combined)
+            let prior = backup ? try DeckProfile(pages: original).encoded() : nil
+            return (data, prior)
+        }.value
+        guard original == pages else { throw DeckError("The deck changed during import. Try again.") }
+        // A failed backup or write must leave the editor and the phone on the original deck.
+        try saveQueue.sync {
+            if let prior {
+                let backupURL = url.deletingLastPathComponent().appendingPathComponent("MacDeck Before Import.json")
+                try prior.write(to: backupURL, options: .atomic)
+            }
+            try Self.writeDeck(data, pages: combined, to: url)
+        }
+        alreadySaved = true
+        pages = combined
+        alreadySaved = false
+        selectedPageID = incoming[0].id
+        saveError = nil
+    }
+
+    func createFolder(at slot: Int, name: String) {
+        guard let index = activePageIndex, pages[index].tiles.indices.contains(slot),
+              pages[index].tiles[slot] == nil, !name.isEmpty else { return }
+        let parent = pages[index]
+        var child = DeckPage(name: name, pageNumber: pages.count + 1)
+        let back = TileType.pageLink(pageID: parent.id, name: parent.name)
+        child.tiles[0] = DeckTile(slotIndex: 0, tileType: back, customLabel: "Back",
+                                  iconData: SFSymbolIconGenerator.generate(symbolName: "arrow.uturn.backward",
+                                                                           foreground: .white, background: .clear))
+        let link = TileType.pageLink(pageID: child.id, name: name)
+        var updated = pages
+        updated[index].tiles[slot] = DeckTile(slotIndex: slot, tileType: link, iconData: Self.defaultIcon(for: link))
+        updated.append(child)
+        pages = updated
+        selectedPageID = child.id
+    }
+
     func deletePage(_ pageID: UUID) {
-        guard pages.count > 1 else { return } // keep at least one page
-        pages.removeAll { $0.id == pageID }
-        if selectedPageID == pageID {
-            selectedPageID = pages.first?.id
-        }
-        if previousNonDynamicPageID == pageID {
-            previousNonDynamicPageID = pages.first?.id
-        }
-    }
-
-    func renamePage(_ pageID: UUID, to name: String, broadcastUpdate: (() -> Void)? = nil) {
-        guard let idx = pages.firstIndex(where: { $0.id == pageID }) else { return }
-        pages[idx].name = name
-        broadcastUpdate?()
-    }
-
-    // MARK: - Tile mutations
-
-    /// Assigns a tile to a slot on the active page. If the tile comes from the
-    /// Apps library, callers should pre-populate `tile.iconData` via
-    /// `NSImage.pngData(size:)` before calling this method.
-    func assignTile(_ tile: DeckTile, toSlot slot: Int, broadcastUpdate: (() -> Void)? = nil) {
-        #if DEBUG
-        let assignStart = CFAbsoluteTimeGetCurrent()
-        #endif
-        guard let idx = activePageIndex, slot >= 0, slot < DeckPage.slotCount else { return }
-        var updatedTile = tile
-        updatedTile.slotIndex = slot
-
-        // Ensure System Controls and Shortcuts get an icon rendered for the client.
-        if updatedTile.iconData == nil {
-            switch updatedTile.tileType {
-            case .systemControl(let action):
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: action.defaultSystemImageName,
-                    foreground: NSColor.white,
-                    background: NSColor.clear
-                )
-            case .shortcut:
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: "bolt.fill",
-                    foreground: NSColor.white,
-                    background: NSColor.systemPurple
-                )
-            case .website(let url, _):
-                if let cached = WebsiteIconLoader.cachedIconData(for: url) {
-                    updatedTile.iconData = cached
-                } else {
-                    updatedTile.iconData = SFSymbolIconGenerator.generate(
-                        symbolName: "globe",
-                        foreground: NSColor.white,
-                        background: NSColor.systemBlue
-                    )
-                }
-                pages[idx].tiles[slot] = updatedTile
-                broadcastUpdate?()
-
-                if WebsiteIconLoader.cachedIconData(for: url) == nil {
-                    let pageID = pages[idx].id
-                    let tileID = updatedTile.id
-                    Task { [weak self] in
-                        guard let iconData = await WebsiteIconLoader.iconData(for: url) else { return }
-                        await MainActor.run {
-                            guard let self = self,
-                                  let activeIdx = self.pages.firstIndex(where: { $0.id == pageID }),
-                                  let current = self.pages[activeIdx].tiles[slot],
-                                  current.id == tileID, current.hasCustomIcon != true,
-                                  case .website(let currentUrl, _) = current.tileType, currentUrl == url else { return }
-
-                            self.pages[activeIdx].tiles[slot]?.iconData = iconData
-                            broadcastUpdate?()
-                        }
-                    }
-                }
-                return
-            case .app:
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: "app.dashed",
-                    foreground: NSColor.white,
-                    background: NSColor.systemGray
-                )
-            case .browserControl:
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: "safari",
-                    foreground: NSColor.white,
-                    background: NSColor.clear
-                )
-            case .obsControl(let action):
-                // Not user-placeable from the Library today (OBS tiles are
-                // auto-generated by OBSControlManager, which always sets
-                // iconData itself) — handled here anyway so this switch
-                // stays exhaustive and safe if that ever changes.
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: action.defaultSystemImageName,
-                    foreground: NSColor.white,
-                    background: NSColor.systemRed
-                )
-            case .discordControl(let action):
-                updatedTile.iconData = SFSymbolIconGenerator.generate(
-                    symbolName: action.defaultSystemImageName,
-                    foreground: NSColor.white,
-                    background: NSColor(calibratedRed: 0.345, green: 0.396, blue: 0.949, alpha: 1)
-                )
+        guard pages.count > 1, pages.contains(where: { $0.id == pageID }) else { return }
+        var updated = pages.filter { $0.id != pageID }
+        for i in updated.indices {
+            updated[i].pageNumber = i + 1
+            for slot in updated[i].tiles.indices {
+                if case .pageLink(pageID, _) = updated[i].tiles[slot]?.tileType { updated[i].tiles[slot] = nil }
             }
         }
-
-        pages[idx].tiles[slot] = updatedTile
-        broadcastUpdate?()
-        #if DEBUG
-        let end = CFAbsoluteTimeGetCurrent()
-        NSLog("MacDeck: assignTile took \((end - assignStart) * 1000)ms")
-        #endif
+        pages = updated
+        if selectedPageID == pageID { selectedPageID = pages.first?.id }
+        if previousNonDynamicPageID == pageID { previousNonDynamicPageID = pages.first?.id }
     }
 
-    /// Assigns a tile built from an app entry (with icon encoding baked in).
-    func assignAppTile(bundleID: String, name: String, icon: NSImage, toSlot slot: Int, broadcastUpdate: (() -> Void)? = nil) {
+    func renamePage(_ pageID: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = pages.firstIndex(where: { $0.id == pageID }) else { return }
+        var updated = pages
+        updated[index].name = name
+        for i in updated.indices {
+            for slot in updated[i].tiles.indices {
+                if case .pageLink(pageID, _) = updated[i].tiles[slot]?.tileType {
+                    updated[i].tiles[slot]?.tileType = .pageLink(pageID: pageID, name: name)
+                }
+            }
+        }
+        pages = updated
+    }
+
+    func assignTile(_ tile: DeckTile, toSlot slot: Int) {
+        guard let idx = activePageIndex, pages[idx].tiles.indices.contains(slot),
+              tile.tileType.isValid, tile.validOptions else { return }
+        var key = tile
+        if case .pageLink(let id, _) = key.tileType {
+            guard let target = pages.first(where: { $0.id == id }), id != selectedPageID else { return }
+            key.tileType = .pageLink(pageID: id, name: target.name)
+        }
+        key.clearDisplayState()
+        key.slotIndex = slot
+        if key.iconData == nil { key.iconData = Self.defaultIcon(for: key.tileType) }
+        pages[idx].tiles[slot] = key
+
+        guard tile.iconData == nil, case .website(let url, _) = key.tileType,
+              WebsiteIconLoader.cachedIconData(for: url) == nil else { return }
+        let pageID = pages[idx].id
+        Task { [weak self] in
+            guard let icon = await WebsiteIconLoader.iconData(for: url), let self,
+                  let index = self.pages.firstIndex(where: { $0.id == pageID }),
+                  let current = self.pages[index].tiles[slot], current.id == tile.id,
+                  current.hasCustomIcon != true, current.tileType == tile.tileType else { return }
+            self.pages[index].tiles[slot]?.iconData = icon
+        }
+    }
+
+    func assignAppTile(bundleID: String, name: String, icon: NSImage, toSlot slot: Int) {
         let iconData = icon.pngData(size: CGSize(width: 128, height: 128))
         let tile = DeckTile(
             slotIndex: slot,
             tileType: .app(bundleIdentifier: bundleID, name: name),
             iconData: iconData
         )
-        assignTile(tile, toSlot: slot, broadcastUpdate: broadcastUpdate)
+        assignTile(tile, toSlot: slot)
     }
 
-    func removeTile(atSlot slot: Int, broadcastUpdate: (() -> Void)? = nil) {
-        #if DEBUG
-        let start = CFAbsoluteTimeGetCurrent()
-        #endif
-        guard let idx = activePageIndex, slot >= 0, slot < DeckPage.slotCount else { return }
+    func removeTile(atSlot slot: Int) {
+        guard let idx = activePageIndex, pages[idx].tiles.indices.contains(slot) else { return }
         pages[idx].tiles[slot] = nil
-        broadcastUpdate?()
-        #if DEBUG
-        let end = CFAbsoluteTimeGetCurrent()
-        NSLog("MacDeck: removeTile took \((end - start) * 1000)ms")
-        #endif
     }
 
-    /// Moves a tile from one slot to another on the active page.
-    func moveTile(from sourceSlot: Int, to destinationSlot: Int, broadcastUpdate: (() -> Void)? = nil) {
-        guard let idx = activePageIndex,
-              sourceSlot >= 0, sourceSlot < DeckPage.slotCount,
-              destinationSlot >= 0, destinationSlot < DeckPage.slotCount,
-              sourceSlot != destinationSlot else { return }
-        let sourceTile = pages[idx].tiles[sourceSlot]
-        let destTile = pages[idx].tiles[destinationSlot]
-
-        // Swap slots (if destination has a tile, move it to source)
-        if var s = sourceTile {
-            s.slotIndex = destinationSlot
-            pages[idx].tiles[destinationSlot] = s
-        } else {
-            pages[idx].tiles[destinationSlot] = nil
-        }
-        if var d = destTile {
-            d.slotIndex = sourceSlot
-            pages[idx].tiles[sourceSlot] = d
-        } else {
-            pages[idx].tiles[sourceSlot] = nil
-        }
-        broadcastUpdate?()
+    func moveTile(from sourceSlot: Int, to destinationSlot: Int) {
+        guard let idx = activePageIndex, sourceSlot != destinationSlot,
+              pages[idx].tiles.indices.contains(sourceSlot), pages[idx].tiles.indices.contains(destinationSlot),
+              pages[idx].tiles[sourceSlot] != nil else { return }
+        var tiles = pages[idx].tiles
+        tiles.swapAt(sourceSlot, destinationSlot)
+        tiles[sourceSlot]?.slotIndex = sourceSlot
+        tiles[destinationSlot]?.slotIndex = destinationSlot
+        pages[idx].tiles = tiles
     }
 
-    /// Reorders pages in the sidebar (for drag-to-reorder).
     func movePage(from source: IndexSet, to destination: Int) {
         var updated = pages
         updated.move(fromOffsets: source, toOffset: destination)
@@ -592,6 +575,14 @@ final class BrowserMonitor: ObservableObject {
     static let browserPageID = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
     
     @Published private(set) var browserPage: DeckPage?
+    private(set) var targetBrowser: NSRunningApplication?
+    var isEnabled = false {
+        didSet {
+            guard oldValue != isEnabled else { return }
+            if isEnabled { checkActiveApp() }
+            else { stopPolling() }
+        }
+    }
     
     // Internal state to prevent AppleScript polling from stacking up and causing massive delays
     private var isRefreshingTabs = false
@@ -615,8 +606,6 @@ final class BrowserMonitor: ObservableObject {
     ]
     
     init() {
-        checkActiveApp()
-        
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(appActivated),
@@ -651,6 +640,7 @@ final class BrowserMonitor: ObservableObject {
     }
     
     func triggerImmediateRefresh() {
+        guard isEnabled else { return }
         guard let app = NSWorkspace.shared.frontmostApplication,
               let bundleID = app.bundleIdentifier,
               let appName = getBrowserAppName(bundleID: bundleID, localizedName: app.localizedName) else { return }
@@ -658,6 +648,7 @@ final class BrowserMonitor: ObservableObject {
     }
     
     private func checkActiveApp() {
+        guard isEnabled else { return }
         guard let app = NSWorkspace.shared.frontmostApplication,
               let bundleID = app.bundleIdentifier else { return }
         
@@ -670,10 +661,13 @@ final class BrowserMonitor: ObservableObject {
         }
         
         if let appName = getBrowserAppName(bundleID: bundleID, localizedName: app.localizedName) {
+            if targetBrowser?.processIdentifier != app.processIdentifier {
+                stopPolling()
+            }
+            targetBrowser = app
             startPolling(for: bundleID, appName: appName)
         } else {
             stopPolling()
-            browserPage = nil
         }
     }
     
@@ -702,7 +696,7 @@ final class BrowserMonitor: ObservableObject {
         
         refreshTabs(for: bundleID, appName: appName, sessionID: sessionID)
         
-        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshTabs(for: bundleID, appName: appName, sessionID: sessionID)
             }
@@ -710,6 +704,7 @@ final class BrowserMonitor: ObservableObject {
     }
     
     private func stopPolling() {
+        targetBrowser = nil
         timer?.invalidate()
         timer = nil
         currentSessionID = UUID() // Invalidate any running tasks
@@ -817,17 +812,18 @@ final class BrowserMonitor: ObservableObject {
 
         // Ensure the session is still valid after creating page
         guard sessionID == currentSessionID else { return }
-        self.browserPage = newPage
+        self.browserPage = newPage.retainingKeyIDs(from: browserPage)
     }
     
     @MainActor
     private func rebuildCurrentPage() {
         guard browserPage != nil else { return }
-        self.browserPage = Self.createPage(tabs: lastTabs, isNewTab: lastIsNewTab, bundleID: lastBundleID) { [weak self] in
+        let newPage = Self.createPage(tabs: lastTabs, isNewTab: lastIsNewTab, bundleID: lastBundleID) { [weak self] in
             Task { @MainActor in
                 self?.rebuildCurrentPage()
             }
         }
+        browserPage = newPage.retainingKeyIDs(from: browserPage)
     }
     
     private static func fetchTopSitesFromSQLite(dbPath: String) -> [(title: String, url: String)] {

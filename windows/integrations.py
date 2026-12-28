@@ -54,7 +54,7 @@ COUNT = re.compile(r"\b([0-9]+\+?)\s+(?:unread\s+)?(?:mentions?|messages?|notifi
 def tile(page_id, slot, kind, action, label, name=None):
     return DeckTile(slotIndex=slot, tileType=TileType(type=kind, action=action, name=name),
                     customLabel=label, iconData=get_icon(action or kind),
-                    id=str(uuid.uuid5(uuid.UUID(page_id), str(slot))).upper())
+                    id=str(uuid.uuid5(uuid.UUID(page_id), f"{slot}:{action}:{name}")).upper())
 
 
 def call_buttons(buttons):
@@ -397,6 +397,7 @@ class OBS:
                     active = self.request("Get" + group + "Status")["outputActive"]
                     verb = "Stop" if active else "Start"
                     page.tiles[slot] = tile(OBS_ID, slot, "obsControl", verb + group, verb + " " + label)
+                    page.tiles[slot].isActive = active
                 page.tiles[2] = tile(OBS_ID, 2, "obsControl", "ToggleReplayBuffer", "Replay Buffer")
                 mic = self.request("GetSpecialInputs").get("mic1")
                 if mic:
@@ -415,6 +416,7 @@ class OBS:
                         break
                     label = ("✓ " if name == scenes["currentProgramSceneName"] else "") + name
                     page.tiles[i] = tile(OBS_ID, i, "obsControl", "SetCurrentProgramScene", label, name)
+                    page.tiles[i].isActive = name == current
                 self.status = "Connected to OBS"
                 return page
             except Exception as exc:
@@ -425,7 +427,7 @@ class OBS:
     def execute(self, target):
         with self.lock:
             if self.socket is None:
-                return
+                raise RuntimeError("OBS is disconnected")
             if target.action == "SetCurrentProgramScene":
                 self.request(target.action, sceneName=target.name)
             elif target.action == "ToggleInputMute":
