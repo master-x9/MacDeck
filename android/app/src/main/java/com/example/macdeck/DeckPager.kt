@@ -178,7 +178,7 @@ internal fun DeckPager(
 }
 
 @Composable
-private fun NeoBar(name: String, current: Int, total: Int, enabled: Boolean, picker: Modifier, goTo: (Int) -> Unit) {
+private fun NeoBar(name: String, current: Int, total: Int, enabled: Boolean, modifier: Modifier, goTo: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center) {
         if (total > 1) {
@@ -186,7 +186,7 @@ private fun NeoBar(name: String, current: Int, total: Int, enabled: Boolean, pic
                 Icon(Icons.Default.ChevronLeft, "Previous page", tint = Color.White)
             }
         }
-        Row(Modifier.weight(1f, fill = false).widthIn(max = 280.dp).fillMaxWidth().fillMaxHeight().then(picker)
+        Row(Modifier.weight(1f, fill = false).widthIn(max = 280.dp).fillMaxWidth().fillMaxHeight().then(modifier)
             .padding(vertical = 8.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black)
             .border(1.dp, Color(0xFF26292C), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
