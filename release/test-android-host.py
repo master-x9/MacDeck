@@ -18,7 +18,8 @@ sys.path.insert(0, str(root / 'windows'))
 from network import NetworkManager
 from page_store import PageStore
 
-APPLICATION_ID = "com.example.macdeck.preview" if "--preview" in sys.argv else "com.example.macdeck"
+PREVIEW = "--preview" in sys.argv
+APPLICATION_ID = "com.example.macdeck.preview" if PREVIEW else "com.example.macdeck"
 
 
 def shell(*args):
@@ -97,24 +98,39 @@ async def exercise_release(host, main, folder):
     async def command(*args):
         await asyncio.to_thread(shell, *args)
 
+    async def rotate(rotation):
+        if sdk >= 35:
+            await command("wm", "user-rotation", "lock", str(rotation))
+        else:
+            await command("settings", "put", "system", "accelerometer_rotation", "0")
+            await command("settings", "put", "system", "user_rotation", str(rotation))
+
+    async def submit(label):
+        # On short landscape displays the keyboard can cover the dialog buttons.
+        if PREVIEW:
+            await command("input", "keyevent", "KEYCODE_ENTER")
+        else:
+            await asyncio.to_thread(tap, label)
+
     launch = ("am", "start", "-W", "-n", f"{APPLICATION_ID}/com.example.macdeck.MainActivity")
-    await command("settings", "put", "system", "accelerometer_rotation", "0")
-    await command("settings", "put", "system", "user_rotation", "0")
+    sdk = int(await asyncio.to_thread(shell, "getprop", "ro.build.version.sdk"))
+    start, end = (1, 0) if PREVIEW else (0, 1)
     await command(*launch)
-    await asyncio.to_thread(tap, "Connect by IP")
+    await rotate(start)
+    await asyncio.to_thread(tap, "Connect by IP", start)
     await asyncio.to_thread(enter, "10.0.2.2")
-    await asyncio.to_thread(tap, "Connect")
+    await submit("Connect")
     await wait_until(lambda: host.available_phones)
     assert await host.select_phone(host.available_phones[0]["id"])
     await asyncio.to_thread(tap, "Enter code instead")
     await asyncio.to_thread(enter, host.pairing["code"].replace(" ", ""))
-    await asyncio.to_thread(tap, "Pair")
+    await submit("Pair")
     await wait_until(lambda: host.visible_page == main.id)
     client = host.connected_client_id
-    await asyncio.to_thread(tap, "Studio", 0)
+    await asyncio.to_thread(tap, "Studio", start)
     await wait_until(lambda: host.visible_page == folder.id)
-    await command("settings", "put", "system", "user_rotation", "1")
-    await asyncio.to_thread(tap, "Back", 1)
+    await rotate(end)
+    await asyncio.to_thread(tap, "Back", end)
     await wait_until(lambda: host.visible_page == main.id)
     await command("am", "force-stop", APPLICATION_ID)
     await wait_until(lambda: host.active_phone is None)
