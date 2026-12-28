@@ -452,7 +452,7 @@ final class DeckNetworkManager: ObservableObject {
                 guard let self, let peer, self.peers[peer.id] != nil else { return }
                 switch state {
                 case .ready: self.receive(on: peer)
-                case .failed, .cancelled: self.close(peer)
+                case .failed, .cancelled: self.close(peer, transportEnded: true)
                 default: break
                 }
             }
@@ -464,8 +464,9 @@ final class DeckNetworkManager: ObservableObject {
         }
     }
 
-    private func close(_ peer: Peer) {
+    private func close(_ peer: Peer, transportEnded: Bool = false) {
         guard peers.removeValue(forKey: peer.id) != nil else { return }
+        let resume = activePeer === peer || (pairingPhoneID == peer.id && pairingCode == nil)
         if activePeer === peer {
             for id in remoteRuns { running[id]?.cancel() }
             for request in mixing.values where request.remote { request.task.cancel() }
@@ -482,6 +483,15 @@ final class DeckNetworkManager: ObservableObject {
         }
         peer.connection.cancel()
         refreshPhones()
+        // A reconnect can send HELLO before the old socket finishes closing.
+        if transportEnded, resume, let clientID = peer.clientID { resumePreferred(clientID) }
+    }
+
+    private func resumePreferred(_ clientID: String) {
+        guard activePeer == nil, pairingPhoneID == nil, preferredPhone == clientID,
+              let waiting = peers.values.first(where: { $0.clientID == clientID && $0.session == nil }),
+              TrustedDeviceStore.shared.secret(for: clientID) != nil else { return }
+        selectPhone(waiting.id)
     }
 
     private func refreshPhones() {
@@ -528,7 +538,7 @@ final class DeckNetworkManager: ObservableObject {
             let opcode = (info as? NWProtocolWebSocket.Metadata)?.opcode
             Task { @MainActor [weak self, weak peer] in
                 guard let self, let peer, self.peers[peer.id] != nil else { return }
-                if error != nil || opcode == .close { self.close(peer); return }
+                if error != nil || opcode == .close { self.close(peer, transportEnded: true); return }
                 if let data, opcode == .text || opcode == .binary {
                     self.handleIncoming(data, isBinary: opcode == .binary, from: peer)
                 }
@@ -559,10 +569,7 @@ final class DeckNetworkManager: ObservableObject {
             peer.reportsPage = reportsPage
             refreshPhones()
             sendPlain(ServerMessage.pairingPending, to: peer.connection)
-            if activePeer == nil, pairingPhoneID == nil, preferredPhone == clientID,
-               TrustedDeviceStore.shared.secret(for: clientID) != nil {
-                selectPhone(peer.id)
-            }
+            resumePreferred(clientID)
             return
         }
 

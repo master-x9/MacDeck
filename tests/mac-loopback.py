@@ -119,9 +119,13 @@ async def run(home):
                 await phone.send(command="PAGE_VISIBLE", pageID=main["id"])
                 await phone.send(command="PING")
                 assert await phone.recv() == dict(type="pong")
-            async with connect(url) as socket:
+            async with connect(url) as stale, connect(url) as socket:
+                # Only the first phone gets manually selected by the fixture.
+                await PhoneClient(stale, phone.client_id).join()
+                assert json.loads(await stale.recv())["type"] == "secureChallenge"
                 trusted = PhoneClient(socket, phone.client_id)
-                await trusted.join(name=home.name)
+                await trusted.join()
+                await stale.close()
                 await trusted.authenticate(code)
                 assert (await trusted.recv())["type"] == "pairingApproved"
                 assert (await trusted.recv())["type"] == "lockStateChanged"
@@ -134,6 +138,14 @@ async def run(home):
                 assert (await trusted.recv())["page"] == []
                 await trusted.send(command="REQUEST_SYNC")
                 assert (await trusted.recv())["page"] == []
+                async with connect(url) as retry:
+                    fresh = PhoneClient(retry, phone.client_id)
+                    await fresh.join()
+                    await trusted.send(command="PING")
+                    assert await trusted.recv() == dict(type="pong")
+                    await socket.close()
+                    await fresh.authenticate(code)
+                    assert (await fresh.recv())["type"] == "pairingApproved"
         print("Mac encrypted pairing, page links, draft visibility, lock cancellation, live visibility, reuse, manual sync and trusted reconnect passed")
     finally:
         (home / "stop").touch()

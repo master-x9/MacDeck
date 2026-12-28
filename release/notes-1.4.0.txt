@@ -10,6 +10,6 @@ Use Edit → Tools to add a volume dial, an app mixer, a soundboard, text snippe
 
 Assign gestures, resize keys and save window layouts. Back up your pages with Export Profile. The Marketplace includes six editable packs. Spotify, Home Assistant and local programs can be configured on the desktop.
 
-Pair the updated Android companion to use live keys, gestures and the trackpad. If your computer isn’t listed, open Devices on the desktop and use Connect by IP on the phone. Live readings pause when the phone goes into the background. Older phones keep their existing controls.
+Pair the updated Android companion to use live keys, gestures and the trackpad. The desktop now handles fast reconnects when the previous connection is still closing. If your computer isn’t listed, open Devices on the desktop and use Connect by IP on the phone. Live readings pause when the phone goes into the background. Older phones keep their existing controls.
 
 Back up your deck before upgrading. Older hosts cannot edit the new key types.

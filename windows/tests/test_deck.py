@@ -320,15 +320,31 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 await client.send(command="PING")
                 self.assertEqual(await client.recv(), dict(type="pong"))
             self.store.selected_page_id = self.page.id
-            async with connect(address) as socket:
+            async with connect(address) as stale, connect(address) as socket:
+                # The next HELLO can arrive before the previous challenge's close frame.
+                await PhoneClient(stale, client.client_id).join()
+                self.assertEqual(json.loads(await stale.recv())["type"], "secureChallenge")
                 again = PhoneClient(socket, client.client_id)
                 await again.join(reports_page=True)
+                await stale.close()
                 await again.authenticate(code)
                 self.assertEqual((await again.recv())["type"], "pairingApproved")
                 self.assertEqual((await again.recv())["type"], "pageSync")
                 self.assertEqual(await again.recv(), dict(type="switchToPage", pageID=draft.id))
                 self.store.clear_tile(draft.id, 1)
                 self.assertEqual([p["id"] for p in (await again.recv())["page"]], [self.page.id])
+                async with connect(address) as retry:
+                    fresh = PhoneClient(retry, client.client_id)
+                    await fresh.join()
+                    self.assertIsNone(self.net.pairing)
+                    await socket.close()
+                    await fresh.authenticate(code)
+                    self.assertEqual((await fresh.recv())["type"], "pairingApproved")
+                    async with connect(address) as waiting:
+                        await PhoneClient(waiting, client.client_id).join()
+                        await self.net.disconnect_device(client.client_id)
+                        self.assertIsNone(self.net.pairing)
+                        self.assertIsNone(self.net.preferred_phone)
 
     async def test_encrypted_phone_page_links_stale_keys_sync_and_disconnect(self):
         self.net.loop = asyncio.get_running_loop()

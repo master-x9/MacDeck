@@ -21,6 +21,7 @@ from qrcode.image.pil import PilImage
 from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from cryptography.exceptions import InvalidTag
+from websockets.exceptions import ConnectionClosed
 import logging
 from typing import Optional, Callable
 try:
@@ -320,9 +321,7 @@ class NetworkManager:
             self.peers[phone.id] = phone
             self._refresh_phones()
             await websocket.send(ServerMessage.pairing_pending())
-            if (self.active_phone is None and self.pairing is None and self.preferred_phone == client_id
-                    and self.page_store.trusted_devices.secret(client_id)):
-                await self.select_phone(phone.id)
+            await self._resume_preferred(client_id)
 
             async for frame in websocket:
                 if phone.id not in self.peers or not isinstance(frame, bytes) or not phone.session:
@@ -361,7 +360,23 @@ class NetworkManager:
         finally:
             self.open_sockets.discard(websocket)
             if phone:
+                # A reconnect can send HELLO before the old socket finishes closing.
+                resume = self.active_phone is phone or (
+                    self.pairing is not None and self.pairing["id"] == phone.id and self.pairing["code"] is None)
                 self._remove_phone(phone)
+                if resume:
+                    await self._resume_preferred(phone.client_id)
+
+    async def _resume_preferred(self, client_id):
+        if self.active_phone or self.pairing or client_id != self.preferred_phone:
+            return
+        waiting = next((p for p in reversed(self.peers.values())
+                        if p.client_id == client_id and p.session is None), None)
+        if waiting and self.page_store.trusted_devices.secret(client_id):
+            try:
+                await self.select_phone(waiting.id)
+            except (ConnectionClosed, OSError):
+                pass  # The waiting socket's handler performs its own cleanup.
 
     def _refresh_phones(self):
         store = self.page_store.trusted_devices
