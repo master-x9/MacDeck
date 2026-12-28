@@ -36,21 +36,6 @@ private let keyColors: [String: Color] = [
 private let selectionRing = Color(red: 0.39, green: 0.66, blue: 1)
 
 extension SystemControlAction {
-    var glyphColor: Color {
-        switch self {
-        case .brightnessUp, .brightnessDown, .kbBrightnessDown, .kbBrightnessUp, .keepAwake:
-            Color(red: 1, green: 0.78, blue: 0.42)
-        case .volumeUp, .volumeDown, .mute, .unlockMac:
-            Color(red: 0.38, green: 0.9, blue: 0.76)
-        case .quitFrontmostApp, .screenRecord, .emptyTrash:
-            Color(red: 1, green: 0.52, blue: 0.52)
-        case .dnd, .sleepMac:
-            Color(red: 0.76, green: 0.8, blue: 0.87)
-        default:
-            Color(red: 0.53, green: 0.75, blue: 1)
-        }
-    }
-
     var keySymbol: String {
         switch self {
         case .brightnessUp, .brightnessDown, .playPause, .previousTrack, .nextTrack, .volumeUp,
@@ -409,7 +394,7 @@ private struct DeckKeyView: View {
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: min(size * 0.17, 24), style: .continuous)
         let tint = tile?.keyColor.flatMap { keyColors[$0] }
-        let outline: Color = selected || targeted ? selectionRing : active ? .mint : .white.opacity(hovered ? 0.42 : 0.15)
+        let outline: Color = selected || targeted ? selectionRing : .white.opacity(active ? 0.68 : hovered ? 0.42 : 0.15)
         return ZStack {
             shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.098, green: 0.106, blue: 0.118))
             if let tint { shape.fill(tint.opacity(0.37)) }
@@ -428,7 +413,6 @@ private struct DeckKeyView: View {
                                     .lineLimit(1).minimumScaleFactor(0.7)
                             }
                         }
-                        .foregroundStyle(tint == nil ? action.glyphColor : .white)
                         .frame(height: size * 0.67)
                     } else if tile.progress == nil, let detail = tile.detail {
                         Text(detail).font(.system(size: size * 0.20, weight: .semibold, design: .rounded))
@@ -445,7 +429,7 @@ private struct DeckKeyView: View {
                     }
                     if let progress = tile.progress {
                         ProgressView(value: Double(progress), total: 100)
-                            .tint(.mint).frame(width: size * 0.8, height: 2)
+                            .tint(.white).frame(width: size * 0.8, height: 2)
                     }
                     Text(tile.progress != nil ? tile.detail ?? tile.label : tile.label)
                         .font(.system(size: min(14, max(10, size * 0.11)), weight: .medium))
@@ -458,7 +442,7 @@ private struct DeckKeyView: View {
                     .foregroundStyle(selected || targeted ? selectionRing : .white.opacity(0.33))
             }
             if active {
-                Circle().fill(.mint).frame(width: size * 0.065, height: size * 0.065)
+                Circle().fill(.white).frame(width: size * 0.065, height: size * 0.065)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(size * 0.1)
             }
             shape.strokeBorder(outline, lineWidth: active || selected || targeted ? 2 : 1)
@@ -482,10 +466,10 @@ private struct LevelGauge: View {
                 let arc = Circle().trim(from: 0, to: 0.8)
                 arc.stroke(.white.opacity(0.18), lineWidth: size * 0.052).rotationEffect(.degrees(126))
                 Circle().trim(from: 0, to: Double(level) * 0.008)
-                    .stroke(.mint, style: StrokeStyle(lineWidth: size * 0.052, lineCap: .round))
+                    .stroke(.white, style: StrokeStyle(lineWidth: size * 0.052, lineCap: .round))
                     .rotationEffect(.degrees(126))
             } else {
-                ProgressView(value: Double(level), total: 100).tint(.mint)
+                ProgressView(value: Double(level), total: 100).tint(.white)
                     .frame(width: size * 0.72).offset(y: size * 0.17)
             }
             Text(muted ? "Mute" : "\(level)%")

@@ -413,11 +413,7 @@ final class DiscordControlManager: NSObject, ObservableObject {
             let isActive = channel.channelID == mostRecentActivityChannelID
             let label = channel.isDM ? channel.channelName : "#\(channel.channelName)"
             let fallbackSymbol = channel.isDM ? "person.circle.fill" : "number"
-            let fallbackIcon = SFSymbolIconGenerator.generate(
-                symbolName: fallbackSymbol,
-                foreground: .white,
-                background: isActive ? NSColor.systemRed : NSColor(calibratedRed: 0.345, green: 0.396, blue: 0.949, alpha: 1) // Discord blurple-ish
-            )
+            let fallbackIcon = SFSymbolIconGenerator.generate(symbolName: fallbackSymbol)
             tiles[index] = DeckTile(
                 slotIndex: index,
                 tileType: .discordControl(action: .openChannel(guildID: channel.guildID ?? "", channelID: channel.channelID, isDM: channel.isDM)),

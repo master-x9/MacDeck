@@ -265,8 +265,7 @@ final class PageStore: ObservableObject {
                                                 .brightnessDown, .brightnessUp, .keepAwake, nil, .volumeDown]
         for (index, action) in controls.enumerated() {
             guard let action else { continue }
-            let color = index < 3 ? "blue" : [3, 4, 9].contains(index) ? "teal" : nil
-            page.tiles[index] = DeckTile(slotIndex: index, tileType: .systemControl(action: action), keyColor: color)
+            page.tiles[index] = DeckTile(slotIndex: index, tileType: .systemControl(action: action))
         }
         return page
     }
@@ -298,22 +297,16 @@ final class PageStore: ObservableObject {
     }
 
     private static func defaultIcon(for type: TileType) -> Data? {
-        let background: NSColor
         switch type {
         case .app(let id, _):
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
                 return NSImage.deckIcon(at: url).pngData(size: NSImage.deckArtworkSize)
             }
-            background = .systemGray
         case .website(let url, _):
             if let cached = WebsiteIconLoader.cachedIconData(for: url) { return cached }
-            background = .systemBlue
-        case .shortcut: background = .clear
-        case .obsControl: background = .systemRed
-        case .discordControl: background = .systemIndigo
-        default: background = .clear
+        default: break
         }
-        return SFSymbolIconGenerator.generate(symbolName: type.systemImageName, foreground: .white, background: background)
+        return SFSymbolIconGenerator.generate(symbolName: type.systemImageName)
     }
 
     private let saveQueue = DispatchQueue(label: "com.macdeck.pagestore.save", qos: .utility)
@@ -433,8 +426,7 @@ final class PageStore: ObservableObject {
         var child = DeckPage(name: name, pageNumber: pages.count + 1)
         let back = TileType.pageLink(pageID: parent.id, name: parent.name)
         child.tiles[0] = DeckTile(slotIndex: 0, tileType: back, customLabel: "Back",
-                                  iconData: SFSymbolIconGenerator.generate(symbolName: "arrow.uturn.backward",
-                                                                           foreground: .white, background: .clear))
+                                  iconData: SFSymbolIconGenerator.generate(symbolName: "arrow.uturn.backward"))
         let link = TileType.pageLink(pageID: child.id, name: name)
         var updated = pages
         updated[index].tiles[slot] = DeckTile(slotIndex: slot, tileType: link, iconData: Self.defaultIcon(for: link))
@@ -539,39 +531,12 @@ enum SFSymbolIconGenerator {
     private static var cache = [String: Data]()
     private static let lock = NSLock()
 
-    static func generate(symbolName: String, foreground: NSColor, background: NSColor, size: CGSize = CGSize(width: 128, height: 128)) -> Data? {
-        let key = "\(symbolName)|\(foreground.description)|\(background.description)|\(size.width)x\(size.height)"
+    static func generate(symbolName: String) -> Data? {
         lock.lock()
-        if let cached = cache[key] {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
-
-        let image = NSImage(size: size, flipped: false) { rect in
-            let path = NSBezierPath(roundedRect: rect, xRadius: size.width * 0.15, yRadius: size.height * 0.15)
-            background.setFill()
-            path.fill()
-
-            if let symbolImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-                .flatMap({ $0.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size.width * 0.5, weight: .regular).applying(.init(hierarchicalColor: foreground))) }) {
-                    let drawRect = NSRect(
-                        x: (size.width - symbolImage.size.width) / 2,
-                        y: (size.height - symbolImage.size.height) / 2,
-                        width: symbolImage.size.width,
-                        height: symbolImage.size.height
-                    )
-                    symbolImage.draw(in: drawRect)
-            }
-            return true
-        }
-
-        let result = image.pngData(size: size)
-        if let result {
-            lock.lock()
-            cache[key] = result
-            lock.unlock()
-        }
+        defer { lock.unlock() }
+        if let cached = cache[symbolName] { return cached }
+        let result = NSImage.sfSymbolPNGData(named: symbolName, pointSize: 80, weight: .medium)
+        cache[symbolName] = result
         return result
     }
 }
@@ -698,7 +663,7 @@ final class BrowserMonitor: ObservableObject {
         
         // Immediately show page synchronously if needed
         if browserPage == nil {
-            self.browserPage = Self.createFallbackPage(titles: ["Tab 1", "Tab 2", "Tab 3", "Tab 4", "Tab 5"])
+            self.browserPage = Self.createPage(tabs: [], isNewTab: false)
         }
         
         refreshTabs(for: bundleID, appName: appName, sessionID: sessionID)
@@ -1015,13 +980,8 @@ final class BrowserMonitor: ObservableObject {
     }
 
     static func createPage(tabs: [(title: String, url: String)], isNewTab: Bool, bundleID: String = "", onFaviconLoaded: (() -> Void)? = nil) -> DeckPage {
-        // Was hardcoded to 10 — a stale assumption from when DeckPage.slotCount
-        // was 10. Left as-is it under-sized this page's tiles array relative
-        // to every other page (now 20 slots), which would crash or silently
-        // truncate anywhere code indexes tiles up to DeckPage.slotCount - 1.
         var tiles: [DeckTile?] = Array(repeating: nil, count: DeckPage.slotCount)
         let tabActions: [BrowserControlAction] = [.switchTab1, .switchTab2, .switchTab3, .switchTab4, .switchTab5]
-        let tabSymbols = ["1.circle.fill", "2.circle.fill", "3.circle.fill", "4.circle.fill", "5.circle.fill"]
 
         if isNewTab {
             let favorites = fetchRealTopSites(bundleID: bundleID)
@@ -1029,11 +989,7 @@ final class BrowserMonitor: ObservableObject {
             for (index, fav) in favorites.enumerated() {
                 var iconData = WebsiteIconLoader.cachedIconData(for: fav.url)
                 if iconData == nil {
-                    iconData = SFSymbolIconGenerator.generate(
-                        symbolName: "star.fill",
-                        foreground: NSColor.white,
-                        background: NSColor.systemYellow
-                    )
+                    iconData = SFSymbolIconGenerator.generate(symbolName: "star.fill")
                     Task {
                         if await WebsiteIconLoader.iconData(for: fav.url) != nil {
                             onFaviconLoaded?()
@@ -1049,138 +1005,36 @@ final class BrowserMonitor: ObservableObject {
                 )
             }
         } else {
-            for (index, tab) in tabs.enumerated() {
-                if index >= 5 { break }
-
-                var iconData: Data? = nil
-                if !tab.url.isEmpty {
-                    iconData = WebsiteIconLoader.cachedIconData(for: tab.url)
+            for (index, action) in tabActions.enumerated() {
+                let tab = tabs.indices.contains(index) ? tabs[index] : nil
+                var iconData: Data?
+                if let url = tab?.url, !url.isEmpty {
+                    iconData = WebsiteIconLoader.cachedIconData(for: url)
                     if iconData == nil {
                         Task {
-                            if await WebsiteIconLoader.iconData(for: tab.url) != nil {
+                            if await WebsiteIconLoader.iconData(for: url) != nil {
                                 onFaviconLoaded?()
                             }
                         }
                     }
                 }
-                if iconData == nil {
-                    iconData = SFSymbolIconGenerator.generate(
-                        symbolName: tabSymbols[index],
-                        foreground: NSColor.white,
-                        background: NSColor.systemBlue
-                    )
-                }
-
                 tiles[index] = DeckTile(
                     slotIndex: index,
-                    tileType: .browserControl(action: tabActions[index]),
-                    customLabel: tab.title,
-                    iconData: iconData
+                    tileType: .browserControl(action: action),
+                    customLabel: tab?.title ?? action.displayName,
+                    iconData: iconData ?? SFSymbolIconGenerator.generate(symbolName: "\(index + 1).circle.fill")
                 )
             }
+        }
 
-            for i in tabs.count..<5 {
-                let iconData = SFSymbolIconGenerator.generate(
-                    symbolName: tabSymbols[i],
-                    foreground: NSColor.white,
-                    background: NSColor.systemBlue
-                )
-                tiles[i] = DeckTile(
-                    slotIndex: i,
-                    tileType: .browserControl(action: tabActions[i]),
-                    customLabel: "Tab \(i+1)",
-                    iconData: iconData
-                )
-            }
+        let controls: [BrowserControlAction] = [.back, .forward, .refresh, .newTab, .closeTab]
+        for (index, action) in controls.enumerated() {
+            let slot = tabActions.count + index
+            let type = TileType.browserControl(action: action)
+            tiles[slot] = DeckTile(slotIndex: slot, tileType: type, customLabel: action.displayName,
+                                   iconData: SFSymbolIconGenerator.generate(symbolName: type.systemImageName))
         }
-        
-        let controlConfigs: [(slot: Int, action: BrowserControlAction, symbol: String, label: String, color: NSColor)] = [
-            (5, .back, "arrow.left", "Back", .systemGray),
-            (6, .forward, "arrow.right", "Forward", .systemGray),
-            (7, .refresh, "arrow.clockwise", "Refresh", .systemBlue),
-            (8, .newTab, "plus", "New Tab", .systemGreen),
-            (9, .closeTab, "xmark", "Close Tab", .systemRed)
-        ]
-        
-        for config in controlConfigs {
-            let iconData = SFSymbolIconGenerator.generate(
-                symbolName: config.symbol,
-                foreground: NSColor.white,
-                background: config.color
-            )
-            tiles[config.slot] = DeckTile(
-                slotIndex: config.slot,
-                tileType: .browserControl(action: config.action),
-                customLabel: config.label,
-                iconData: iconData
-            )
-        }
-        
-        return DeckPage(
-            id: Self.browserPageID,
-            name: "Browser Controls",
-            pageNumber: 0,
-            tiles: tiles
-        )
-    }
-    
-    static func createFallbackPage(titles: [String]) -> DeckPage {
-        let tabs = titles.map { (title: $0, url: "") }
-        var tiles: [DeckTile?] = Array(repeating: nil, count: DeckPage.slotCount)
-        let tabActions: [BrowserControlAction] = [.switchTab1, .switchTab2, .switchTab3, .switchTab4, .switchTab5]
-        let tabSymbols = ["1.circle.fill", "2.circle.fill", "3.circle.fill", "4.circle.fill", "5.circle.fill"]
-        
-        for (index, tab) in tabs.enumerated() {
-            if index >= 5 { break }
-            let iconData = SFSymbolIconGenerator.generate(
-                symbolName: tabSymbols[index],
-                foreground: NSColor.white,
-                background: NSColor.systemBlue
-            )
-            tiles[index] = DeckTile(
-                slotIndex: index,
-                tileType: .browserControl(action: tabActions[index]),
-                customLabel: tab.title,
-                iconData: iconData
-            )
-        }
-        
-        for i in tabs.count..<5 {
-            let iconData = SFSymbolIconGenerator.generate(
-                symbolName: tabSymbols[i],
-                foreground: NSColor.white,
-                background: NSColor.systemBlue
-            )
-            tiles[i] = DeckTile(
-                slotIndex: i,
-                tileType: .browserControl(action: tabActions[i]),
-                customLabel: "Tab \(i+1)",
-                iconData: iconData
-            )
-        }
-        
-        let controlConfigs: [(slot: Int, action: BrowserControlAction, symbol: String, label: String, color: NSColor)] = [
-            (5, .back, "arrow.left", "Back", .systemGray),
-            (6, .forward, "arrow.right", "Forward", .systemGray),
-            (7, .refresh, "arrow.clockwise", "Refresh", .systemBlue),
-            (8, .newTab, "plus", "New Tab", .systemGreen),
-            (9, .closeTab, "xmark", "Close Tab", .systemRed)
-        ]
-        
-        for config in controlConfigs {
-            let iconData = SFSymbolIconGenerator.generate(
-                symbolName: config.symbol,
-                foreground: NSColor.white,
-                background: config.color
-            )
-            tiles[config.slot] = DeckTile(
-                slotIndex: config.slot,
-                tileType: .browserControl(action: config.action),
-                customLabel: config.label,
-                iconData: iconData
-            )
-        }
-        
+
         return DeckPage(
             id: Self.browserPageID,
             name: "Browser Controls",

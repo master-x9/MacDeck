@@ -88,6 +88,13 @@ struct MacDeckChecks {
         let file = directory.appendingPathComponent("pages.json")
         let starter = PageStore()
         precondition(starter.pages.count == 1 && starter.pages[0].tiles.compactMap { $0 }.count == 9)
+        precondition(starter.pages[0].tiles.compactMap { $0 }.allSatisfy { $0.keyColor == nil })
+        let browser = BrowserMonitor.createPage(tabs: (1...7).map { ("Opened \($0)", "") }, isNewTab: false)
+        precondition(browser.tiles[4]?.label == "Opened 5" && browser.tiles[5]?.label == "Back")
+        for tile in browser.tiles.prefix(10) {
+            let glyph = NSBitmapImageRep(data: tile!.iconData!)!
+            precondition(glyph.colorAt(x: 10, y: 10)!.alphaComponent == 0)
+        }
         precondition(!starter.runningAppsMonitor.isEnabled && !starter.browserMonitor.isEnabled)
         precondition(starter.allPages == starter.pages)
         let legacy = """

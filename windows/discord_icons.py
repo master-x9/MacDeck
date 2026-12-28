@@ -12,7 +12,7 @@ from icons import get_icon
 def icon(action, badge=None, avatar=None, name=None):
     if action == "openDiscord":
         return get_icon("discordControl")
-    image = Image.new("RGB", (128, 128), "#5865F2")
+    image = Image.new("RGB" if name is not None else "RGBA", (128, 128))
     d = ImageDraw.Draw(image)
     white = "white"
     if name is not None:
@@ -64,10 +64,10 @@ def icon(action, badge=None, avatar=None, name=None):
             d.ellipse((46, 21, 82, 57), fill=white)
             d.rounded_rectangle((28, 62, 100, 105), radius=22, fill=white)
     if action in ("unmute", "undeafen", "cameraOn"):
-        for width, color in [(12, "#5865F2"), (6, white)]:
+        for width, color in [(12, (0, 0, 0, 0)), (6, white)]:
             d.line([(23, 22), (103, 103)], fill=color, width=width)
     if action == "answer":
-        d.ellipse((77, 77, 127, 127), fill="#15803d")
+        d.ellipse((77, 77, 127, 127), fill="black")
         d.arc((85, 85, 118, 118), 80, 185, fill=white, width=6)
         d.rounded_rectangle((85, 89, 94, 101), radius=3, fill=white)
         d.rounded_rectangle((102, 108, 115, 117), radius=3, fill=white)

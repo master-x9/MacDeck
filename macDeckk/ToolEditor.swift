@@ -226,7 +226,7 @@ struct ToolEditor: View {
         }
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var key = DeckTile(slotIndex: slot, tileType: .tool(tool), customLabel: label.isEmpty ? suggestedName : label,
-                           keyColor: original?.keyColor ?? "teal")
+                           keyColor: original?.keyColor)
         key.retainOptions(from: original)
         store.assignTile(key, toSlot: slot)
         onSave()

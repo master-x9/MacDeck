@@ -345,37 +345,32 @@ final class OBSControlManager: NSObject, ObservableObject {
         var tiles: [DeckTile?] = Array(repeating: nil, count: DeckPage.slotCount)
         var slot = 0
 
-        func addTile(_ type: TileType, label: String? = nil, symbol: String, tint: NSColor, active: Bool = false) {
+        func addTile(_ type: TileType, label: String? = nil, symbol: String, active: Bool = false) {
             guard slot < DeckPage.slotCount else { return }
-            let icon = SFSymbolIconGenerator.generate(
-                symbolName: symbol,
-                foreground: .white,
-                background: active ? tint : tint.withAlphaComponent(0.35)
-            )
+            let icon = SFSymbolIconGenerator.generate(symbolName: symbol)
             tiles[slot] = DeckTile(slotIndex: slot, tileType: type, customLabel: label, iconData: icon, isActive: active)
             slot += 1
         }
 
-        addTile(.obsControl(action: isRecording ? .stopRecording : .startRecording), symbol: isRecording ? "record.circle.fill" : "record.circle", tint: .systemRed, active: isRecording)
-        addTile(.obsControl(action: .toggleStreaming), symbol: "dot.radiowaves.left.and.right", tint: .systemPurple, active: isStreaming)
-        addTile(.obsControl(action: .toggleReplayBuffer), symbol: "gobackward", tint: .systemOrange, active: isReplayBufferActive)
+        addTile(.obsControl(action: isRecording ? .stopRecording : .startRecording), symbol: isRecording ? "record.circle.fill" : "record.circle", active: isRecording)
+        addTile(.obsControl(action: .toggleStreaming), symbol: "dot.radiowaves.left.and.right", active: isStreaming)
+        addTile(.obsControl(action: .toggleReplayBuffer), symbol: "gobackward", active: isReplayBufferActive)
         if micInputName != nil {
-            addTile(.obsControl(action: .toggleMicMute), symbol: "mic", tint: .systemGreen)
+            addTile(.obsControl(action: .toggleMicMute), symbol: "mic")
         }
 
         // Both navigation buttons fit on the smallest phone grid, even for large collections.
         if scenes.count > 10 - slot, let currentScene, let index = scenes.firstIndex(of: currentScene) {
             let previous = scenes[(index + scenes.count - 1) % scenes.count]
             let next = scenes[(index + 1) % scenes.count]
-            addTile(.obsControl(action: .switchScene(name: previous)), label: "Previous Scene", symbol: "chevron.left", tint: .systemBlue)
-            addTile(.obsControl(action: .switchScene(name: next)), label: "Next Scene", symbol: "chevron.right", tint: .systemBlue)
+            addTile(.obsControl(action: .switchScene(name: previous)), label: "Previous Scene", symbol: "chevron.left")
+            addTile(.obsControl(action: .switchScene(name: next)), label: "Next Scene", symbol: "chevron.right")
         }
         for scene in scenes {
             addTile(
                 .obsControl(action: .switchScene(name: scene)),
                 label: scene,
                 symbol: scene == currentScene ? "checkmark.square.fill" : "square",
-                tint: .systemBlue,
                 active: scene == currentScene
             )
         }

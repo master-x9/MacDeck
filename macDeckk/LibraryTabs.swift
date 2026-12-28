@@ -317,7 +317,7 @@ struct TileLibraryView: View {
                     let title = kind?.title ?? "Multi Action"
                     if searchText.isEmpty || title.localizedCaseInsensitiveContains(searchText) {
                         LibraryAction(title: title, icon: Image(systemName: kind?.symbol ?? "square.stack.3d.up"),
-                                      tint: .mint, slotIndex: selectedSlot) {
+                                      slotIndex: selectedSlot) {
                             if let slot = selectedSlot { editor = KeyEditorRequest(slot: slot, kind: kind) }
                         }
                         .onDrag {
@@ -388,7 +388,7 @@ struct ControlsLibraryGrid: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 143), spacing: 9)], spacing: 8) {
                 ForEach(controls, id: \.self) { control in
                     LibraryAction(
-                        title: control.displayName, icon: Image(systemName: control.keySymbol), tint: control.glyphColor,
+                        title: control.displayName, icon: Image(systemName: control.keySymbol),
                         slotIndex: selectedSlot,
                         onSelect: {
                             if let slot = selectedSlot {

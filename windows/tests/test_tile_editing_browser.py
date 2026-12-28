@@ -4,14 +4,27 @@ from io import BytesIO
 from unittest.mock import patch
 from PIL import Image
 import test_artwork_and_keyboard as fixture
-from models import DeckTile
+from models import DeckTile, SystemControlAction
 from page_store import BrowserPageProvider, PageStore
 from icons import get_icon
+from discord_icons import icon as discord_icon
 from browser_tabs import favicon_from_tab
 
 
 class TileEditingTests(unittest.TestCase):
     setUp = fixture.ArtworkAndKeyboardTests.setUp
+
+    def test_default_controls_have_white_symbols_on_clear_faces(self):
+        self.assertTrue(all(not tile.keyColor for tile in self.app.page_store.pages[0].tiles if tile))
+        symbols = [get_icon(action.value) for action in SystemControlAction]
+        symbols += [get_icon(action) for action in ("switchTab1", "back", "newTab", "closeTab", "StartRecord")]
+        symbols += [discord_icon(action) for action in ("mute", "unmute", "disconnect")]
+        for data in symbols:
+            with Image.open(BytesIO(base64.b64decode(data))) as image:
+                self.assertEqual(image.getpixel((10, 10))[3], 0)
+                colors = {pixel[:3] for pixel in image.getdata() if pixel[3] > 128}
+                self.assertEqual(colors, {(255, 255, 255)})
+
     # Reuse the existing server fixture without duplicating its test cases.
     def test_custom_icon_survives_edit_save_reload_and_artwork_refresh(self):
         page=self.app.page_store.pages[0]

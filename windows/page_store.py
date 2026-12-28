@@ -362,9 +362,8 @@ class PageStore:
         page = DeckPage(name="Main", pageNumber=1)
         for slot, action in enumerate(actions):
             if action:
-                color = "blue" if slot < 3 else "teal" if slot in (3, 4, 9) else None
                 page.tiles[slot] = DeckTile(slot, TileType("systemControl", action=action),
-                                            iconData=get_icon(action), keyColor=color)
+                                            iconData=get_icon(action))
         return page
 
     def user_page(self, page_id):

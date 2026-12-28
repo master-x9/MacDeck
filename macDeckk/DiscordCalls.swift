@@ -206,11 +206,10 @@ final class DiscordCalls: ObservableObject {
                                             [.cameraOff, .cameraOn], [.stopShare, .share]]
         for (slot, options) in slots.enumerated() {
             guard let button = options.first(where: { found.contains($0) || $0 == .openDiscord }) else { continue }
-            var icon = SFSymbolIconGenerator.generate(symbolName: button.symbol, foreground: .white, background: .systemIndigo)
+            var icon = SFSymbolIconGenerator.generate(symbolName: button.symbol)
             if button == .openDiscord, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DiscordControlManager.discordBundleID) {
                 icon = NSWorkspace.shared.icon(forFile: url.path).pngData()
             }
-            if button == .answer { icon = Self.badged(.init(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil), badge: "☎") }
             result.tiles[slot] = DeckTile(slotIndex: slot, tileType: .discordControl(action: .call(button)), customLabel: button.label, iconData: icon)
         }
         for (index, entry) in snapshot.entries.prefix(DeckPage.slotCount - 5).enumerated() {
@@ -292,24 +291,14 @@ final class DiscordCalls: ObservableObject {
 
     private static func badged(_ image: NSImage?, badge: String?, sidebar: Bool = false) -> Data? {
         NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
-            NSColor.systemIndigo.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 18, yRadius: 18).fill()
-            let artwork = sidebar ? image : image?.withSymbolConfiguration(.init(paletteColors: [.white])) ?? image
-            artwork?.draw(in: sidebar ? rect : rect.insetBy(dx: 12, dy: 12))
+            image?.draw(in: sidebar ? rect : rect.insetBy(dx: 12, dy: 12))
             if let badge {
                 let title = badge as NSString
                 let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 23), .foregroundColor: NSColor.white]
                 let size = title.size(withAttributes: attrs)
                 let box = NSRect(x: 124 - max(36, size.width + 14), y: sidebar ? 87 : 5, width: max(36, size.width + 14), height: 35)
-                (badge == "☎" ? NSColor.systemGreen : .systemRed).setFill()
+                (sidebar ? NSColor.systemRed : .black).setFill()
                 NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
-                if badge != "☎" && !sidebar {
-                    let tail = NSBezierPath()
-                    tail.move(to: NSPoint(x: box.minX + 8, y: 8))
-                    tail.line(to: NSPoint(x: box.minX + 5, y: 0))
-                    tail.line(to: NSPoint(x: box.minX + 19, y: 8))
-                    tail.fill()
-                }
                 title.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2), withAttributes: attrs)
             }
             return true

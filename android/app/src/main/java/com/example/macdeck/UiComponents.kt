@@ -35,14 +35,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.macdeck.ui.theme.Ice
-import com.example.macdeck.ui.theme.Mint
 import com.example.macdeck.ui.theme.SecondaryText
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -59,20 +61,6 @@ import okio.Buffer
 private val directions = setOf("left", "right", "up", "down")
 private val volumeActions = setOf("volumeDown", "volumeUp", "mute")
 private data class DeckIcon(val encoded: String)
-private val amber = Color(0xFFFFC76A)
-private val coral = Color(0xFFFF8585)
-
-private fun TileType.glyphColor() = when (this) {
-    is SystemControlTile -> when (action) {
-        "brightnessUp", "brightnessDown", "kbBrightnessUp", "kbBrightnessDown", "keepAwake" -> amber
-        "mute", "volumeDown", "volumeUp", "unlockMac" -> Mint
-        "quitFrontmostApp", "emptyTrash", "screenRecord" -> coral
-        "dnd", "sleepMac" -> Color(0xFFC1CDDE)
-        else -> Ice
-    }
-    is ShortcutTile -> Color(0xFFE4EAF1)
-    else -> Ice
-}
 
 @Composable
 internal fun rememberDeckImages(): ImageLoader {
@@ -115,6 +103,11 @@ internal fun FullScreenGrid(
         val cellWidth = ((maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(1.dp)
         val cellHeight = ((maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(1.dp)
         val side = minOf(cellWidth, cellHeight)
+        val density = LocalDensity.current
+        val cutouts = ViewCompat.getRootWindowInsets(LocalView.current)?.displayCutout?.boundingRects.orEmpty()
+        val padding = WindowInsets.displayCutout.asPaddingValues()
+        val start = padding.calculateStartPadding(LocalLayoutDirection.current)
+        val end = padding.calculateEndPadding(LocalLayoutDirection.current)
         Box(Modifier.size((cellWidth + gap) * columns - gap, (cellHeight + gap) * rows - gap)) {
             val cells = remember(columns, rows, page.tiles.map { it?.span ?: if (it != null) "single" else null }) {
                 page.cells(columns, rows)
@@ -122,13 +115,21 @@ internal fun FullScreenGrid(
             cells.forEach { cell ->
                 val slot = cell.index
                 val tile = page.tiles.getOrNull(slot)
-                val size = Modifier.offset((cellWidth + gap) * (cell.position % columns), (cellHeight + gap) * (cell.position / columns))
-                    .size((cellWidth + gap) * cell.width - gap, (cellHeight + gap) * cell.height - gap)
+                val column = cell.position % columns
+                val top = (cellHeight + gap) * (cell.position / columns)
+                val height = (cellHeight + gap) * cell.height - gap
+                val width = (cellWidth + gap) * cell.width - gap
+                val size = Modifier.offset((cellWidth + gap) * column, top).size(width, height)
                 if (tile == null) {
                     Box(size.background(Color(0xFF101113), RoundedCornerShape(side * 0.145f)))
                 } else key(slot, tile.id, tile.tileType, tile.gestureLabels, tile.control) {
                     val contentSide = minOf(cellWidth * cell.width, cellHeight * cell.height, side * 1.65f)
-                    GridTile(tile, contentSide, images, enabled, showNames, size,
+                    // Only the edge key beside the camera needs clearance, not its whole column.
+                    val edge = maxOf(if (column == 0) start else 0.dp, if (column + cell.width == columns) end else 0.dp)
+                    val camera = if (edge > 0.dp && cutouts.any { rect ->
+                        with(density) { rect.bottom.toDp() > top + 7.dp && rect.top.toDp() < top + height + 7.dp }
+                    }) minOf(edge, width / 4) else 0.dp
+                    GridTile(tile, contentSide, images, enabled, showNames, size, camera,
                         { onLevel(slot, tile, it) }, { onInput(slot, tile, KeyInput(it)) }) {
                         onTileClick(slot, tile)
                     }
@@ -141,7 +142,7 @@ internal fun FullScreenGrid(
 @Composable
 private fun GridTile(
     tile: DeckTile, side: Dp, images: ImageLoader, enabled: Boolean, showNames: Boolean, modifier: Modifier,
-    onLevel: (Int) -> Unit, onGesture: (String) -> Unit, onClick: () -> Unit
+    camera: Dp, onLevel: (Int) -> Unit, onGesture: (String) -> Unit, onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -223,7 +224,6 @@ private fun GridTile(
         }
     }
     val shape = RoundedCornerShape((side * 0.145f).coerceAtMost(24.dp))
-    val accent = if (tile.keyColor == null) tile.tileType.glyphColor() else Color.White
     val surface = when (tile.keyColor) {
         "blue" -> Color(0xFF183D68)
         "teal" -> Color(0xFF124B50)
@@ -234,7 +234,7 @@ private fun GridTile(
     }
     val border = when {
         pressed -> Color.White
-        tile.isActive -> Mint
+        tile.isActive -> Color.White.copy(alpha = 0.68f)
         else -> Color(0xFF33363A)
     }
     Box(
@@ -271,52 +271,53 @@ private fun GridTile(
                 },
                 onDoubleClick = if ("double" in bindings) ({ gesture("double") }) else null,
                 onClick = { click() }
-            )
-            // Extend the key face to the edge. Keep its controls clear of a camera cutout.
-            .recalculateWindowInsets().displayCutoutPadding(),
+            ).then(if (camera > 0.dp) Modifier.recalculateWindowInsets() else Modifier),
         contentAlignment = Alignment.Center
     ) {
         val captionSize = (side.value * 0.087f).coerceIn(9f, 13f).sp
         val volume = tile.tileType is SystemControlTile && tile.tileType.action in volumeActions
         val caption = if (tile.progress != null && tile.detail != null) tile.detail else tile.label.takeIf { showNames }
         val inset = (side * 0.04f).coerceIn(2.dp, 10.dp)
+        val safe = if (camera > 0.dp) Modifier.displayCutoutPadding() else Modifier
         Column(Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = inset),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().weight(1f).then(
+                if (tile.tileType is SystemControlTile && tile.hasCustomIcon == false) Modifier else safe
+            ), contentAlignment = Alignment.Center) {
                 when {
                     tile.adjustable -> LevelGauge(preview ?: currentLevel, tile.control == "dial",
                         tile.isActive && preview == null, side)
                     tile.detail != null && !volume && tile.progress == null ->
-                        Text(tile.detail, color = if (tile.isActive) Mint else Color.White,
+                        Text(tile.detail, color = Color.White,
                             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2,
                             fontSize = (side.value * (if (tile.detail.length < 7) 0.24f else 0.16f)).coerceIn(10f, 36f).sp,
                             overflow = TextOverflow.Ellipsis)
-                    else -> TileArtwork(tile, images, accent, Modifier.fillMaxSize(
+                    else -> TileArtwork(tile, images, Modifier.fillMaxSize(
                         if (tile.tileType is SystemControlTile && tile.hasCustomIcon == false) 0.84f else 0.97f))
                 }
             }
             if (volume && tile.detail != null) {
-                Text(tile.detail, color = accent, fontSize = captionSize, lineHeight = captionSize,
+                Text(tile.detail, color = Color.White, fontSize = captionSize, lineHeight = captionSize,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (tile.progress != null) {
                 Box(Modifier.fillMaxWidth(0.8f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.2f))) {
-                    Box(Modifier.fillMaxWidth(tile.progress.coerceIn(0, 100) / 100f).fillMaxHeight().background(Mint))
+                    Box(Modifier.fillMaxWidth(tile.progress.coerceIn(0, 100) / 100f).fillMaxHeight().background(Color.White))
                 }
             }
             if (caption != null) {
                 Spacer(Modifier.height(2.dp))
-                Text(caption, color = Color(0xFFEBEDEF), fontWeight = FontWeight.Medium,
+                Text(caption, Modifier.padding(horizontal = camera), color = Color(0xFFEBEDEF), fontWeight = FontWeight.Medium,
                     fontSize = captionSize, lineHeight = captionSize * 1.12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (tile.isActive) {
-            Box(Modifier.align(Alignment.TopStart).padding((side * 0.095f).coerceIn(6.dp, 16.dp))
-                .size((side * 0.06f).coerceIn(5.dp, 9.dp)).background(Mint, RoundedCornerShape(50)))
+            Box(Modifier.align(Alignment.TopStart).then(safe).padding((side * 0.095f).coerceIn(6.dp, 16.dp))
+                .size((side * 0.06f).coerceIn(5.dp, 9.dp)).background(Color.White, RoundedCornerShape(50)))
         }
         if (bindings.isNotEmpty()) {
             Icon(Icons.Default.TouchApp, "Gesture shortcuts", tint = SecondaryText,
-                modifier = Modifier.align(Alignment.TopEnd).padding((side * 0.073f).coerceIn(6.dp, 16.dp)).size((side * 0.14f).coerceIn(11.dp, 20.dp)))
+                modifier = Modifier.align(Alignment.TopEnd).then(safe).padding((side * 0.073f).coerceIn(6.dp, 16.dp)).size((side * 0.14f).coerceIn(11.dp, 20.dp)))
         }
         if (pressed) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.12f)))
     }
@@ -330,12 +331,12 @@ private fun LevelGauge(level: Int, dial: Boolean, muted: Boolean, side: Dp) {
             Canvas(Modifier.fillMaxSize().padding(3.dp)) {
                 val stroke = Stroke(size.width * 0.095f, cap = StrokeCap.Round)
                 drawArc(track, 126f, 288f, false, style = stroke)
-                if (level > 0) drawArc(Mint, 126f, 2.88f * level, false, style = stroke)
+                if (level > 0) drawArc(Color.White, 126f, 2.88f * level, false, style = stroke)
             }
         } else {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).fillMaxWidth().height(5.dp)
                 .clip(RoundedCornerShape(3.dp)).background(track)) {
-                Box(Modifier.fillMaxWidth(level / 100f).fillMaxHeight().background(Mint))
+                Box(Modifier.fillMaxWidth(level / 100f).fillMaxHeight().background(Color.White))
             }
         }
         Text(if (muted) "Mute" else "$level%", color = Color.White, maxLines = 1,
@@ -382,11 +383,11 @@ private fun TileType.symbol() = when (this) {
 }
 
 @Composable
-private fun TileArtwork(tile: DeckTile, images: ImageLoader, accent: Color, modifier: Modifier) {
+private fun TileArtwork(tile: DeckTile, images: ImageLoader, modifier: Modifier) {
     val symbol = tile.tileType.symbol()
     val icon = tile.iconData
     if (icon == null) {
-        Icon(symbol, contentDescription = null, modifier = modifier.padding(3.dp), tint = accent)
+        Icon(symbol, contentDescription = null, modifier = modifier.padding(3.dp), tint = Color.White)
         return
     }
     val context = LocalContext.current
@@ -398,10 +399,10 @@ private fun TileArtwork(tile: DeckTile, images: ImageLoader, accent: Color, modi
     var ready by remember(request) { mutableStateOf(false) }
     val template = tile.tileType is SystemControlTile && tile.hasCustomIcon == false
     Box(if (template) modifier else modifier.clip(RoundedCornerShape(16)), contentAlignment = Alignment.Center) {
-        if (!ready) Icon(symbol, contentDescription = null, modifier = Modifier.fillMaxSize(0.7f), tint = accent)
+        if (!ready) Icon(symbol, contentDescription = null, modifier = Modifier.fillMaxSize(0.7f), tint = Color.White)
         AsyncImage(
             model = request, imageLoader = images, contentDescription = null, contentScale = ContentScale.Fit,
-            colorFilter = if (template) ColorFilter.tint(accent) else null,
+            colorFilter = if (template) ColorFilter.tint(Color.White) else null,
             onSuccess = { ready = true }, onError = { ready = false }, modifier = Modifier.fillMaxSize()
         )
     }
