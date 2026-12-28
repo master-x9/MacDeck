@@ -119,6 +119,8 @@ class TileType:
 
     @property
     def icon_name(self):
+        if self.type == "tool" and self.action["kind"] == "window":
+            return self.action["option"]
         return self.action["kind"] if self.type == "tool" else self.action or self.type
 
     @property

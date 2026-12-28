@@ -8,14 +8,22 @@ nonisolated struct DeckPlugin: Codable, Sendable {
         var value: String
         var color: String
 
+        static func shortcut(_ name: String) -> (action: TileType, symbol: String)? {
+            let shortcuts = [
+                "Undo": (6, "arrow.uturn.backward"), "Redo": (6, "arrow.uturn.forward"),
+                "Find": (3, "magnifyingglass"), "Select all": (0, "selection.pin.in.out"),
+                "Save": (1, "square.and.arrow.down"), "Copy": (8, "doc.on.doc"),
+                "Paste": (9, "doc.on.clipboard"), "Bold": (11, "bold"),
+                "Italic": (34, "italic"), "Underline": (32, "underline")
+            ]
+            guard let (code, symbol) = shortcuts[name] else { return nil }
+            let flags: CGEventFlags = name == "Redo" ? [.maskCommand, .maskShift] : .maskCommand
+            return (.shortcut(name: "MACRO|\(code)|\(flags.rawValue)"), symbol)
+        }
+
         func action() -> TileType? {
-            let shortcuts = ["Undo": 6, "Redo": 6, "Find": 3, "Select all": 0, "Save": 1,
-                             "Copy": 8, "Paste": 9, "Bold": 11, "Italic": 34, "Underline": 32]
             switch kind {
-            case "shortcut":
-                guard let code = shortcuts[value] else { return nil }
-                let flags: CGEventFlags = value == "Redo" ? [.maskCommand, .maskShift] : .maskCommand
-                return .shortcut(name: "MACRO|\(code)|\(flags.rawValue)")
+            case "shortcut": return Self.shortcut(value)?.action
             case "website":
                 guard value.hasPrefix("https://"), let url = URL(string: value), url.host?.isEmpty == false,
                       url.user == nil, url.password == nil else { return nil }

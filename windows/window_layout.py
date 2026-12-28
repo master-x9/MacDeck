@@ -2,7 +2,10 @@
 import math
 import os
 import sys
-from deck_tools import ActionError, interactive_desktop
+if __package__:
+    from .deck_tools import ActionError, interactive_desktop
+else:
+    from deck_tools import ActionError, interactive_desktop
 
 POSITIONS = ("Left half", "Right half", "Top half", "Bottom half", "Top left", "Top right",
              "Bottom left", "Bottom right", "Center", "Fill screen", "Next display")

@@ -27,8 +27,7 @@ final class SystemActionEngine {
 
     static let shared = SystemActionEngine()
 
-    /// True once the user has granted Accessibility access. Media keys,
-    /// Mission Control, and quit-frontmost-app all require this.
+    /// True once the user has granted Accessibility access for synthesized input.
     private(set) var hasAccessibilityPermission = false
 
     /// IOPMAssertion used to implement the "Keep Awake" toggle tile.
@@ -81,6 +80,18 @@ final class SystemActionEngine {
             if !toggleKeepAwake() { return "Couldn’t change Keep Awake." }
         case .systemControl(.screenshot):
             return capture(video: false, onFinish: onFinish)
+        case .systemControl(let action) where action == .desktop || action == .missionControl:
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = ["-n", "-a", "/System/Applications/Mission Control.app"]
+                + (action == .desktop ? ["--args", "1"] : [])
+            process.terminationHandler = { task in
+                let success = task.terminationStatus == 0
+                Task { @MainActor in onFinish?(success ? nil : "Couldn’t open Mission Control.") }
+            }
+            do { try process.run() }
+            catch { return "Couldn’t start Mission Control." }
+            return nil
         case .systemControl(.screenRecord):
             if screenRecordTask != nil {
                 stopRecording()
@@ -89,8 +100,7 @@ final class SystemActionEngine {
             }
             return capture(video: true, onFinish: onFinish)
         case .systemControl(let action):
-            if ![.missionControl, .sleepMac].contains(action),
-               !requireAccessibility() { return permission }
+            if action != .sleepMac, !requireAccessibility() { return permission }
             if action == .quitFrontmostApp && NSApp.isActive { return "Bring the app you want to quit to the front." }
             if action == .emptyTrash && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" {
                 return "Bring Finder to the front to empty the Trash."
@@ -111,7 +121,18 @@ final class SystemActionEngine {
             guard let (code, flags) = TileType.macro(name) else {
                 return "Record this key combination again."
             }
-            injectShortcut(key: code, flags: flags)
+            guard let target = AppFrontmostMonitor.shared.targetApp, target.isActive || target.activate() else {
+                return "Bring the app you want to control to the front."
+            }
+            Task {
+                for _ in 0..<20 where !target.isActive { try? await Task.sleep(for: .milliseconds(15)) }
+                guard target.isActive, !RemoteUnlockManager.shared.isLocked else {
+                    onFinish?("Shortcut cancelled because the target app changed.")
+                    return
+                }
+                injectShortcut(key: code, flags: flags, onFinish: onFinish)
+            }
+            return nil
         case .shortcut(let name):
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
@@ -288,17 +309,13 @@ final class SystemActionEngine {
             postMediaKey(NX_KEYTYPE_SOUND_UP)
         case .volumeDown:
             postMediaKey(NX_KEYTYPE_SOUND_DOWN)
-        case .screenshot, .screenRecord, .keepAwake, .unlockMac: break // Handled before dispatch.
+        case .screenshot, .screenRecord, .keepAwake, .unlockMac, .desktop, .missionControl: break
         case .quitFrontmostApp:
             quitFrontmostApp()
         case .lockScreen:
             lockScreen()
         case .sleepMac:
             sleepMac()
-        case .desktop:
-            showDesktop()
-        case .missionControl:
-            showMissionControl()
         case .emptyTrash:
             emptyTrash()
         case .dnd:
@@ -325,16 +342,21 @@ final class SystemActionEngine {
         }
     }
     
-    private func injectShortcut(key: CGKeyCode, flags: CGEventFlags, target: pid_t? = nil) {
+    private func injectShortcut(key: CGKeyCode, flags: CGEventFlags, target: pid_t? = nil,
+                                onFinish: (@MainActor (String?) -> Void)? = nil) {
         inputQueue.async {
             guard let source = CGEventSource(stateID: .hidSystemState),
                   let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else {
+                Task { @MainActor in onFinish?("Couldn’t send the keyboard shortcut.") }
+                return
+            }
             for event in [down, up] {
-                event.flags = flags
+                event.flags = (123...126).contains(key) ? flags.union([.maskNumericPad, .maskSecondaryFn]) : flags
                 if let target { event.postToPid(target) } else { event.post(tap: .cghidEventTap) }
                 if event === down { Thread.sleep(forTimeInterval: 0.01) }
             }
+            if let onFinish { Task { @MainActor in onFinish(nil) } }
         }
     }
 
@@ -382,17 +404,6 @@ final class SystemActionEngine {
 
     private func quitFrontmostApp() {
         injectShortcut(key: 12, flags: .maskCommand) // Cmd+Q
-    }
-
-    private func showMissionControl() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-a", "Mission Control"]
-        try? process.run()
-    }
-
-    private func showDesktop() {
-        injectShortcut(key: 160, flags: .maskCommand)
     }
 
     private func toggleDND() {

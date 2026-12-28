@@ -493,7 +493,7 @@ class NetworkManager:
                 face.pop("iconData", None)
             return face
         if target.type == "tool" and target.action["kind"] == "widget":
-            return {"detail": self.readings.get(target.action["target"], "…")}
+            return self.readings.get(target.action["target"], {"detail": "…"})
         channel = self.channel(target)
         if channel:
             status = self.levels.get(channel, {})
@@ -597,7 +597,7 @@ class NetworkManager:
                     try:
                         updates["readings"] = await loop.run_in_executor(self.actions, self.metrics.read, metrics)
                     except Exception:
-                        updates["readings"] = {name: "—" for name in metrics}
+                        updates["readings"] = {name: {"detail": "—"} for name in metrics}
                 self.update_live(**updates)
             if self.playing:
                 try:

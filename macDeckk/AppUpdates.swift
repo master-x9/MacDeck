@@ -39,16 +39,12 @@ final class AppUpdates {
                              userDriver: UpdatePrompt(hostBundle: .main, delegate: nil), delegate: nil)
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
     static let releaseNotes = """
-    • Edit any page without moving the phone. Choose Show on Phone to switch pages.
-    • Add the first visible key to put a draft in the phone’s page menu.
+    • The charcoal editor is back. Use Show on Phone to switch the phone to the page you’re editing.
+    • Record shortcuts with held modifiers. Record any older shortcuts that lost their modifiers again.
+    • Desktop toggles Show Desktop. Window keys show the part of the screen they fill.
+    • System Stats shows live graphs and how much memory is used and left.
+    • With Virtual Stream Deck access, connect Stream Deck 8 in Settings to use MCP Deck actions.
     • Tap the dots on Android for pages and settings. Turn off Show key names for icons only.
-    • Use Settings for live pages, trusted devices and updates.
-    • Drag MacDeck into System Settings from MacDeck → Permissions. The tray closes when access is granted.
-    • Open Edit → Tools to add an app mixer, soundboard, text snippet or live reading.
-    • Click a key to change its size or assign gestures. Choose Run to try it on your Mac.
-    • Install an editable page from Marketplace. Use the menu beside Pages to back up or import your deck.
-
-    Pair in Devices to use dials and the trackpad on Android.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"
     private static let notesRevision = version + "-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")

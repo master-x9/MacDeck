@@ -33,7 +33,7 @@ enum TileImageCache {
 private let keyColors: [String: Color] = [
     "blue": .blue, "teal": .teal, "violet": .purple, "amber": .orange, "red": .red
 ]
-private let selectionRing = Color(red: 0.39, green: 0.66, blue: 1)
+private let selectionRing = Color.accentColor
 
 extension SystemControlAction {
     var keySymbol: String {
@@ -73,7 +73,7 @@ struct PhoneFrameGridView: View {
             VStack(spacing: 10) {
                 GeometryReader { geometry in
                     let gap = rows == 4 ? 8.0 : 11.0
-                    let width = (geometry.size.width - 40 - 4 * gap) / 5
+                    let width = (geometry.size.width - 80 - 4 * gap) / 5
                     let height = (geometry.size.height - 32 - CGFloat(rows - 1) * gap) / CGFloat(rows)
                     let size = max(40, min(runMode ? 168 : 142, width, height).rounded(.down))
                     ZStack(alignment: .topLeading) {
@@ -85,13 +85,23 @@ struct PhoneFrameGridView: View {
                         }
                     }
                     .frame(width: size * 5 + 4 * gap, height: CGFloat(rows) * (size + gap) - gap, alignment: .topLeading)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 40)
                     .padding(.vertical, 16)
                     .background(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(Color(red: 0.032, green: 0.039, blue: 0.052))
-                            .strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .fill(Color(white: 0.038))
+                            .strokeBorder(LinearGradient(colors: [Color(white: 0.29), Color(white: 0.06),
+                                Color(white: 0.15)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 3)
                     )
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(.black).frame(width: 11, height: min(56, size * 0.65))
+                            .overlay(alignment: .top) { Circle().fill(Color(white: 0.14)).frame(width: 5).padding(.top, 4) }
+                            .padding(.leading, 13)
+                    }
+                    .overlay(alignment: .trailing) {
+                        Capsule().fill(.white.opacity(0.26)).frame(width: 4, height: min(88, size))
+                            .padding(.trailing, 13)
+                    }
                     .shadow(color: .black.opacity(0.32), radius: 12, y: 7)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -127,9 +137,9 @@ struct PhoneFrameGridView: View {
             .padding(.horizontal, 18)
             .onChange(of: store.selectedPageID) { _, _ in clearSelection() }
             .onChange(of: rows) { _, _ in clearSelection() }
-            .onAppear { network.previewing = runMode }
-            .onDisappear { network.previewing = false }
-            .onChange(of: runMode) { _, _ in clearSelection(); network.previewing = runMode }
+            .onAppear { network.previewing = runMode ? .run : .edit }
+            .onDisappear { network.previewing = .hidden }
+            .onChange(of: runMode) { _, _ in clearSelection(); network.previewing = runMode ? .run : .edit }
             .sheet(item: $options) { KeyOptions(pageID: page.id, key: $0) }
             .sheet(item: $editor) { request in
                 if let kind = request.kind {
@@ -156,8 +166,12 @@ struct PhoneFrameGridView: View {
     private func gridKey(page: DeckPage, slot: Int, size: CGFloat, editable: Bool, target: Int?,
                          width: CGFloat, height: CGFloat) -> some View {
         let tile = page.key(at: slot, matching: nil)
+        let face = tile.map { key in
+            if case .tool(let tool) = key.tileType, tool.kind == .widget { return network.display(key) }
+            return editable ? key : network.display(key)
+        }
         return DeckKeyView(
-            tile: editable ? tile : tile.map(network.display), slot: slot, size: min(size * 1.65, width, height),
+            tile: face, slot: slot, size: min(size * 1.65, width, height),
             width: width, height: height, editable: editable,
             setLevel: { value in
                 if let tile { network.setLevel(value, pageID: page.id, slot: slot, tileID: tile.id) }
@@ -396,7 +410,7 @@ private struct DeckKeyView: View {
         let tint = tile?.keyColor.flatMap { keyColors[$0] }
         let outline: Color = selected || targeted ? selectionRing : .white.opacity(active ? 0.68 : hovered ? 0.42 : 0.15)
         return ZStack {
-            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.098, green: 0.106, blue: 0.118))
+            shape.fill(Color(white: tile == nil ? 0.067 : 0.143))
             if let tint { shape.fill(tint.opacity(0.37)) }
             if hovered { shape.fill(.white.opacity(0.06)) }
             if let tile {
@@ -414,6 +428,9 @@ private struct DeckKeyView: View {
                             }
                         }
                         .frame(height: size * 0.67)
+                    } else if let detail = tile.detail, let samples = tile.samples, !samples.isEmpty {
+                        MonitorGauge(detail: detail, samples: samples, side: size)
+                            .frame(width: size * 0.83, height: size * 0.67)
                     } else if tile.progress == nil, let detail = tile.detail {
                         Text(detail).font(.system(size: size * 0.20, weight: .semibold, design: .rounded))
                             .monospacedDigit().minimumScaleFactor(0.54).lineLimit(2)
@@ -452,6 +469,43 @@ private struct DeckKeyView: View {
         .contentShape(shape)
     }
 
+}
+
+private struct MonitorGauge: View {
+    let detail: String
+    let samples: [Int]
+    let side: CGFloat
+
+    var body: some View {
+        let lines = detail.split(separator: "\n", maxSplits: 1)
+        VStack(spacing: side * 0.025) {
+            Text(lines.first ?? "")
+                .font(.system(size: side * (lines.count > 1 ? 0.16 : 0.23), weight: .semibold, design: .rounded))
+            if lines.count > 1 {
+                Text(lines[1]).font(.system(size: side * 0.125, weight: .medium)).foregroundStyle(.white.opacity(0.76))
+            }
+            Canvas { context, size in
+                let width = size.width, height = size.height
+                var line = Path()
+                var point = CGPoint.zero
+                for (index, sample) in samples.enumerated() {
+                    let x = samples.count == 1 ? width : width * CGFloat(index) / CGFloat(samples.count - 1)
+                    point = CGPoint(x: x, y: height * (1 - CGFloat(sample) / 100))
+                    if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
+                }
+                var area = line
+                area.addLine(to: CGPoint(x: width, y: height))
+                area.addLine(to: CGPoint(x: 0, y: height))
+                if samples.count > 1 { context.fill(area, with: .color(.accentColor.opacity(0.17))) }
+                context.stroke(line, with: .color(.accentColor), style: StrokeStyle(lineWidth: max(1.2, side * 0.018), lineJoin: .round))
+                let dot = CGRect(origin: point, size: .zero).insetBy(dx: -side * 0.022, dy: -side * 0.022)
+                context.fill(Path(ellipseIn: dot), with: .color(.accentColor))
+            }
+            .padding(side * 0.025)
+            .accessibilityHidden(true)
+        }
+        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+    }
 }
 
 private struct LevelGauge: View {

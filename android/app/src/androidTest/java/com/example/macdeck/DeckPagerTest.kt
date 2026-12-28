@@ -106,6 +106,26 @@ class DeckPagerTest {
         currentPage("Main")
     }
 
+    @Test fun liveGraphUpdatesKeepBothMemoryValuesAndShortcutButtonsTappable() {
+        val memory = DeckTile("memory", 0, ShortcutTile("Memory"),
+            detail = "7.5 GB used\n8.5 GB left", samples = listOf(47))
+        val keys = listOf(memory, DeckTile("find", 1, ShortcutTile("MACRO|3|1048576"), "Find"),
+            DeckTile("desktop", 2, SystemControlTile("desktop"), "Desktop"))
+        state.value = AppUiState.Paired(listOf(page.copy(tiles = keys)))
+        rows.value = 4
+        render(showNames = false)
+        compose.onNodeWithText("7.5 GB used").assertIsDisplayed()
+        val change = memory.copy(detail = "8.0 GB used\n8.0 GB left", samples = (-1..101).toList())
+        compose.runOnIdle {
+            state.value = state.value.withPages(listOf(page.copy(tiles = listOf(change) + keys.drop(1))), 4)
+        }
+        compose.onNodeWithText("8.0 GB used").assertIsDisplayed()
+        compose.onNodeWithText("8.0 GB left").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Find").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Desktop").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf("find", "desktop"), presses) }
+    }
+
     @Test fun mixerDragSendsTheFinalLevelWithoutTriggeringMute() {
         val key = DeckTile("mixer", 0, ShortcutTile("Mixer"), level = 30, control = "slider")
         state.value = AppUiState.Paired(listOf(page.copy(tiles = listOf(key))))

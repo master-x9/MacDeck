@@ -21,6 +21,7 @@ final class PageStore: ObservableObject {
     let browserMonitor = BrowserMonitor()
     let obsMonitor = OBSControlManager.shared
     let discordMonitor = DiscordControlManager.shared
+    let streamDeck = StreamDeckBridge()
     private var cancellables = Set<AnyCancellable>()
 
     @Published var pages: [DeckPage] {
@@ -78,6 +79,7 @@ final class PageStore: ObservableObject {
 
     /// The page selected in the Mac editor. Each phone navigates independently.
     var activePage: DeckPage? {
+        if let page = streamDeck.pages.first(where: { $0.id == selectedPageID }) { return page }
         if showBrowserControlPage, let bp = browserMonitor.browserPage, selectedPageID == BrowserMonitor.browserPageID {
             return bp
         }
@@ -110,6 +112,7 @@ final class PageStore: ObservableObject {
             list.append(dp)
         }
         if showDiscordPage, let call = DiscordCalls.shared.page { list.append(call) }
+        list.append(contentsOf: streamDeck.pages)
         list.append(contentsOf: pages)
         return list
     }
@@ -230,6 +233,14 @@ final class PageStore: ObservableObject {
             .store(in: &cancellables)
 
         DiscordCalls.shared.enabled = showDiscordPage
+        streamDeck.$pages.dropFirst().sink { [weak self] pages in
+            guard let self else { return }
+            if self.streamDeck.pages.contains(where: { $0.id == self.selectedPageID }),
+               !pages.contains(where: { $0.id == self.selectedPageID }) {
+                self.selectedPageID = self.previousNonDynamicPageID ?? self.pages.first?.id
+            }
+            self.objectWillChange.send()
+        }.store(in: &cancellables)
         DiscordCalls.shared.$page.sink { [weak self] page in
             guard let self else { return }
             if page == nil && self.selectedPageID == DiscordCalls.pageID { self.selectedPageID = self.previousNonDynamicPageID ?? self.pages.first?.id }
@@ -289,11 +300,28 @@ final class PageStore: ObservableObject {
                     }
                     key.iconData = appIcons[id] ?? key.iconData
                 }
-                if key.iconData == nil { key.iconData = defaultIcon(for: key.tileType) }
+                applyDefaultIcon(to: &key)
                 return key
             }
             return page
         }
+    }
+
+    private static func applyDefaultIcon(to key: inout DeckTile) {
+        guard key.hasCustomIcon != true else { return }
+        // Replace generic artwork cached by older releases, preserving recorded keycaps.
+        switch key.tileType {
+        case .tool(let tool) where tool.kind == .window:
+            key.iconData = WindowPosition(rawValue: tool.option)?.icon ?? key.iconData
+        case .systemControl(.desktop):
+            key.iconData = defaultIcon(for: key.tileType) ?? key.iconData
+        case .shortcut:
+            if let preset = DeckPlugin.Key.shortcut(key.label), preset.action == key.tileType {
+                key.iconData = SFSymbolIconGenerator.generate(symbolName: preset.symbol) ?? key.iconData
+            }
+        default: break
+        }
+        if key.iconData == nil { key.iconData = defaultIcon(for: key.tileType) }
     }
 
     private static func defaultIcon(for type: TileType) -> Data? {
@@ -474,7 +502,7 @@ final class PageStore: ObservableObject {
         }
         key.clearDisplayState()
         key.slotIndex = slot
-        if key.iconData == nil { key.iconData = Self.defaultIcon(for: key.tileType) }
+        Self.applyDefaultIcon(to: &key)
         pages[idx].tiles[slot] = key
 
         guard tile.iconData == nil, case .website(let url, _) = key.tileType,

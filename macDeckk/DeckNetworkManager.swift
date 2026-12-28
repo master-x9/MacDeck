@@ -174,13 +174,14 @@ final class DeckNetworkManager: ObservableObject {
     private var levels: [String: KeyState] = [:]
     private var mixing: [UUID: (fader: String?, remote: Bool, task: Task<Void, Never>)] = [:]
     private let monitor = DeckMonitor()
-    private var readings: [String: String] = [:]
+    private var readings: [String: KeyState] = [:]
     private let sounds = Soundboard()
     private var player: [String: KeyState] = [:]
     private var home: [String: KeyState] = [:]
     private var monitorTasks: [Task<Void, Never>] = []
     private var previewRows = 2
-    var previewing = false {
+    enum Preview { case hidden, edit, run }
+    var previewing = Preview.hidden {
         didSet { if oldValue != previewing { refreshMonitors() } }
     }
     private var unlockTask: Task<Void, Never>?
@@ -243,7 +244,9 @@ final class DeckNetworkManager: ObservableObject {
 
     private var restartWorkItem: DispatchWorkItem?
     private var integrationSubscriptions = Set<AnyCancellable>()
+    private weak var streamDeck: StreamDeckBridge?
     func observeIntegrations(in store: PageStore) {
+        streamDeck = store.streamDeck
         actionEngine.browserMonitor = store.browserMonitor
         // Local Run mode needs the same lock handling, even while the listener is offline.
         RemoteUnlockManager.shared.$isLocked.removeDuplicates().dropFirst().sink { [weak self] locked in
@@ -251,7 +254,7 @@ final class DeckNetworkManager: ObservableObject {
         }.store(in: &integrationSubscriptions)
         store.$gridRows.removeDuplicates().sink { [weak self] rows in
             self?.previewRows = rows
-            if self?.previewing == true { self?.refreshMonitors() }
+            if let self, self.previewing != .hidden { self.refreshMonitors() }
         }.store(in: &integrationSubscriptions)
         sounds.onChange = { [weak self] in
             self?.objectWillChange.send()
@@ -259,11 +262,12 @@ final class DeckNetworkManager: ObservableObject {
         }
         store.$selectedPageID.removeDuplicates().dropFirst().sink { [weak self] _ in
             // @Published emits before the editor selection has been assigned.
-            guard self?.previewing == true else { return }
+            guard let self, self.previewing != .hidden else { return }
             Task { @MainActor [weak self] in self?.refreshMonitors() }
         }.store(in: &integrationSubscriptions)
         let updates = Publishers.MergeMany([
             store.$pages.map { _ in () }.eraseToAnyPublisher(),
+            store.streamDeck.$pages.map { _ in () }.eraseToAnyPublisher(),
             store.runningAppsMonitor.$runningAppsPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showRunningAppsPage.map { _ in () }.eraseToAnyPublisher(),
             store.$showBrowserControlPage.map { _ in () }.eraseToAnyPublisher(),
@@ -641,7 +645,9 @@ final class DeckNetworkManager: ObservableObject {
             tile.progress = state?.progress
             if let artwork = state?.artwork, tile.hasCustomIcon != true { tile.iconData = artwork }
         case .tool(let tool) where tool.kind == .widget:
-            tile.detail = readings[tool.target] ?? "…"
+            let state = readings[tool.target]
+            tile.detail = state?.detail ?? "…"
+            tile.samples = state?.samples
         case .tool(let tool) where tool.kind == .volume:
             let state = levels[tool.target]
             tile.detail = state?.detail ?? (tool.target == "system" ? "Unavailable" : "No audio")
@@ -689,6 +695,18 @@ final class DeckNetworkManager: ObservableObject {
             return
         }
         actionError = nil
+        if let streamDeck, streamDeck.pages.contains(where: { $0.id == pageID }) {
+            Task { [weak peer = activePeer] in
+                guard !fromPhone || (peer != nil && activePeer === peer) else { return }
+                do { try await streamDeck.press(key.id) }
+                catch {
+                    let message = "Couldn’t run that Stream Deck action. Check MCP Deck on your Mac."
+                    if !fromPhone { actionError = message }
+                    else if activePeer === peer { send(.error(message: message)) }
+                }
+            }
+            return
+        }
         switch key.tileType {
         case .systemControl(.unlockMac):
             guard locked, unlockTask == nil else { return }
@@ -857,11 +875,16 @@ final class DeckNetworkManager: ObservableObject {
     private var lastSources = Set<DeckTool>()
     private func refreshMonitors(force: Bool = false) {
         var sources = Set<DeckTool>()
-        if !RemoteUnlockManager.shared.isLocked, activePeer != nil || previewing, let pages = pagesProvider?() {
+        if !RemoteUnlockManager.shared.isLocked, activePeer != nil || previewing != .hidden, let pages = pagesProvider?() {
             let selected = selectedPageID?()
             for page in pages {
-                let rows = max(previewing && page.id == selected ? previewRows : 0,
-                               activePeer?.rowsWatching(page.id) ?? 0)
+                let localRows = page.id == selected ? previewRows : 0
+                let rows = max(previewing == .run ? localRows : 0, activePeer?.rowsWatching(page.id) ?? 0)
+                if previewing == .edit && localRows > rows {
+                    for case let key? in page.tiles.prefix(localRows * 5).dropFirst(rows * 5) {
+                        if case .tool(let tool) = key.tileType, tool.kind == .widget { sources.insert(tool) }
+                    }
+                }
                 guard rows > 0 else { continue }
                 for case let key? in page.tiles.prefix(rows * 5) {
                     switch key.tileType {

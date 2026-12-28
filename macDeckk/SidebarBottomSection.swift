@@ -74,6 +74,8 @@ struct SidebarBottomSection: View {
                         .accessibilityLabel("Browser Control")
                 }
 
+                StreamDeckSettings(bridge: store.streamDeck)
+
                 HStack {
                     Image(systemName: "lock.open.laptopcomputer")
                         .font(.system(size: 12))
@@ -346,6 +348,30 @@ struct SidebarBottomSection: View {
                 showPasswordSheet = false
             } else {
                 passwordError = "Incorrect password."
+            }
+        }
+    }
+}
+
+private struct StreamDeckSettings: View {
+    @ObservedObject var bridge: StreamDeckBridge
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Image(systemName: "square.grid.3x3")
+                    .foregroundStyle(bridge.enabled ? Color.accentColor : .secondary).frame(width: 16)
+                Text("Stream Deck")
+                Spacer()
+                Toggle("Stream Deck", isOn: $bridge.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            .font(.system(size: 12))
+            if bridge.enabled {
+                Text(bridge.status).font(.callout.weight(.medium))
+                Text("In Stream Deck → Preferences → AI, turn on HTTP (port 29001) and MCP Deck. If the switch is dimmed, connect a compatible device or Stream Deck Mobile Pro to unlock Virtual Stream Deck.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Link("Elgato setup guide", destination: URL(string: "https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/")!)
+                    .font(.caption)
             }
         }
     }

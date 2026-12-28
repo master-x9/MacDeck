@@ -40,7 +40,7 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .preferredColorScheme(.dark)
-        .tint(Color(red: 0.23, green: 0.54, blue: 0.97))
+        .tint(.accentColor)
         .defaultFocus($sidebarFocused, true, priority: .userInitiated)
         .alert("Rename page", isPresented: Binding(get: { editingPageID != nil }, set: { if !$0 { editingPageID = nil } }),
                presenting: editingPageID) { id in
@@ -118,6 +118,7 @@ struct ContentView: View {
                         .font(.system(size: 13, weight: .semibold)).frame(width: 20, height: 22)
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .help("Add a page")
                 .accessibilityLabel("Add a page")
@@ -128,6 +129,7 @@ struct ContentView: View {
             List(selection: $store.selectedPageID) {
                 ForEach(store.pages) { page in
                     pageRow(page).tag(page.id)
+                        .listRowBackground(selectionBackground(for: page))
                 }
                 .onMove { store.movePage(from: $0, to: $1) }
                 if !live.isEmpty {
@@ -142,6 +144,7 @@ struct ContentView: View {
                             .padding(.vertical, 6)
                             .help(liveStatus(page))
                             .tag(page.id)
+                            .listRowBackground(selectionBackground(for: page))
                         }
                     }
                 }
@@ -178,7 +181,14 @@ struct ContentView: View {
             }
             .buttonStyle(.plain).font(.body).padding(12)
         }
+        .background(Color(white: 0.072).ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 198, ideal: 218, max: 280)
+    }
+
+    private func selectionBackground(for page: DeckPage) -> some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(page.id == store.selectedPageID ? Color.accentColor.opacity(0.72) : .clear)
+            .padding(.horizontal, 10).padding(.vertical, 1)
     }
 
     @ViewBuilder
@@ -186,14 +196,15 @@ struct ContentView: View {
         if network.phonePageID == page.id {
             Image(systemName: "iphone.gen3")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.mint)
+                .foregroundStyle(page.id == store.selectedPageID ? Color.white : .green)
                 .help("Showing on phone")
                 .accessibilityLabel("Showing on phone")
         }
     }
 
     private func liveSymbol(_ id: UUID) -> String {
-        switch id {
+        if store.streamDeck.pages.contains(where: { $0.id == id }) { return "square.grid.3x3" }
+        return switch id {
         case BrowserMonitor.browserPageID: "safari"
         case RunningAppsMonitor.runningAppsPageID: "app.badge.checkmark"
         case OBSControlManager.obsPageID: "record.circle"
@@ -288,7 +299,7 @@ struct ContentView: View {
         return LazyVGrid(columns: columns, spacing: 2) {
             ForEach(0..<(store.gridRows * 5), id: \.self) { i in
                 RoundedRectangle(cornerRadius: 0.8)
-                    .fill(empty.contains(i) ? Color.white.opacity(0.17) : Color(red: 0.53, green: 0.75, blue: 1))
+                    .fill(empty.contains(i) ? Color.white.opacity(0.17) : Color.accentColor)
                     .frame(width: 3, height: 3)
             }
         }
@@ -405,6 +416,7 @@ struct ContentView: View {
                                 get: { selectedSlot ?? first },
                                 set: { selectedSlot = $0 }
                             ), editor: $editor)
+                            .padding(.horizontal, 16).padding(.bottom, 12)
                             .frame(height: library)
                         }
                     }
@@ -415,7 +427,8 @@ struct ContentView: View {
                     description: Text("Select a page in the sidebar or click + to create one."))
             }
         }
-        .background(Color(red: 0.065, green: 0.073, blue: 0.09))
+        .background(LinearGradient(colors: [Color(white: 0.115), Color(white: 0.068)],
+                                   startPoint: .top, endPoint: .bottom))
     }
 
     private var isLivePage: Bool { store.activePageIndex == nil }
@@ -470,7 +483,9 @@ struct ContentView: View {
                 network.canShowOnPhone(page) ? "Switch the phone to this page." : "Add a key that fits the phone layout.")
         }
         .padding(.horizontal, 26)
-        .padding(.top, 16).padding(.bottom, 6)
+        .padding(.vertical, 11)
+        .background(Color(white: 0.12))
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     // MARK: - Accessibility Banner

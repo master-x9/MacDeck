@@ -62,14 +62,28 @@ Open **Edit → Tools**. Click a tool to fill the selected empty spot or drag it
 | Multi Action Switch | In **Multi Action**, enable **Alternate on success** and configure both labels and 1–16 steps per side. The second side becomes available when the first finishes successfully. A failed or cancelled run leaves the same side ready to retry. Switch state resets on host restart. |
 | Audio Mixer | Choose system output or an app, then a dial, slider or mute key. Start playback in that app. Tap to mute or restore. Drag up or down on Android. In desktop Run mode drag vertically on Mac or use the range control on Windows. |
 | Soundboard | Pick a local sound up to 100 MB. Choose play/stop, restart or stop all. Windows accepts WAV and MP3. Mac also accepts M4A, AAC, AIF, AIFF, CAF and FLAC. Each computer needs its own files. |
-| System Monitor | Choose CPU, memory, battery, download, upload or clock. The first network rate needs two samples. Unavailable readings show a dash. |
-| Move Window / Restore Workspace | Choose a placement or capture up to 12 open apps, one window per app. Restore moves open windows into their saved proportions and uses the main display if a monitor is missing. Some apps enforce their own minimum size. |
+| System Monitor | CPU, memory, battery and transfer keys graph up to 30 recent readings. Memory shows GB used and left. Network rates need two samples. Use Clock for the local time. |
+| Move Window / Restore Workspace | The white area of each key shows where the window will land. Choose a placement or capture up to 12 open apps, one window per app. Restore moves open windows into their saved proportions and uses the main display if a monitor is missing. Some apps enforce their own minimum size. |
 | Spotify | Open the Spotify desktop app. The Now Playing key shows available track metadata, cover and progress. Tap to play or pause. Other keys cover previous, next, shuffle and repeat. macOS needs Automation access. Windows uses Spotify’s [media session](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession). |
 | Local Task | Select a local file or folder to open, or choose a trusted executable and enter one argument per line. Windows requires an EXE. The paired phone can trigger the configured task. Paths and arguments are stored separately on this computer in plain text. A backup keeps only the local task reference. A sequence waits for the program to exit. Cancelling the sequence leaves the program running. |
 | Home Assistant | Enter your server’s base URL and a long-lived access token. Test and save, then choose an entity such as `light.desk` and an action. Supports lights, switches, fans, input booleans and scene activation. One connection serves all keys. The token stays in Keychain or Windows Credential Manager. Use HTTPS. Local HTTP sends credentials unencrypted. See the [Home Assistant API](https://contributors.home-assistant.io/core/internals/rest-api/). |
 | Switch App / Trackpad | Switch App sends the system’s forward or reverse app shortcut. Open a Trackpad key on Android. One finger moves the pointer and two scroll. Tap for a click, tap with two fingers for a right click, or use the buttons. Close it with × or Back. |
 
 On Mac, enable **Privacy & Security → Accessibility** for simulated input and window placement. Per-app mixing uses [Core Audio process taps](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps). Allow System Audio Recording when prompted. This adjusts the selected app’s audio as it plays on a compatible stereo output. Set the channel to 100% to release it. Changing the output or restarting the app can reset its level. The system volume key controls the output itself. On Windows, choose an audio session from the suggestions or enter the process name, such as `Spotify.exe`. Matching [audio sessions](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-isimpleaudiovolume-getmastervolume) share that channel.
+
+### Mac shortcuts and Desktop
+
+In **Edit → Shortcuts**, click the recorder and press the full key combination, then choose **Assign to Slot**. Re-record older keys if a modifier was missing. Grant MacDeck Accessibility access for shortcuts. A phone tap sends the shortcut to the active app, or to the app you last used if MacDeck is in front. **Desktop** toggles macOS Show Desktop.
+
+### Use Elgato actions on Mac
+
+Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/articles/35492041288337-Elgato-Stream-Deck-How-to-Add-and-Remove-a-Virtual-Device-Virtual-Stream-Deck). If **Enable MCP Deck** is dimmed, connect a supported device or Stream Deck Mobile Pro. The MacDeck phone app itself does not register as USB hardware.
+
+1. Open [Stream Deck 8](https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/). In **Preferences → AI**, enable **MCP Deck** and **HTTP** on the default port **29001**.
+2. Select **MCP Deck** in Stream Deck and add the actions you want paired phones to run. Give each key a short title.
+3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Select a page from the phone’s dots or use **Show on Phone**.
+
+Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, ten per page, up to 32. Empty pages stay hidden. To remove the live pages, turn off the integration in MacDeck. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
 
 ### Size, gestures and backup
 

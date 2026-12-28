@@ -6,38 +6,58 @@ actor DeckMonitor {
     private var previousCPU: (busy: UInt32, idle: UInt32)?
     private var traffic: (stamp: TimeInterval, devices: [String: (UInt32, UInt32)])?
 
-    nonisolated static func percent(_ used: UInt64, _ total: UInt64) -> String {
-        guard total > 0 else { return "—" }
-        return "\(min(100, Int((Double(used) / Double(total) * 100).rounded())))%"
+    private var history: [DeckTool.Metric: [Double]] = [:]
+    private var lastSample: TimeInterval = 0
+
+    private func reading(_ metric: DeckTool.Metric, _ text: String, value: Double) -> KeyState {
+        var series = history[metric] ?? []
+        if series.count == 30 { series.removeFirst() }
+        series.append(value)
+        history[metric] = series
+        let peak = metric == .download || metric == .upload ? max(1024, series.max() ?? 0) : 100
+        return KeyState(detail: text, samples: series.map { Int((min(1, max(0, $0 / peak)) * 100).rounded()) })
     }
 
-    nonisolated static func rate(_ bytes: UInt64, elapsed: TimeInterval) -> String {
-        guard elapsed > 0 else { return "—" }
-        let value = Double(bytes) / 1024 / elapsed
-        if value >= 1024 { return String(format: "%.1f MB/s", value / 1024) }
-        return String(format: "%.0f KB/s", value)
+    private func rate(_ metric: DeckTool.Metric, bytes: UInt64, elapsed: TimeInterval) -> KeyState {
+        guard elapsed > 0 else { return KeyState(detail: "—") }
+        let value = Double(bytes) / elapsed
+        let text = value >= 1048576 ? String(format: "%.1f MB/s", value / 1048576)
+                                    : String(format: "%.0f KB/s", value / 1024)
+        return reading(metric, text, value: value)
     }
 
-    func snapshot(_ metrics: Set<DeckTool.Metric>) -> [String: String] {
-        var result: [String: String] = [:]
-        var rates: (String, String)?
+    func snapshot(_ metrics: Set<DeckTool.Metric>) -> [String: KeyState] {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastSample > 3 {
+            history.removeAll()
+            previousCPU = nil
+            traffic = nil
+        }
+        lastSample = now
+        history = history.filter { metrics.contains($0.key) }
+        if !metrics.contains(.cpu) { previousCPU = nil }
+        let wantsTraffic = !metrics.isDisjoint(with: [.download, .upload])
+        if !wantsTraffic { traffic = nil }
+        var result: [String: KeyState] = [:]
+        let speeds = wantsTraffic ? network() : nil
         for metric in metrics {
-            let text: String
+            let state: KeyState
             switch metric {
-            case .cpu: text = cpu()
-            case .memory: text = memory()
-            case .battery: text = battery()
-            case .clock: text = Date().formatted(date: .omitted, time: .shortened)
+            case .cpu: state = cpu()
+            case .memory: state = memory()
+            case .battery: state = battery()
+            case .clock: state = KeyState(detail: Date().formatted(date: .omitted, time: .shortened))
             case .download, .upload:
-                if rates == nil { rates = network() }
-                text = (metric == .download ? rates?.0 : rates?.1) ?? "—"
+                if let speeds {
+                    state = rate(metric, bytes: metric == .download ? speeds.input : speeds.output, elapsed: speeds.elapsed)
+                } else { state = KeyState(detail: "…") }
             }
-            result[metric.rawValue] = text
+            result[metric.rawValue] = state
         }
         return result
     }
 
-    private func cpu() -> String {
+    private func cpu() -> KeyState {
         var info = host_cpu_load_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / 4)
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -45,16 +65,19 @@ actor DeckMonitor {
                 host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
             }
         }
-        guard status == KERN_SUCCESS else { return "—" }
+        guard status == KERN_SUCCESS else { return KeyState(detail: "—") }
         let ticks = info.cpu_ticks
         let busy = ticks.0 &+ ticks.1 &+ ticks.3
         defer { previousCPU = (busy, ticks.2) }
-        guard let old = previousCPU else { return "…" }
+        guard let old = previousCPU else { return KeyState(detail: "…") }
         let work = UInt64(busy &- old.busy)
-        return Self.percent(work, work + UInt64(ticks.2 &- old.idle))
+        let total = work + UInt64(ticks.2 &- old.idle)
+        guard total > 0 else { return KeyState(detail: "…") }
+        let value = Double(work) / Double(total) * 100
+        return reading(.cpu, String(format: "%.0f%%", value), value: value)
     }
 
-    private func memory() -> String {
+    private func memory() -> KeyState {
         var info = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / 4)
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -62,27 +85,38 @@ actor DeckMonitor {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        guard status == KERN_SUCCESS else { return "—" }
-        let pages = UInt64(info.active_count) + UInt64(info.wire_count) + UInt64(info.compressor_page_count)
-        return Self.percent(pages * UInt64(getpagesize()), ProcessInfo.processInfo.physicalMemory)
+        guard status == KERN_SUCCESS else { return KeyState(detail: "—") }
+        // Wired + compressed + non-purgeable anonymous memory excludes reclaimable file cache.
+        let anonymous = info.internal_page_count - min(info.internal_page_count, info.purgeable_count)
+        let pages = UInt64(anonymous) + UInt64(info.wire_count) + UInt64(info.compressor_page_count)
+        return memory(used: pages * UInt64(getpagesize()), total: ProcessInfo.processInfo.physicalMemory)
     }
 
-    private func battery() -> String {
+    func memory(used: UInt64, total: UInt64) -> KeyState {
+        guard total > 0 else { return KeyState(detail: "—") }
+        let used = min(used, total)
+        let gib = 1073741824.0
+        let text = String(format: "%.1f GB used\n%.1f GB left", Double(used) / gib, Double(total - used) / gib)
+        return reading(.memory, text, value: Double(used) / Double(total) * 100)
+    }
+
+    private func battery() -> KeyState {
         guard let source = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let devices = IOPSCopyPowerSourcesList(source)?.takeRetainedValue() as? [CFTypeRef] else { return "No battery" }
+              let devices = IOPSCopyPowerSourcesList(source)?.takeRetainedValue() as? [CFTypeRef] else { return KeyState(detail: "No battery") }
         for item in devices {
             guard let info = IOPSGetPowerSourceDescription(source, item)?.takeUnretainedValue() as? [String: Any],
                   let current = info[kIOPSCurrentCapacityKey] as? UInt64,
-                  let total = info[kIOPSMaxCapacityKey] as? UInt64 else { continue }
+                  let total = info[kIOPSMaxCapacityKey] as? UInt64, total > 0 else { continue }
             let charging = (info[kIOPSIsChargingKey] as? Bool) == true
-            return (charging ? "↑ " : "") + Self.percent(current, total)
+            let value = min(100, Double(current) / Double(total) * 100)
+            return reading(.battery, (charging ? "↑ " : "") + String(format: "%.0f%%", value), value: value)
         }
-        return "No battery"
+        return KeyState(detail: "No battery")
     }
 
-    private func network() -> (String, String) {
+    private func network() -> (input: UInt64, output: UInt64, elapsed: TimeInterval)? {
         var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0 else { return ("—", "—") }
+        guard getifaddrs(&head) == 0 else { return nil }
         defer { freeifaddrs(head) }
         let now = ProcessInfo.processInfo.systemUptime
         var devices: [String: (UInt32, UInt32)] = [:]
@@ -102,8 +136,8 @@ actor DeckMonitor {
             }
         }
         defer { traffic = (now, devices) }
-        guard let traffic else { return ("…", "…") }
-        return (Self.rate(input, elapsed: now - traffic.stamp), Self.rate(output, elapsed: now - traffic.stamp))
+        guard let traffic else { return nil }
+        return (input, output, now - traffic.stamp)
     }
 }
 

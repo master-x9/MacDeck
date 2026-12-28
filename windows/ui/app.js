@@ -376,6 +376,38 @@ function renderPages() {
   document.getElementById("pagePosition").textContent = `${position + 1} / ${appState.pages.length}`;
 }
 
+function monitorGraph(samples) {
+  const canvas = document.createElement("canvas");
+  canvas.className = "monitor-graph";
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.width = 320;
+  canvas.height = 100;
+  const context = canvas.getContext("2d");
+  const values = samples.slice(-30);
+  context.beginPath();
+  values.forEach((sample, index) => {
+    const x = values.length === 1 ? 311 : 9 + index * 302 / (values.length - 1);
+    const y = 92 - Math.max(0, Math.min(100, sample)) * 0.84;
+    if (index) context.lineTo(x, y);
+    else context.moveTo(x, y);
+    if (index === values.length - 1) {
+      context.fillStyle = "white";
+      context.fillRect(x - 4, y - 4, 8, 8);
+    }
+  });
+  context.lineJoin = "round";
+  context.lineWidth = 5;
+  context.strokeStyle = "white";
+  context.stroke();
+  if (values.length > 1) {
+    context.lineTo(311, 100);
+    context.lineTo(9, 100);
+    context.fillStyle = "rgba(255,255,255,0.14)";
+    context.fill();
+  }
+  return canvas;
+}
+
 function renderGrid() {
   const focused = document.activeElement?.closest(".keycap")?.dataset.slot;
   const focusedMixer = document.activeElement?.matches('input[type="range"]');
@@ -426,6 +458,10 @@ function renderGrid() {
         detail.className = "key-detail";
         detail.textContent = tile.detail;
         keycap.append(detail);
+        if (Array.isArray(tile.samples) && tile.samples.length) {
+          detail.classList.add("monitor-value");
+          keycap.append(monitorGraph(tile.samples));
+        }
         keycap.setAttribute("aria-label", `Key ${i + 1}, ${label}, ${tile.detail}`);
         if (tile.control && Number.isInteger(tile.level)) {
           const level = document.createElement("input");

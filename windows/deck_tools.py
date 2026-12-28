@@ -206,32 +206,52 @@ def rate(delta, seconds):
 
 
 class Metrics:
-    traffic = None
+    def __init__(self):
+        self.traffic = None
+        self.history = {}
 
     def read(self, names):
         import time
         import psutil
+        now = time.monotonic()
         data = {}
+
+        def sample(name, label, value, *, network=False):
+            previous, values = self.history.get(name, (0, []))
+            values = values[-29:] if now - previous <= 3 else []
+            values.append(value)
+            self.history[name] = now, values
+            peak = max(1024, max(values)) if network else 100
+            data[name] = {"detail": label, "samples": [round(min(1, max(0, x / peak)) * 100) for x in values]}
+
         if "CPU" in names:
-            data["CPU"] = f"{psutil.cpu_percent():.0f}%"
+            cpu = psutil.cpu_percent()
+            sample("CPU", f"{cpu:.0f}%", cpu)
         if "Memory" in names:
-            data["Memory"] = f"{psutil.virtual_memory().percent:.0f}%"
+            ram = psutil.virtual_memory()
+            used = ram.total - ram.available
+            label = f"{used / 2**30:.1f} GB used\n{ram.available / 2**30:.1f} GB left"
+            sample("Memory", label, used / ram.total * 100)
         if "Battery" in names:
             battery = psutil.sensors_battery()
-            data["Battery"] = (("↑ " if battery.power_plugged else "") +
-                               f"{battery.percent:.0f}%") if battery else "No battery"
+            if battery:
+                sample("Battery", ("↑ " if battery.power_plugged else "") + f"{battery.percent:.0f}%", battery.percent)
+            else:
+                data["Battery"] = {"detail": "No battery"}
         if "Clock" in names:
-            data["Clock"] = time.strftime("%H:%M")
+            data["Clock"] = {"detail": time.strftime("%H:%M")}
         if names & {"Download", "Upload"}:
             counters = psutil.net_io_counters()
-            now = time.monotonic()
             if counters and self.traffic:
                 last, received, sent = self.traffic
-                data["Download"] = rate(counters.bytes_recv - received, now - last)
-                data["Upload"] = rate(counters.bytes_sent - sent, now - last)
+                elapsed = now - last
+                if 0 < elapsed <= 3:
+                    for name, delta in (("Download", counters.bytes_recv - received), ("Upload", counters.bytes_sent - sent)):
+                        if name in names:
+                            sample(name, rate(delta, elapsed), max(0, delta) / elapsed, network=True)
             if counters:
                 self.traffic = (now, counters.bytes_recv, counters.bytes_sent)
-        return {name: data.get(name, "…") for name in names}
+        return {name: data.get(name, {"detail": "…"}) for name in names}
 
 
 class Soundboard:

@@ -12,6 +12,10 @@ from functools import lru_cache
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
 from typing import Optional
+if __package__:
+    from .window_layout import POSITIONS, placement
+else:
+    from window_layout import POSITIONS, placement
 
 ICONS = {
     'previousTrack': 'iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAAAAXNSR0IArs4c6QAAADhlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAABAKADAAQAAAABAAABAAAAAABEIjhzAAAOv0lEQVR4Ae3dCYwkVRkHcFbBg0PA9UA8OTzCoRAMIBoJ8YLogoIHonIqigiCAhoPoiYSFFHiDQoGhMRFUCN44IkoIQYQkYgiRA6RCAjLfcP6/2SXY7Mz9XpnZrur5/eSf3Z36lX1q191fdtdXa9nhRU0AgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIEBhlgTmjPLhxHNvChQsfV/s1Z86ce8Zx/wbZp0UWj8k6d8dj4SDr6kugVwJ5sr8s+UFye3JzckKySa92YhoGm31+QXJockFyZ3J/clXyxWTDaXgImyAwWgJ5Ym+R/CxZss3PDzYYrdHOzGiyn2snn0z+lUzUzsmCbWdmBLZKYEgCeVIfkCxYyrO+/ufbc0jDWi4Pm/1bOdk5OS95IOlqs6YoLpcD0PEgK3Yst3h6BFbPZtZYyqYm+vlSuvbrRznL67395skhyXbJE5KW9op0qlzc0lmfqQkoAFPza117oout9fOJlrVue+T65eR/Xga1T7J78rRkkPaMdF4v21g5FwbvGGRFfQcXUAAGN7PGBAI5aZ+URW9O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',
@@ -107,7 +111,17 @@ def tool_icon(name):
     def box(x, y, w, h, r=7):
         draw.rounded_rectangle((x*3, y*3, (x+w)*3, (y+h)*3), radius=r*3, outline="white", width=15)
 
-    if name == "home":
+    if name == "Next display":
+        box(7, 28, 65, 48)
+        draw.rounded_rectangle((147, 140, 374, 317), radius=30, fill=(0, 0, 0, 0))
+        box(54, 52, 66, 48)
+        line((31, 83), (47, 83))
+        line((74, 107), (100, 107))
+    elif name in POSITIONS:
+        box(8, 21, 112, 86, 12)
+        x, y, w, h = placement(name, (0, 0, 56, 42), (16, 29, 112, 99))
+        draw.rounded_rectangle(((x+2)*3, (y+2)*3, (x+w-2)*3, (y+h-2)*3), radius=13, fill="white")
+    elif name == "home":
         line((10, 60), (64, 15), (118, 60))
         line((24, 52), (24, 110), (52, 110), (52, 76), (76, 76), (76, 110), (104, 110), (104, 52))
     elif name == "text":
@@ -164,7 +178,7 @@ def get_icon(action_or_type: str) -> Optional[str]:
     """Resolves a base64 icon string for a given action or tile type."""
     if action_or_type in ("switchTab1", "switchTab2", "switchTab3", "switchTab4", "switchTab5", "back", "forward", "refresh", "newTab", "closeTab"):
         return browser_icon(action_or_type)
-    if action_or_type in TOOL_ICONS or action_or_type == "pageLink":
+    if action_or_type in TOOL_ICONS or action_or_type in POSITIONS or action_or_type == "pageLink":
         return tool_icon(action_or_type)
     if action_or_type in ICONS:
         with Image.open(BytesIO(base64.b64decode(ICONS[action_or_type]))) as source:

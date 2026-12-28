@@ -21,8 +21,42 @@ struct MacDeckChecks {
         precondition(support.resolvingSymlinksInPath().path.hasPrefix(home.resolvingSymlinksInPath().path + "/"))
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        UserDefaults.standard.set(false, forKey: "macdeck.streamDeck")
         for name in ["RunningApps", "BrowserControl", "Discord", "OBS"] {
             UserDefaults.standard.set(false, forKey: "phonedeck.show\(name)Page")
+        }
+        if CommandLine.arguments.contains("--stream-deck") {
+            let bridge = StreamDeckBridge(port: UInt16(CommandLine.arguments.last!)!)
+            bridge.enabled = true
+            let limit = ContinuousClock.now + .seconds(5)
+            while bridge.pages.isEmpty && ContinuousClock.now < limit {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let first = bridge.pages
+            precondition(first.count == 4 && first.last?.tiles.compactMap({ $0 }).count == 2, bridge.status)
+            let key = first[0].tiles[0]!
+            precondition(key.label == "Camera" && first[0].tiles[1]?.label == "Hotkey")
+            let payload = try JSONEncoder().encode(first[0].phonePage(rows: 2, active: { _ in false }))
+            precondition(!String(decoding: payload, as: UTF8.self).contains("fixture-action"))
+            await bridge.refresh()
+            precondition(bridge.pages == first)
+            try await bridge.press(key.id)
+            await bridge.refresh()
+            precondition(bridge.pages.count == 1 && bridge.pages[0].tiles[0]?.id != key.id)
+            do { try await bridge.press(key.id); preconditionFailure("Stale key") } catch {}
+            do { try await bridge.press(bridge.pages[0].tiles[0]!.id); preconditionFailure("Rejected action") } catch {}
+            await bridge.refresh()
+            precondition(bridge.pages.isEmpty && bridge.status.contains("MCP Deck is off"))
+            await bridge.refresh()
+            precondition(bridge.pages.isEmpty && bridge.status.contains("Add keys"))
+            await bridge.refresh()
+            precondition(bridge.pages.count == 1 && bridge.pages[0].tiles[0]?.label == "Unmute")
+            let restored = bridge.pages[0].tiles[0]!.id
+            await bridge.refresh()
+            precondition(bridge.pages.isEmpty)
+            do { try await bridge.press(restored); preconditionFailure("Invalid list left a key live") } catch {}
+            bridge.enabled = false
+            return
         }
         if CommandLine.arguments.contains("--loopback") {
             try await serve(in: home)
@@ -151,11 +185,44 @@ struct MacDeckChecks {
         let monitor = DeckMonitor()
         let metrics = Set(DeckTool.Metric.allCases)
         let readings = await monitor.snapshot(metrics)
-        precondition(readings.count == metrics.count && readings["Memory"]?.hasSuffix("%") == true)
+        precondition(readings.count == metrics.count && readings["Memory"]?.detail.hasSuffix("GB left") == true)
         try await Task.sleep(for: .milliseconds(45))
         let second = await monitor.snapshot(metrics)
-        precondition(second["CPU"] != "…" && second["Upload"]?.hasSuffix("/s") == true)
-        precondition(DeckMonitor.percent(28, 56) == "50%" && DeckMonitor.percent(1, 0) == "—")
+        precondition(second["CPU"]?.samples?.count == 1 && second["Upload"]?.detail.hasSuffix("/s") == true)
+        precondition(second["Memory"]?.samples?.count == 2 && second["Clock"]?.samples == nil)
+        let gib: UInt64 = 1 << 30
+        for _ in 0..<30 { _ = await monitor.memory(used: 10 * gib, total: 16 * gib) }
+        let memory = await monitor.memory(used: 12 * gib, total: 16 * gib)
+        precondition(memory.detail == "12.0 GB used\n4.0 GB left")
+        precondition(memory.samples?.count == 30 && memory.samples?.last == 75)
+        let capped = await monitor.memory(used: 20 * gib, total: 16 * gib)
+        precondition(capped.samples?.last == 100 && capped.detail.hasSuffix("0.0 GB left"))
+        let windowIcons = WindowPosition.allCases.compactMap(\.icon)
+        precondition(Set(windowIcons).count == WindowPosition.allCases.count)
+        var shortcutIcons = Set<Data>()
+        for name in ["Undo", "Redo", "Find", "Select all", "Save", "Copy", "Paste", "Bold", "Italic", "Underline"] {
+            let preset = DeckPlugin.Key.shortcut(name)!
+            let icon = SFSymbolIconGenerator.generate(symbolName: preset.symbol)!
+            precondition(shortcutIcons.insert(icon).inserted)
+            var key = DeckTile(slotIndex: 2, tileType: preset.action, customLabel: name, iconData: Data([1]))
+            store.assignTile(key, toSlot: 2)
+            precondition(store.activePage?.tiles[2]?.iconData == icon)
+            key.hasCustomIcon = true
+            store.assignTile(key, toSlot: 2)
+            precondition(store.activePage?.tiles[2]?.iconData == key.iconData)
+        }
+        let field = MacroRecorderNSView()
+        field.isRecording = true
+        var combo = ""
+        field.onRecord = { code, name, held in
+            precondition(name == "F")
+            combo = "MACRO|\(code)|\(held.rawValue)"
+        }
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift, .capsLock],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "F", charactersIgnoringModifiers: "F",
+            isARepeat: false, keyCode: 3)!
+        precondition(field.performKeyEquivalent(with: event))
+        precondition(TileType.macro(combo)?.0 == 3 && TileType.macro(combo)?.1 == [.maskShift, .maskCommand])
         let board = Soundboard()
         try board.press(DeckTool(kind: .sound, target: "all", option: "stop"))
         let missing = DeckTool(kind: .sound, target: "/missing/sound.wav", option: "toggle")
@@ -268,7 +335,7 @@ struct MacDeckChecks {
         let done = DispatchSemaphore(value: 0)
         let prompt = Task { await AudioMixer.shared.simulatePrompt(signal, until: done) }
         for await _ in ready { break }
-        network.previewing = true
+        network.previewing = .run
         for level in 0...50 {
             network.setLevel(level, pageID: page.id, slot: 1, tileID: page.tiles[1]!.id)
         }
@@ -276,7 +343,7 @@ struct MacDeckChecks {
         while network.display(clock).detail == "…" && ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(10))
         }
-        network.previewing = false
+        network.previewing = .hidden
         network.stop()
         done.signal()
         await prompt.value

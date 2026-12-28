@@ -232,6 +232,11 @@ class TrustedDeviceStore:
 # -----------------------------------------------------------------------------
 # Page Store
 # -----------------------------------------------------------------------------
+def refresh_window_icon(tile):
+    if not tile.customIcon and tile.tileType.type == "tool" and tile.tileType.action["kind"] == "window":
+        tile.iconData = get_icon(tile.tileType.icon_name)
+
+
 class PageStore:
     """Manages all deck pages and dynamic page providers."""
 
@@ -422,6 +427,7 @@ class PageStore:
                 return False
             tile.tileType.name = destination.name
         tile.slotIndex = slot_index
+        refresh_window_icon(tile)
         if not tile.iconData:
             tile.iconData = get_icon(tile.tileType.icon_name)
         page.tiles[slot_index] = tile
@@ -473,6 +479,8 @@ class PageStore:
                                 tile.bindings = tile.span = None
                             else:
                                 page.tiles[slot] = None
+                        elif tile:
+                            refresh_window_icon(tile)
             except (ValueError, TypeError, KeyError, AttributeError) as e:
                 logger.error("Failed to read pages.json (%s)", type(e).__name__)
                 self.backup_pages()
@@ -533,6 +541,7 @@ class PageStore:
                     kind.pageID, kind.name = references[kind.pageID]
                 if key.iconData is not None:
                     key.iconData = normalize_custom_icon(key.iconData)
+                refresh_window_icon(key)
                 key.id = str(uuid.uuid4()).upper()
         self.append_pages(incoming, backup=True)
 

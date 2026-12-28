@@ -87,6 +87,7 @@ nonisolated struct DeckTool: Codable, Hashable, Sendable {
 
 nonisolated struct KeyState: Equatable, Sendable {
     var detail: String
+    var samples: [Int]?
     var active = false
     var level: Int?
     var progress: Int?

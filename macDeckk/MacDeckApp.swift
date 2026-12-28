@@ -21,6 +21,7 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        store.streamDeck.stop()
         store.flushPendingSave()
         SystemActionEngine.shared.stopRecording()
         if SystemActionEngine.shared.isKeepAwakeActive {

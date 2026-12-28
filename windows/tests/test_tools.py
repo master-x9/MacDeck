@@ -223,7 +223,7 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
         self.add(tool("spotify", "spotify", "playPause"), 0)
         self.add(tool("widget", "CPU", "readout"), 1)
         self.net.dashboard_seen = asyncio.get_running_loop().time()
-        self.net.metrics.read = Mock(return_value={"CPU": "25%"})
+        self.net.metrics.read = Mock(return_value={"CPU": {"detail": "25%", "samples": [25]}})
         started = asyncio.Event()
 
         async def stalled(include_track):
@@ -238,7 +238,7 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
                 await started.wait()
                 while not self.net.readings:
                     await asyncio.sleep(0.01)
-            self.assertEqual(self.net.readings, {"CPU": "25%"})
+            self.assertEqual(self.net.readings, {"CPU": {"detail": "25%", "samples": [25]}})
         finally:
             for task in tasks:
                 task.cancel()
@@ -313,7 +313,7 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(self.net.observed_keys()), [cpu, desk])
         self.net.home_server = Mock()
         self.net.home_server.state.return_value = {"detail": "On", "isActive": True}
-        self.net.metrics.read = Mock(return_value={"CPU": "10%"})
+        self.net.metrics.read = Mock(return_value={"CPU": {"detail": "10%", "samples": [10]}})
         tasks = [asyncio.create_task(self.net.monitor_home()), asyncio.create_task(self.net.monitor_keys())]
         try:
             async with asyncio.timeout(2):
@@ -387,7 +387,9 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
             run.return_value.kill.assert_not_called()
 
     def test_position_presets(self):
+        from icons import get_icon
         from window_layout import relative, placement, POSITIONS
+        self.assertEqual(len({get_icon(tool("window", "front", p).icon_name) for p in POSITIONS}), len(POSITIONS))
         work = (-1900, 30, 0, 1030)
         frame = (-2000, 0, -1050, 500)
         saved = dict(app="a.exe", display="1", **relative(frame, work))
@@ -405,7 +407,14 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
     def test_readouts_and_soundboard(self):
         names = set(deck_tools.METRICS)
         metrics = deck_tools.Metrics()
-        self.assertEqual(set(metrics.read(names)), names)
+        readings = metrics.read(names)
+        self.assertEqual(set(readings), names)
+        self.assertNotIn("samples", readings["Clock"])
+        self.assertEqual(len(readings["Memory"]["samples"]), 1)
+        with patch("psutil.virtual_memory", return_value=Mock(total=16 << 30, available=4 << 30)):
+            for _ in range(35):
+                memory = metrics.read({"Memory"})["Memory"]
+            self.assertEqual(memory, {"detail": "12.0 GB used\n4.0 GB left", "samples": [75] * 30})
         self.assertEqual(deck_tools.rate(1048576, 1), "1.0 MB/s")
         self.assertEqual(deck_tools.rate(-1, 1), "0 KB/s")
         board = deck_tools.Soundboard()

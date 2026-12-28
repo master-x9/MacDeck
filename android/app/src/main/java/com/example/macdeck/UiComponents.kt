@@ -2,6 +2,12 @@ package com.example.macdeck
 
 import android.os.Build
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -287,6 +293,8 @@ private fun GridTile(
                 when {
                     tile.adjustable -> LevelGauge(preview ?: currentLevel, tile.control == "dial",
                         tile.isActive && preview == null, side)
+                    tile.detail != null && !tile.samples.isNullOrEmpty() ->
+                        MonitorGauge(tile.detail, tile.samples, side)
                     tile.detail != null && !volume && tile.progress == null ->
                         Text(tile.detail, color = Color.White,
                             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2,
@@ -307,8 +315,9 @@ private fun GridTile(
             }
             if (caption != null) {
                 Spacer(Modifier.height(2.dp))
-                Text(caption, Modifier.padding(horizontal = camera), color = Color(0xFFEBEDEF), fontWeight = FontWeight.Medium,
-                    fontSize = captionSize, lineHeight = captionSize * 1.12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(caption, modifier = safe, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = Color(0xFFEBEDEF), fontWeight = FontWeight.Medium, lineHeight = captionSize * 1.12f),
+                    autoSize = TextAutoSize.StepBased(8.sp, captionSize))
             }
         }
         if (tile.isActive) {
@@ -320,6 +329,42 @@ private fun GridTile(
                 modifier = Modifier.align(Alignment.TopEnd).then(safe).padding((side * 0.073f).coerceIn(6.dp, 16.dp)).size((side * 0.14f).coerceIn(11.dp, 20.dp)))
         }
         if (pressed) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.12f)))
+    }
+}
+
+@Composable
+private fun MonitorGauge(detail: String, samples: List<Int>, side: Dp) {
+    val lines = detail.split('\n', limit = 2)
+    Column(Modifier.fillMaxSize().padding(horizontal = side * 0.055f, vertical = side * 0.045f),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        lines.forEachIndexed { index, line ->
+            val scale = if (lines.size == 1) 0.235f else if (index == 0) 0.155f else 0.13f
+            BasicText(line, maxLines = 1, style = TextStyle(
+                color = Color.White.copy(alpha = if (index == 0) 1f else 0.76f),
+                fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
+                autoSize = TextAutoSize.StepBased(7.sp, (side.value * scale).coerceIn(8f, 38f).sp))
+        }
+        Canvas(Modifier.fillMaxWidth().weight(1f).padding(vertical = side * 0.04f)) {
+            if (size.minDimension <= 0f) return@Canvas
+            val values = samples.takeLast(30)
+            val line = Path()
+            var point = Offset.Zero
+            values.forEachIndexed { index, value ->
+                val x = if (values.size == 1) size.width else size.width * index / values.lastIndex
+                point = Offset(x, size.height * (1f - value.coerceIn(0, 100) / 100f))
+                if (index == 0) line.moveTo(x, point.y) else line.lineTo(x, point.y)
+            }
+            val stroke = (side.toPx() * 0.018f).coerceAtLeast(1.2.dp.toPx())
+            if (values.size > 1) {
+                drawPath(line, Color.White, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                line.lineTo(size.width, size.height)
+                line.lineTo(0f, size.height)
+                line.close()
+                drawPath(line, Color.White.copy(alpha = 0.14f))
+            }
+            drawCircle(Color.White, stroke * 1.4f, point)
+        }
     }
 }
 

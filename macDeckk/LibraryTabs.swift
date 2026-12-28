@@ -279,10 +279,11 @@ struct TileLibraryView: View {
                     .font(.system(size: 12))
                     .padding(.horizontal, 9).frame(minWidth: 84, maxWidth: 190, minHeight: 27)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? .blue : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? Color.accentColor : .clear))
                 }
             }
-            .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 6)
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            Divider()
 
             // Tab Content
             Group {
@@ -305,8 +306,9 @@ struct TileLibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(.white.opacity(0.025))
-        .overlay(alignment: .top) { Divider() }
+        .background(Color(white: 0.092))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.07)))
     }
 
     private var tools: some View {
@@ -356,7 +358,8 @@ private struct LibraryAction: View {
             }
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, minHeight: 39)
-            .background(.white.opacity(hovered ? 0.095 : 0.028), in: RoundedRectangle(cornerRadius: 9))
+            .background(.white.opacity(hovered ? 0.1 : 0.038), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(hovered ? 0.18 : 0.065)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -930,27 +933,21 @@ struct MacroRecorderView: View {
     @State private var keyString: String = ""
     @State private var isRecording: Bool = false
 
-    @State private var hasCommand: Bool = false
-    @State private var hasOption: Bool = false
-    @State private var hasControl: Bool = false
-    @State private var hasShift: Bool = false
+    @State private var modifiers: NSEvent.ModifierFlags = []
 
-    private var computedFlags: CGEventFlags {
-        var flags = CGEventFlags()
-        if hasCommand { flags.insert(.maskCommand) }
-        if hasOption { flags.insert(.maskAlternate) }
-        if hasControl { flags.insert(.maskControl) }
-        if hasShift { flags.insert(.maskShift) }
-        return flags
+    private func toggle(_ flag: NSEvent.ModifierFlags) -> Binding<Bool> {
+        Binding(get: { modifiers.contains(flag) }, set: { enabled in
+            if enabled { modifiers.insert(flag) } else { modifiers.remove(flag) }
+        })
     }
 
     private var fullDisplayString: String {
         guard recordedKeyCode != nil else { return "" }
         var str = ""
-        if hasControl { str += "⌃" }
-        if hasOption { str += "⌥" }
-        if hasShift { str += "⇧" }
-        if hasCommand { str += "⌘" }
+        if modifiers.contains(.control) { str += "⌃" }
+        if modifiers.contains(.option) { str += "⌥" }
+        if modifiers.contains(.shift) { str += "⇧" }
+        if modifiers.contains(.command) { str += "⌘" }
         str += keyString
         return str
     }
@@ -968,10 +965,10 @@ struct MacroRecorderView: View {
 
             // Modifier Key Toggles
             HStack(spacing: 6) {
-                Toggle("⌘ Cmd", isOn: $hasCommand).toggleStyle(.button)
-                Toggle("⌥ Opt", isOn: $hasOption).toggleStyle(.button)
-                Toggle("⌃ Ctrl", isOn: $hasControl).toggleStyle(.button)
-                Toggle("⇧ Shift", isOn: $hasShift).toggleStyle(.button)
+                Toggle("⌘ Cmd", isOn: toggle(.command)).toggleStyle(.button)
+                Toggle("⌥ Opt", isOn: toggle(.option)).toggleStyle(.button)
+                Toggle("⌃ Ctrl", isOn: toggle(.control)).toggleStyle(.button)
+                Toggle("⇧ Shift", isOn: toggle(.shift)).toggleStyle(.button)
             }
             .controlSize(.small)
 
@@ -979,11 +976,13 @@ struct MacroRecorderView: View {
             HStack(spacing: 8) {
                 ZStack(alignment: .trailing) {
                     NativeMacroRecorderField(
-                        recordedKeyCode: $recordedKeyCode,
-                        keyString: $keyString,
                         isRecording: $isRecording,
                         fullDisplayString: fullDisplayString
-                    )
+                    ) { code, label, held in
+                        modifiers = recordedKeyCode == nil ? modifiers.union(held) : held
+                        recordedKeyCode = code
+                        keyString = label
+                    }
                     .frame(height: 32)
 
                     if !keyString.isEmpty && !isRecording {
@@ -1014,16 +1013,13 @@ struct MacroRecorderView: View {
         recordedKeyCode = nil
         keyString = ""
         isRecording = false
-        hasCommand = false
-        hasOption = false
-        hasControl = false
-        hasShift = false
+        modifiers = []
     }
 
     private func addMacro() {
         guard let slot = selectedSlot, let code = recordedKeyCode else { return }
 
-        let macroString = "MACRO|\(code)|\(computedFlags.rawValue)"
+        let macroString = "MACRO|\(code)|\(modifiers.rawValue)"
         var tile = DeckTile(slotIndex: slot, tileType: .shortcut(name: macroString))
         tile.customLabel = fullDisplayString
         tile.iconData = createTextIcon(text: fullDisplayString)
@@ -1037,12 +1033,8 @@ struct MacroRecorderView: View {
         let image = NSImage(size: size)
         image.lockFocus()
 
-        if let context = NSGraphicsContext.current?.cgContext {
-            context.setFillColor(NSColor(white: 0.15, alpha: 1.0).cgColor)
-            context.fill(CGRect(origin: .zero, size: size))
-        }
-
-        let fontSize: CGFloat = text.count > 2 ? 28 : 42
+        let width = text.size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 64)]).width
+        let fontSize = 64 * min(1, 120 / max(1, width))
         let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
@@ -1065,38 +1057,18 @@ struct MacroRecorderView: View {
 }
 
 struct NativeMacroRecorderField: NSViewRepresentable {
-    @Binding var recordedKeyCode: UInt16?
-    @Binding var keyString: String
     @Binding var isRecording: Bool
     let fullDisplayString: String
-
-    class Coordinator: NSObject {
-        var parent: NativeMacroRecorderField
-
-        init(_ parent: NativeMacroRecorderField) {
-            self.parent = parent
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
+    let onRecord: (UInt16, String, NSEvent.ModifierFlags) -> Void
 
     func makeNSView(context: Context) -> MacroRecorderNSView {
         let view = MacroRecorderNSView()
-        view.onRecord = { code, str in
-            context.coordinator.parent.recordedKeyCode = code
-            context.coordinator.parent.keyString = str
-            context.coordinator.parent.isRecording = false
-        }
-        view.onStateChange = { recording in
-            context.coordinator.parent.isRecording = recording
-        }
+        view.onStateChange = { isRecording = $0 }
         return view
     }
 
     func updateNSView(_ nsView: MacroRecorderNSView, context: Context) {
-        context.coordinator.parent = self
+        nsView.onRecord = onRecord
         nsView.displayString = fullDisplayString
         nsView.isRecording = isRecording
         nsView.needsDisplay = true
@@ -1107,7 +1079,7 @@ class MacroRecorderNSView: NSView {
     var displayString: String = ""
     var isRecording: Bool = false
 
-    var onRecord: ((UInt16, String) -> Void)?
+    var onRecord: ((UInt16, String, NSEvent.ModifierFlags) -> Void)?
     var onStateChange: ((Bool) -> Void)?
 
     private var helper: MacroRecorderHelper?
@@ -1120,9 +1092,7 @@ class MacroRecorderNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        if let window = self.window {
-            window.makeFirstResponder(self)
-        }
+        guard !isRecording, let window, window.makeFirstResponder(self) else { return }
         isRecording = true
         onStateChange?(true)
         needsDisplay = true
@@ -1137,18 +1107,31 @@ class MacroRecorderNSView: NSView {
             }
         }
         helper?.start()
+        NotificationCenter.default.addObserver(self, selector: #selector(endRecording),
+                                               name: NSWindow.didResignKeyNotification, object: window)
     }
 
-    override func resignFirstResponder() -> Bool {
+    @objc private func endRecording() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         isRecording = false
         onStateChange?(false)
         needsDisplay = true
         helper?.stop()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if isRecording { endRecording() }
         return super.resignFirstResponder()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil && isRecording { endRecording() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if isRecording {
+            handleKeyEvent(event)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -1157,10 +1140,7 @@ class MacroRecorderNSView: NSView {
     private func handleKeyEvent(_ event: NSEvent) {
         let keyCode = event.keyCode
         var str = ""
-        var chars = ""
-        if let nsChars = event.charactersIgnoringModifiers?.uppercased() {
-            chars = nsChars
-        }
+        let chars = (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "").uppercased()
 
         if !chars.isEmpty {
             switch keyCode {
@@ -1173,13 +1153,17 @@ class MacroRecorderNSView: NSView {
             case 124: str = "→"
             case 125: str = "↓"
             case 126: str = "↑"
-            default: str = chars
+            default:
+                if let value = chars.unicodeScalars.first?.value, (0xF704...0xF726).contains(value) {
+                    str = "F\(value - 0xF704 + 1)"
+                } else { str = chars }
             }
         } else {
             str = "Key \(keyCode)"
         }
 
-        onRecord?(keyCode, str)
+        onRecord?(keyCode, str, event.modifierFlags.intersection([.command, .option, .control, .shift]))
+        endRecording()
         window?.makeFirstResponder(nil)
     }
 

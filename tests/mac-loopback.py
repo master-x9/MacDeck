@@ -1,6 +1,8 @@
 """Use the protocol-2 test phone from the Windows suite against the native Mac host."""
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import threading
 from pathlib import Path
 import sys
 from phone_client import PhoneClient
@@ -169,10 +171,81 @@ async def check_obs(home):
     print("Mac sequences wait for OBS and stop on rejection, cancellation, timeout or disconnect")
 
 
+async def check_stream_deck(home):
+    calls = []
+
+    class StreamDeck(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_DELETE(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def do_POST(self):
+            assert self.path == "/mcp"
+            rpc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            method = rpc["method"]
+            if method == "initialize":
+                result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "Elgato Stream Deck"}}
+            else:
+                assert self.headers["Mcp-Session-Id"] == "fixture-session"
+                if method == "notifications/initialized":
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                assert method == "tools/call"
+                name = rpc["params"]["name"]
+                args = rpc["params"]["arguments"]
+                assert name == "generation_start" or args["generation_id"] == "generation"
+                calls.append(name)
+                if name == "generation_start":
+                    result = {"structuredContent": {"generation_id": "generation"}}
+                elif name == "action_list_executable":
+                    count = calls.count(name)
+                    actions = [{"id": f"fixture-action-{i}", "controller": "Keypad", "title": "Camera" if i == 0 else "",
+                                "type_name": "Hotkey", "row": i // 8, "col": i % 8} for i in reversed(range(32))]
+                    if count == 3:
+                        actions = [actions[0], dict(actions[1], controller="Encoder"), dict(actions[2], plugin_missing=True)]
+                    elif count == 5:
+                        actions = []
+                    elif count == 6:
+                        actions = [dict(actions[0], current_state=1, states=[{"index": 1, "title": "Unmute"}])]
+                    elif count == 7:
+                        actions = [actions[0], actions[0]]
+                    result = {"structuredContent": {"actions": actions}}
+                    if count == 4:
+                        result = {"isError": True, "content": [{"text": "No AI device found", "type": "text"}]}
+                else:
+                    assert name == "action_execute"
+                    assert args["id"] == ("fixture-action-0" if calls.count(name) == 1 else "fixture-action-31")
+                    result = {"isError": True} if calls.count(name) == 2 else {"structuredContent": {"status": "ok"}}
+            payload = json.dumps({"jsonrpc": "2.0", "id": rpc["id"], "result": result})
+            sse = method != "initialize"
+            data = (f": connected\n\nevent: message\ndata: {payload}\n\n" if sse else payload).encode()
+            self.send_response(200)
+            self.send_header("Mcp-Session-Id", "fixture-session")
+            self.send_header("Content-Type", "text/event-stream" if sse else "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), StreamDeck) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            process = await asyncio.create_subprocess_exec(home / "check", "--stream-deck", str(server.server_port))
+            assert await asyncio.wait_for(process.wait(), 12) == 0
+            assert calls.count("action_execute") == 2 and calls.count("generation_start") == 1
+        finally:
+            server.shutdown()
+    print("Stream Deck 8 fixture passed for 32 keys, JSON, SSE, stale taps, rejection, missing deck and recovery")
+
+
 async def main():
     home = Path(sys.argv[1])
     await run(home)
     await check_obs(home)
+    await check_stream_deck(home)
     with home_server() as server:
         process = await asyncio.create_subprocess_exec(home / "check", "--home", str(server.server_port))
         assert await asyncio.wait_for(process.wait(), 10) == 0

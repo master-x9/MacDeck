@@ -68,7 +68,8 @@ data class DeckTile(
     val progress: Int? = null,
     val span: String? = null,
     val gestureLabels: Map<String, String> = emptyMap(),
-    val hasCustomIcon: Boolean? = null
+    val hasCustomIcon: Boolean? = null,
+    val samples: List<Int>? = null
 ) {
     val label get() = customLabel?.takeIf { it.isNotBlank() } ?: tileType.defaultLabel()
     val adjustable get() = (control == "dial" || control == "slider") && level != null && level in 0..100

@@ -362,7 +362,7 @@ nonisolated enum SystemControlAction: String, Codable, CaseIterable, Sendable {
         case .quitFrontmostApp: return "xmark.app"
         case .lockScreen: return "lock.laptopcomputer" // Mac specific
         case .sleepMac: return "moon.zzz"
-        case .desktop: return "macwindow"
+        case .desktop: return "menubar.dock.rectangle"
         case .missionControl: return "macwindow.on.rectangle" // Mac specific
         case .emptyTrash: return "trash"
         case .unlockMac: return "lock.open.laptopcomputer"
@@ -387,7 +387,7 @@ nonisolated enum SystemControlAction: String, Codable, CaseIterable, Sendable {
         case .screenRecord: return "⌘⇧5"
         case .lockScreen: return "⌃⌘Q"
         case .quitFrontmostApp: return "⌘Q"
-        case .desktop: return "Fn F11"
+        case .desktop: return "Show Desktop"
         case .emptyTrash: return "⌘⇧⌥⌫"
         case .keepAwake: return "☕"
         case .sleepMac: return "☾"
@@ -412,6 +412,7 @@ nonisolated struct DeckTile: Identifiable, Codable, Hashable, Sendable {
     var reuseIcon: Bool?
     // Display state is populated on a copy for the editor and phone.
     var detail: String?
+    var samples: [Int]?
     var level: Int?
     var control: String?
     var progress: Int?
@@ -420,6 +421,7 @@ nonisolated struct DeckTile: Identifiable, Codable, Hashable, Sendable {
         isActive = nil
         reuseIcon = nil
         detail = nil
+        samples = nil
         level = nil
         control = nil
         progress = nil

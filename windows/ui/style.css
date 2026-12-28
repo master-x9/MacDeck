@@ -247,6 +247,8 @@ dialog::backdrop { background: #0009; }
 #textTarget, #taskArguments { padding: 10px; border-radius: 6px; border: 1px solid #ffffff24; background: #17191e; color: inherit; resize: vertical; }
 .keycap progress { width: 75%; height: 4px; accent-color: white; }
 .key-detail { font-size: clamp(13px, 1.6vw, 22px); text-align: center; max-width: 94%; line-height: 1.25; }
+.monitor-value { font-size: min(14cqw, 15cqh); font-variant-numeric: tabular-nums; white-space: pre-line; }
+.monitor-graph { width: 88%; height: 28%; margin-top: 3%; }
 .keycap input[type=range] { width: 74%; margin: 0; padding: 0; accent-color: white; }
 #marketList { max-height: 48vh; overflow-y: auto; display: grid; gap: 7px; }
 .pack-row { display: grid; gap: 5px; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 10px; padding: 12px; background: #ffffff0a; color: inherit; overflow-wrap: anywhere; }

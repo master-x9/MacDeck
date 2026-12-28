@@ -8,7 +8,7 @@ struct StatusPillView: View {
         switch status {
         case .disconnected: ("Devices", "Service offline", .orange)
         case .waiting: ("Devices", nearby == 0 ? "Connect a phone" : "\(nearby) nearby", .secondary)
-        case .connected(let name): (name, "Connected", .mint)
+        case .connected(let name): (name, "Connected", .green)
         }
     }
 
@@ -17,7 +17,8 @@ struct StatusPillView: View {
             Image(systemName: "iphone.gen3")
                 .font(.system(size: 23, weight: .medium))
                 .foregroundStyle(detail.tint)
-                .frame(width: 28)
+                .frame(width: 34, height: 34)
+                .background(detail.tint.opacity(0.13), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(detail.title).font(.system(size: 13, weight: .semibold))
                 Text(detail.caption).font(.system(size: 11)).foregroundStyle(detail.tint)
@@ -27,7 +28,8 @@ struct StatusPillView: View {
             Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+        .background(.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.055)))
         .contentShape(Rectangle())
     }
 }

@@ -11,7 +11,7 @@ class MacroRecorderHelper {
         stop()
         let eventMask = (1 << CGEventType.keyDown.rawValue)
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
-            guard let refcon = refcon else { return Unmanaged.passRetained(event) }
+            guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
             let helper = Unmanaged<MacroRecorderHelper>.fromOpaque(refcon).takeUnretainedValue()
             
             if type == .keyDown {
@@ -20,7 +20,7 @@ class MacroRecorderHelper {
                 }
                 return nil // Swallow keyDown event so it doesn't type into text fields or trigger app actions
             }
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
         }
         
         let tap = CGEvent.tapCreate(

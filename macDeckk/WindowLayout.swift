@@ -6,6 +6,28 @@ nonisolated enum WindowPosition: String, Codable, CaseIterable, Sendable {
     case topLeft = "Top left", topRight = "Top right", bottomLeft = "Bottom left", bottomRight = "Bottom right"
     case center = "Center", maximize = "Fill screen", next = "Next display"
 
+    @MainActor private static var artwork: [Self: Data] = [:]
+
+    @MainActor var icon: Data? {
+        if let image = Self.artwork[self] { return image }
+        if self == .next { return SFSymbolIconGenerator.generate(symbolName: "display.2") }
+        let size = CGSize(width: 180, height: 180)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let screen = CGRect(x: 12, y: 31, width: 156, height: 118)
+            let border = NSBezierPath(roundedRect: screen, xRadius: 17, yRadius: 17)
+            NSColor.white.set()
+            border.lineWidth = 9
+            border.stroke()
+            let window = screen.insetBy(dx: 35, dy: 28)
+            let region = frame(for: window, in: screen.insetBy(dx: 9, dy: 9)).insetBy(dx: 4, dy: 4)
+            NSBezierPath(roundedRect: region, xRadius: 7, yRadius: 7).fill()
+            return true
+        }
+        let data = image.pngData(size: size)
+        Self.artwork[self] = data
+        return data
+    }
+
     func frame(for window: CGRect, in work: CGRect) -> CGRect {
         let w = work.width / 2, h = work.height / 2
         let size = CGSize(width: min(window.width, work.width), height: min(window.height, work.height))
