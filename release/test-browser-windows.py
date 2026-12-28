@@ -44,8 +44,10 @@ with tempfile.TemporaryDirectory(prefix='windeck-browser-smoke-',ignore_cleanup_
                 assert tab['iconData'],f'{name} favicon missing'
                 image=Image.open(BytesIO(base64.b64decode(tab['iconData'])))
                 image.save(root/(name+'-captured.png'))
-                pixels=list(image.crop((38,38,90,90)).convert('RGB').getdata())
-                assert sum(pixel[channel]>180 and pixel[1-channel]<100 for pixel in pixels)>len(pixels)*.5, f'{name} favicon crop did not contain the website icon'
+                crop = image.crop((38, 38, 90, 90)).convert("RGB")
+                colors = crop.getcolors(crop.width * crop.height)
+                matching = sum(n for n, pixel in colors if pixel[channel] > 180 and pixel[1-channel] < 100)
+                assert matching > crop.width * crop.height / 2, f"{name} favicon crop did not contain the website icon"
             print('Native Edge tab titles and both website favicons verified.',flush=True)
         finally:
             for item in psutil.process_iter(['name','cmdline']):

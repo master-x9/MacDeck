@@ -267,7 +267,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value as? AppUiState.Paired ?: return null
         if (current.isDisconnected || current.isLocked || index !in 0 until gridRows * 5) return null
         val key = current.pages.find { it.id == pageID }?.tiles?.getOrNull(index)
-        return key?.takeIf { it.id == tile.id && it.tileType == tile.tileType }
+        return key?.takeIf {
+            it.id == tile.id && it.tileType == tile.tileType &&
+                it.gestureLabels == tile.gestureLabels && it.control == tile.control
+        }
     }
 
     fun triggerSlot(pageID: String, index: Int, tile: DeckTile) {

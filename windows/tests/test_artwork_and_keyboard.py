@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app_icons import get_app_icon, shell_icon
+from app_icons import get_app_icon, icon_from_backgrounds, shell_icon
 from icons import fetch_favicon, get_icon, _favicon_cache
 from integrations import OBS_ID, tile
 from keyboard_backlight import KeyboardBacklight
@@ -40,6 +40,19 @@ class ArtworkAndKeyboardTests(unittest.TestCase):
         self.addCleanup(self.app.loop.close)
         self.server = WinDeckHttpServer.__new__(WinDeckHttpServer)
         self.server.ctx = self.app
+
+    def test_shell_transparency_including_antialiased_edges(self):
+        black = Image.new("RGB", (4, 1))
+        white = Image.new("RGB", (4, 1))
+        black.putdata([(0, 0, 0), (128, 0, 64), (255, 255, 255), (3, 26, 53)])
+        white.putdata([(255, 255, 255), (255, 127, 191), (255, 255, 255), (3, 26, 53)])
+        image = icon_from_backgrounds(black, white)
+        self.assertEqual(image.getpixel((0, 0)), (0, 0, 0, 0))
+        self.assertEqual(image.getpixel((1, 0))[:2], (255, 0))
+        self.assertIn(image.getpixel((1, 0))[2], (127, 128))
+        self.assertEqual(image.getpixel((1, 0))[3], 128)
+        self.assertEqual(image.getpixel((2, 0)), (255, 255, 255, 255))
+        self.assertEqual(image.getpixel((3, 0)), (3, 26, 53, 255))
 
     def test_app_artwork_survives_state_poll_and_assignment(self):
         actual = get_app_icon("", "Example")

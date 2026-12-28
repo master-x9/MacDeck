@@ -5,7 +5,7 @@ import sys
 from functools import lru_cache
 from io import BytesIO
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 
 @lru_cache(maxsize=256)
@@ -25,6 +25,13 @@ def get_app_icon(path, name="App"):
     output = BytesIO()
     image.save(output, format="PNG")
     return base64.b64encode(output.getvalue()).decode("ascii")
+
+
+def icon_from_backgrounds(black, white):
+    # The difference between renders is the transparent fraction of each pixel.
+    red, green, blue = ImageChops.subtract(white, black).split()
+    alpha = ImageChops.invert(ImageChops.lighter(red, ImageChops.lighter(green, blue)))
+    return Image.merge("RGBa", (*black.split(), alpha)).convert("RGBA")
 
 
 def shell_icon(path):
@@ -56,14 +63,7 @@ def shell_icon(path):
             memory.FillSolidRect((0, 0, 64, 64), color)
             win32gui.DrawIconEx(memory.GetSafeHdc(), 0, 0, info.hIcon, 64, 64, 0, None, 3)
             backgrounds.append(Image.frombuffer("RGB", (64, 64), bitmap.GetBitmapBits(True), "raw", "BGRX", 0, 1))
-        # Recover transparency for both legacy masked icons and modern alpha icons.
-        pixels = []
-        for black, white in zip(backgrounds[0].getdata(), backgrounds[1].getdata()):
-            alpha = 255 - max(w - b for w, b in zip(white, black))
-            pixels.append(tuple(min(255, round(c * 255 / alpha)) for c in black) + (alpha,) if alpha else (0, 0, 0, 0))
-        image = Image.new("RGBA", (64, 64))
-        image.putdata(pixels)
-        return image
+        return icon_from_backgrounds(*backgrounds)
     finally:
         memory.SelectObject(previous)
         win32gui.DeleteObject(bitmap.GetHandle())

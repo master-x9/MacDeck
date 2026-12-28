@@ -98,7 +98,7 @@ internal fun FullScreenGrid(
                     .size((cellWidth + gap) * cell.width - gap, (cellHeight + gap) * cell.height - gap)
                 if (tile == null) {
                     Box(size.background(Color(0xFF101216), RoundedCornerShape(side * 0.17f)))
-                } else key(slot, tile.id, tile.tileType) {
+                } else key(slot, tile.id, tile.tileType, tile.gestureLabels, tile.control) {
                     val contentSide = if (cell.width == 2 && cell.height == 2) side * 1.65f else side
                     GridTile(tile, contentSide, images, enabled, size,
                         { onLevel(slot, tile, it) }, { onInput(slot, tile, KeyInput(it)) }) {

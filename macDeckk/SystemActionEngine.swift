@@ -144,7 +144,9 @@ final class SystemActionEngine {
             return action.run(onFinish: onFinish)
         case .tool(let tool) where tool.kind == .window || tool.kind == .workspace:
             guard requireAccessibility() else { return permission }
-            let layout = WindowLayout()
+            let target = tool.kind == .window ? AppFrontmostMonitor.shared.targetApp : nil
+            guard tool.kind != .window || target != nil else { return "Focus an app window first." }
+            let layout = WindowLayout(target: target)
             Task {
                 do {
                     try await Task.detached(priority: .userInitiated) { try layout.apply(tool) }.value

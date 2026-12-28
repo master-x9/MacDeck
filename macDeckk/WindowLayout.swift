@@ -65,7 +65,7 @@ nonisolated struct WindowLayout: Sendable {
     private let apps: [Application]
     private let foreground: pid_t?
 
-    @MainActor init() {
+    @MainActor init(target: NSRunningApplication? = nil) {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         screens = NSScreen.screens.map {
             let frame = $0.visibleFrame
@@ -73,8 +73,9 @@ nonisolated struct WindowLayout: Sendable {
             // Accessibility uses the top left of the primary screen as its origin.
             return Screen(id: id, work: CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height))
         }
-        foreground = AppFrontmostMonitor.shared.targetApp?.processIdentifier
-        apps = NSWorkspace.shared.runningApplications.compactMap { app in
+        foreground = target?.processIdentifier
+        let candidates = target.map { [$0] } ?? NSWorkspace.shared.runningApplications
+        apps = candidates.compactMap { app in
             guard app.activationPolicy == .regular, !app.isHidden, app.processIdentifier != getpid(),
                   let id = app.bundleIdentifier else { return nil }
             return Application(id: id, name: app.localizedName ?? id, pid: app.processIdentifier)

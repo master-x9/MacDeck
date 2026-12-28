@@ -16,11 +16,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
       - name: Install packaging tools
@@ -28,11 +28,24 @@ jobs:
       - name: Test WinDeck and build unsigned candidate
         shell: pwsh
         run: ./release/windows.ps1 -Version 1.4.0 -Notes release/notes-1.4.0.txt -SigningThumbprint '' -SigningTemplate ''
-      - name: Run packaged host and pair a test phone
-        run: python -B release/test-packaged-windows.py windows/dist/WinDeck/WinDeck.exe
+      - name: Pair a test phone with the extracted portable package
+        shell: pwsh
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'WinDeck Portable'
+          Expand-Archive release/out/windows/WinDeck-win-Portable.zip -DestinationPath $portable
+          if (!(Test-Path "$portable/.portable")) { throw 'Portable marker missing' }
+          python -B release/test-packaged-windows.py "$portable/current/WinDeck.exe"
+      - name: Install Setup and test the installed host
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'WinDeck Installed'
+          $setup = Start-Process ./release/out/windows/WinDeck-win-Setup.exe -ArgumentList "--silent --installto `"$target`"" -Wait -PassThru
+          if ($setup.ExitCode) { throw "Setup exited with $($setup.ExitCode)" }
+          if (!(Test-Path "$target/WinDeck.exe")) { throw 'Installed launcher missing' }
+          python -B release/test-packaged-windows.py "$target/current/WinDeck.exe"
       - name: Check native Edge tab capture
         run: python -B release/test-browser-windows.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: WinDeck-unsigned-candidate
           path: release/out/windows/
@@ -44,19 +57,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
       - name: Start isolated Android 15 emulator
         run: bash release/android-emulator.sh
       - name: Build optimized release and preview plus debug test APKs
         working-directory: android
         run: bash gradlew :app:assembleRelease :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Run device interactions
-        working-directory: android
-        run: bash gradlew :app:connectedDebugAndroidTest
+      - name: Exercise gestures and connect Android to a loopback WinDeck
+        run: |
+          python3 -m venv "$RUNNER_TEMP/host"
+          source "$RUNNER_TEMP/host/bin/activate"
+          python -m pip install websockets cryptography qrcode Pillow certifi zeroconf psutil
+          python -B release/test-android-host.py
       - name: Launch optimized APKs and exercise in-place preview upgrade
         run: |
           set -euo pipefail
@@ -76,7 +93,7 @@ jobs:
           python3 -B -m unittest discover -s release -p 'test_*.py'
           cd android
           bash gradlew :app:test :app:lintDebug :app:lintRelease :app:lintPreview
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: Android-test-reports

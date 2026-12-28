@@ -190,19 +190,34 @@ class DeckPagerTest {
     }
 
     @Test fun changingAnActionWhileHeldStopsTheGesture() {
+        assertHoldStops(page.tiles.first()!!.copy(tileType = SystemControlTile("volumeDown")))
+    }
+
+    @Test fun assigningAHoldGestureStopsAnExistingRepeat() {
+        assertHoldStops(page.tiles.first()!!.copy(gestureLabels = mapOf("hold" to "Play")))
+    }
+
+    private fun assertHoldStops(changed: DeckTile) {
         render()
-        compose.onNodeWithText("Level").performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(900)
-        val count = presses.size
-        assertTrue(count > 0)
-        compose.runOnIdle {
-            val changed = page.tiles.first()!!.copy(tileType = SystemControlTile("volumeDown"))
+        val key = compose.onNodeWithText("Level")
+        compose.mainClock.autoAdvance = false
+        key.performTouchInput { down(center) }
+        // Replace the key immediately after a repeat, before the next one is due.
+        compose.mainClock.advanceTimeUntil(timeoutMillis = 2_000) { presses.size >= 3 }
+        val count = compose.runOnIdle {
+            assertTrue(presses.size > 1)
             state.value = AppUiState.Paired(listOf(page.copy(tiles = listOf(changed))))
+            presses.size
         }
+        compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("Level").performTouchInput { up() }
-        compose.runOnIdle { assertEquals(count, presses.size) }
+        key.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            assertEquals(count, presses.size)
+            assertTrue(inputs.isEmpty())
+        }
     }
 
     @Test fun everyLayoutLeavesTheLastKeyClearOfNavigationAndSwipesDoNotTap() {

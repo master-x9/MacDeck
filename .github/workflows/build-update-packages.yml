@@ -32,11 +32,11 @@ jobs:
     runs-on: ${{ !inputs.windows_candidate && vars.WINDECK_SIGNING_RUNNER || 'windows-latest' }}
     environment: ${{ inputs.windows_candidate && 'windows-testing' || 'windows-signing' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
       - name: Package WinDeck
@@ -57,7 +57,7 @@ jobs:
             ./release/windows.ps1 -Version $env:RELEASE_VERSION -Notes notes.md -RequireSigning
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.windows_candidate && 'WinDeck-unsigned-test-packages' || 'WinDeck-update-packages' }}
           path: release/out/windows/
@@ -66,20 +66,20 @@ jobs:
     if: inputs.android_install_asset == ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
       - run: bash gradlew :app:test :app:lintRelease :app:lintPreview :app:assembleRelease :app:assemblePreview
         working-directory: android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MacDeck-Android-for-signing
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MacDeck-Android-preview-for-signing
           path: android/app/build/outputs/apk/preview/*.apk
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash release/android-emulator.sh
       - name: Verify and install released APK on Android 15
         env:
