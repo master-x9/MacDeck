@@ -87,8 +87,8 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
-    implementation("androidx.fragment:fragment:1.6.2")
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation(libs.androidx.fragment)
+    implementation(libs.zxing.embedded)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

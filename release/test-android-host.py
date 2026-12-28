@@ -1,7 +1,11 @@
 """Run the Android emulator suite against a disposable, loopback-only WinDeck."""
 import asyncio
 from pathlib import Path
+import re
 import secrets
+import subprocess
+import time
+import xml.etree.ElementTree as ET
 import sys
 import tempfile
 from unittest.mock import Mock
@@ -15,25 +19,90 @@ from network import NetworkManager
 from page_store import PageStore
 
 
+def shell(*args):
+    return subprocess.check_output(["adb", "shell", *args], timeout=20, text=True).strip()
+
+
+def tap(label):
+    for _ in range(5):
+        result = shell("uiautomator", "dump", "/sdcard/macdeck-ui.xml")
+        if "dumped" not in result.lower():
+            time.sleep(0.5)
+            continue
+        for item in ET.fromstring(shell("cat", "/sdcard/macdeck-ui.xml")).iter("node"):
+            if label in (item.get("text"), item.get("content-desc"), item.get("class")) and item.get("enabled") == "true":
+                x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
+                shell("input", "tap", str((x + right) // 2), str((y + bottom) // 2))
+                return
+    raise AssertionError(f"Missing accessible control {label}")
+
+
+def enter(text):
+    tap("android.widget.EditText")
+    shell("input", "text", text)
+
+
+async def exercise_release(host, main, folder):
+    async def wait_until(test):
+        async with asyncio.timeout(20):
+            while not test():
+                await asyncio.sleep(0.1)
+
+    async def command(*args):
+        await asyncio.to_thread(shell, *args)
+
+    launch = ("am", "start", "-W", "-n", "com.example.macdeck/.MainActivity")
+    await command("settings", "put", "system", "accelerometer_rotation", "0")
+    await command("settings", "put", "system", "user_rotation", "0")
+    await command(*launch)
+    await asyncio.to_thread(tap, "Connect by IP")
+    await asyncio.to_thread(enter, "10.0.2.2")
+    await asyncio.to_thread(tap, "Connect")
+    await wait_until(lambda: host.available_phones)
+    assert await host.select_phone(host.available_phones[0]["id"])
+    await asyncio.to_thread(tap, "Enter code instead")
+    await asyncio.to_thread(enter, host.pairing["code"].replace(" ", ""))
+    await asyncio.to_thread(tap, "Pair")
+    await wait_until(lambda: host.visible_page == main.id)
+    client = host.connected_client_id
+    await asyncio.to_thread(tap, "Studio")
+    await wait_until(lambda: host.visible_page == folder.id)
+    await command("settings", "put", "system", "user_rotation", "1")
+    await asyncio.to_thread(tap, "Back")
+    await wait_until(lambda: host.visible_page == main.id)
+    await command("am", "force-stop", "com.example.macdeck")
+    await wait_until(lambda: host.active_phone is None)
+    await command(*launch)
+    await wait_until(lambda: host.visible_page == main.id and host.connected_client_id == client)
+    print("Optimized APK paired by IP, changed folders, rotated and reconnected without a second code.")
+
+
 async def run(directory):
     store = PageStore(storage_dir=directory)
     store.show_running_apps_page = False
     main = store.pages[0]
     store.clear_tile(main.id, 0)
-    store.add_page("Studio", parent=main, slot=0)
+    folder = store.add_page("Studio", parent=main, slot=0)
     store.selected_page_id = main.id
     client, code = str(uuid.uuid4()), secrets.token_bytes(16)
     store.trusted_devices.trust(client, "Emulator", code)
     host = NetworkManager(store, Mock(is_keep_awake_active=False))
     host.loop = asyncio.get_running_loop()
     try:
+        if "--installed" in sys.argv:
+            if shell("getprop", "ro.kernel.qemu") != "1" and shell("getprop", "ro.boot.qemu") != "1":
+                raise SystemExit("The installed app test requires a disposable emulator")
+            async with serve(host._handle_client, "127.0.0.1", 62233, origins=[None]):
+                await exercise_release(host, main, folder)
+            return
         async with serve(host._handle_client, "127.0.0.1", 0, origins=[None]) as server:
             port = server.sockets[0].getsockname()[1]
             process = await asyncio.create_subprocess_exec(
-                "bash", "gradlew", ":app:connectedDebugAndroidTest",
-                f"-Pandroid.testInstrumentationRunnerArguments.testHost={port},{client},{code.hex()}",
-                cwd=root / "android")
-            if await process.wait():
+                "adb", "shell", "am", "instrument", "-w", "-e", "testHost", f"{port},{client},{code.hex()}",
+                "com.example.macdeck.test/androidx.test.runner.AndroidJUnitRunner", stdout=asyncio.subprocess.PIPE)
+            output, _ = await process.communicate()
+            print(output.decode(errors="replace"))
+            if process.returncode or not re.search(rb"OK \([1-9][0-9]* tests\)", output):
                 raise SystemExit("Android device tests failed")
             assert store.grid_rows == 4, "The emulator did not complete the WinDeck test"
             print("Android authenticated, switched folders and synced a 20-key deck.")

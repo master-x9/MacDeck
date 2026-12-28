@@ -221,6 +221,33 @@ class TestWinDeck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             asyncio.run(asyncio.wait_for(scenario(directory), timeout=12))
 
+    def test_dashboard_with_idle_browser_connection(self):
+        import http.client
+        import socket
+        import threading
+        from windeck import WinDeckHttpServer
+
+        with WinDeckHttpServer(("127.0.0.1", 0), None) as server:
+            server.state_etag = lambda: '"v1"'
+            server.get_state = lambda *_: {"status": "waiting"}
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                # WebViews can pre-open a socket before sending a request on another one.
+                with socket.create_connection(server.server_address), unittest.mock.patch("windeck.HTTP_PORT", server.server_port):
+                    client = http.client.HTTPConnection(*server.server_address, timeout=2)
+                    self.addCleanup(client.close)
+                    client.request("GET", "/api/state")
+                    reply = client.getresponse()
+                    self.assertEqual(json.load(reply)["status"], "waiting")
+                    client.request("GET", "/api/state", headers={"If-None-Match": reply.getheader("ETag")})
+                    self.assertEqual(client.getresponse().status, 304)
+                    client.request("POST", "/api/sync", "{}", {"Origin": "https://example.org", "Content-Type": "application/json"})
+                    self.assertEqual(client.getresponse().status, 403)
+            finally:
+                server.shutdown()
+                thread.join(2)
+
     def test_windeck_http_api(self):
         import tempfile
         from windeck import WinDeckApp, WinDeckHttpServer

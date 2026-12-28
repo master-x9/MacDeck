@@ -35,6 +35,18 @@ class DeckPagerTest {
         }
     }
 
+    @Test fun addressDialogOnlyConnectsToALocalComputer() {
+        var chosen: DiscoveredMac? = null
+        compose.setContent { AddressDialog(AppUiState.EnterAddress(""), { chosen = it }, {}) }
+        val field = compose.onNode(hasSetTextAction())
+        val connect = compose.onNodeWithText("Connect")
+        field.performTextInput("example.com")
+        connect.assertIsNotEnabled()
+        field.performTextReplacement("10.0.2.2")
+        connect.assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(localComputer("10.0.2.2"), chosen) }
+    }
+
     @Test fun labelsAndSettingsStayAccessibleAndDisconnectDisablesKeys() {
         render()
         compose.onNodeWithText("Level").assertIsDisplayed().performClick()

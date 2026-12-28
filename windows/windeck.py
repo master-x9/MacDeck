@@ -16,7 +16,7 @@ import threading
 import subprocess
 import webbrowser
 import time
-from http.server import SimpleHTTPRequestHandler, HTTPServer
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 if __name__ == "__main__" and sys.platform == "win32" and getattr(sys, "frozen", False):
@@ -58,6 +58,8 @@ HTTP_PORT = 62234
 class WinDeckApiHandler(SimpleHTTPRequestHandler):
     """Serves static UI files and handles JSON API calls from app.js."""
 
+    timeout = 15
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=UI_DIR, **kwargs)
 
@@ -71,24 +73,28 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         if parsed.path == "/api/state":
-            preview = self.headers.get("X-WinDeck-Preview")
-            if preview in ("2", "3", "4"):
-                ctx = self.server.ctx
-                net = ctx.network
-                now = ctx.loop.time()
-                refresh = now - net.dashboard_seen >= 6 or net.dashboard_rows != int(preview)
-                net.dashboard_rows = int(preview)
-                net.dashboard_seen = now
-                if refresh:
-                    ctx.loop.call_soon_threadsafe(net.home_refresh.set)
-            etag = self.server.state_etag()
-            if self.headers.get("If-None-Match") == etag:
+            with self.server.api_lock:
+                preview = self.headers.get("X-WinDeck-Preview")
+                if preview in ("2", "3", "4"):
+                    ctx = self.server.ctx
+                    net = ctx.network
+                    now = ctx.loop.time()
+                    refresh = now - net.dashboard_seen >= 6 or net.dashboard_rows != int(preview)
+                    net.dashboard_rows = int(preview)
+                    net.dashboard_seen = now
+                    if refresh:
+                        ctx.loop.call_soon_threadsafe(net.home_refresh.set)
+                etag = self.server.state_etag()
+                data = None
+                if self.headers.get("If-None-Match") != etag:
+                    data = self.server.get_state(self.headers.get("X-WinDeck-Library"),
+                                                 self.headers.get("X-WinDeck-Layout"))
+            if data is None:
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.end_headers()
             else:
-                self._send_json(self.server.get_state(self.headers.get("X-WinDeck-Library"),
-                                                     self.headers.get("X-WinDeck-Layout")), etag)
+                self._send_json(data, etag)
         else:
             super().do_GET()
 
@@ -114,7 +120,8 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
             self._send_json({"success": False, "error": "Invalid request."})
             return
 
-        response = self.server.handle_api(parsed.path, body, self.headers.get("X-WinDeck-Library"))
+        with self.server.api_lock:
+            response = self.server.handle_api(parsed.path, body, self.headers.get("X-WinDeck-Library"))
         self._send_json(response)
 
     def _send_json(self, data, etag=None):
@@ -129,10 +136,12 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-class WinDeckHttpServer(HTTPServer):
+class WinDeckHttpServer(ThreadingHTTPServer):
     def __init__(self, server_address, app_context):
         super().__init__(server_address, WinDeckApiHandler)
         self.ctx = app_context
+        # Serialize deck edits and snapshots without waiting on browser sockets.
+        self.api_lock = threading.Lock()
 
     def state_etag(self):
         # Avoid rebuilding and transferring app icons while the dashboard is idle.

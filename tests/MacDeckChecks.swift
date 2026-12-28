@@ -4,6 +4,14 @@ import AppKit
 import Foundation
 import Network
 
+private extension AudioMixer {
+    func simulatePrompt(_ ready: AsyncStream<Void>.Continuation, until done: DispatchSemaphore) {
+        ready.yield()
+        ready.finish()
+        _ = done.wait(timeout: .now() + 4)
+    }
+}
+
 @main
 struct MacDeckChecks {
     @MainActor
@@ -122,6 +130,7 @@ struct MacDeckChecks {
         precondition(!String(decoding: wire, as: UTF8.self).contains("Private action"))
         try checkWire(page: page)
         try checkArtwork()
+        try await checkIndependentDisplays()
 
         let network = DeckNetworkManager()
         network.pagesProvider = { store.pages }
@@ -187,6 +196,29 @@ struct MacDeckChecks {
     }
 
     @MainActor
+    static func checkIndependentDisplays() async throws {
+        var page = DeckPage(name: "Live", pageNumber: 1)
+        let clock = DeckTile(slotIndex: 0, tileType: .tool(DeckTool(kind: .widget, target: "Clock", option: "readout")))
+        page.tiles[0] = clock
+        page.tiles[1] = DeckTile(slotIndex: 1, tileType: .tool(DeckTool(kind: .volume, target: "test.Player", option: "dial")))
+        let network = DeckNetworkManager()
+        network.pagesProvider = { [page] }
+        network.selectedPageID = { page.id }
+        let (ready, signal) = AsyncStream<Void>.makeStream()
+        let done = DispatchSemaphore(value: 0)
+        let prompt = Task { await AudioMixer.shared.simulatePrompt(signal, until: done) }
+        for await _ in ready { break }
+        network.previewing = true
+        let limit = ContinuousClock.now + .seconds(2)
+        while network.display(clock).detail == "…" && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        network.previewing = false
+        done.signal()
+        await prompt.value
+        precondition(network.display(clock).detail != "…", "Waiting for audio permission blocked the clock")
+    }
+
     static func checkSteps(_ steps: [DeckStep]) async throws {
         var calls = [TileType]()
         let clock = ContinuousClock()

@@ -10,6 +10,19 @@ class MacDeckTest {
     private val key = DeckTile("one", 0, SystemControlTile("volumeUp"), iconData = "YWJj")
     private val page = DeckPage("main", "Main", 1, listOf(key, null))
 
+    @Test fun manualAddressesStayOnTheLocalNetwork() {
+        for (value in listOf("10.0.2.2", "192.168.0.9", "172.16.0.1", "172.31.255.10", "169.254.3.8")) {
+            val host = checkNotNull(localComputer(" $value "))
+            assertTrue(host.isManual)
+            assertEquals(value, host.host)
+            assertEquals(62233, host.port)
+        }
+        for (value in listOf("", "8.8.8.8", "127.0.0.1", "172.32.0.1", "localhost", "10.01.1.2", "10.1.+2.3",
+                             "10.0.1", "10.0.1.256", "10.0.1.1:80", "https://10.0.1.1")) {
+            assertNull(value, localComputer(value))
+        }
+    }
+
     @Test fun commandsIdentifyTheVisibleKeyAndOptIntoIconReuse() {
         val trigger = TriggerSlotCommand("main", 0, key.id)
         val command = Json.parseToJsonElement(clientJson.encodeToString(ClientCommand.serializer(), trigger)).jsonObject

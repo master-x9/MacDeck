@@ -262,8 +262,24 @@ val clientJson = Json {
 /** A single MacDeck host discovered via Bonjour / NSD. */
 data class DiscoveredMac(
     val name: String,     // Localized computer name from TXT record (or service name fallback)
-    val hostId: String,   // Persistent UUID from TXT record (empty string if not present)
+    val hostId: String,   // Advertised UUID or a separate key for a manually entered address
     val host: String,
     val port: Int,
     val serviceName: String = name
-)
+) {
+    val isManual get() = serviceName.isEmpty()
+}
+
+internal fun localComputer(input: String): DiscoveredMac? {
+    val address = input.trim()
+    val parts = address.split('.')
+    if (parts.size != 4) return null
+    val octets = parts.map {
+        val value = it.toIntOrNull() ?: return null
+        if (value !in 0..255 || it != value.toString()) return null
+        value.toByte()
+    }.toByteArray()
+    val host = java.net.InetAddress.getByAddress(octets)
+    if (!host.isSiteLocalAddress && !host.isLinkLocalAddress) return null
+    return DiscoveredMac(address, "ip:$address", address, 62233, serviceName = "")
+}

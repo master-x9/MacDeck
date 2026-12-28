@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Isolated, disposable Android 15 runner. Keep the SDK's existing virtual devices intact.
+# Isolated, disposable emulator runner. Keep the SDK's existing virtual devices intact.
 set -euo pipefail
 : "${RUNNER_TEMP:?Use a disposable CI runner}"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-image="system-images;android-35;google_apis;x86_64"
+api="${1:-35}"
+[[ "$api" =~ ^[0-9]+$ ]]
+image="system-images;android-$api;google_apis;x86_64"
 sdkmanager 'platform-tools' 'emulator' 'build-tools;37.0.0' "$image"
 if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -u):rw" /dev/kvm; fi
 export ANDROID_AVD_HOME
@@ -22,7 +24,8 @@ for attempt in {1..100}; do
 done
 [[ "$booted" == 1 ]]
 adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
+if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
+adb shell settings put system screen_off_timeout 1800000
 for field in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$field" 0
 done

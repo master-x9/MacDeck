@@ -16,6 +16,7 @@ import java.util.UUID
 sealed class AppUiState {
     object Searching : AppUiState()
     object DiscoveryFailed : AppUiState()
+    data class EnterAddress(val initial: String, val failed: Boolean = false) : AppUiState()
     /** Multiple Macs found and no preferred one is on the network — let the user pick. */
     data class SelectingMac(val macs: List<DiscoveredMac>) : AppUiState()
     data class Connecting(val hostName: String) : AppUiState()
@@ -105,7 +106,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
         if (visible) {
-            if (activeMac == null) startDiscovery() else visiblePage?.let(::pageVisible)
+            if (_uiState.value is AppUiState.EnterAddress) return
+            if (activeMac == null) reconnectOrDiscover() else visiblePage?.let(::pageVisible)
         } else {
             if (visiblePage != null) webSocketManager?.pageVisible(null)
             discoveryManager.stopDiscovery()
@@ -145,6 +147,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Connection management
     // ---------------------------------------------------------------------------
 
+    private fun reconnectOrDiscover() {
+        val saved = pairing.getString("direct_address", null)?.let(::localComputer)
+        if (saved != null && !chooseManually) connectToMac(saved) else startDiscovery()
+    }
+
+    fun enterAddress() {
+        discoveryManager.stopDiscovery()
+        clearConnection()
+        _uiState.value = AppUiState.EnterAddress(pairing.getString("direct_address", null).orEmpty())
+    }
+
     fun startDiscovery() {
         if (!visible) return
         discoveryManager.stopDiscovery()
@@ -183,13 +196,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation == connectionGeneration) {
                     val previous = _uiState.value
                     clearConnection()
+                    if (mac.isManual && (previous is AppUiState.Connecting || previous is AppUiState.PairingPending)) {
+                        _uiState.value = AppUiState.EnterAddress(mac.host, failed = true)
+                        return@launch
+                    }
                     _uiState.value = when (previous) {
                         is AppUiState.Paired -> previous.copy(isDisconnected = true)
                         is AppUiState.EnterPairingCode -> AppUiState.PairingDenied(mac.name)
                         else -> AppUiState.Searching
                     }
                     delay(if (previous is AppUiState.EnterPairingCode) 3000 else 1500)
-                    if (generation + 1 == connectionGeneration) startDiscovery()
+                    if (generation + 1 == connectionGeneration) {
+                        if (previous is AppUiState.Paired) reconnectOrDiscover() else startDiscovery()
+                    }
                 }
             } }
         )
@@ -205,6 +224,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun chooseAnotherComputer() {
         chooseManually = true
+        pairing.edit { remove("direct_address") }
         clearConnection()
         preferredHostId = ""
         prefs.edit { remove("preferred_host_id") }
@@ -215,10 +235,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         when (message) {
             is PairingPending -> _uiState.value = AppUiState.PairingPending(hostName)
             is PairingApproved -> {
-                // Save this Mac as preferred now that pairing succeeded.
-                activeMac?.hostId?.takeIf { it.isNotEmpty() }?.let { id ->
-                    preferredHostId = id
-                    prefs.edit { putString("preferred_host_id", id) }
+                activeMac?.let { mac ->
+                    // Only remember a manual address after the host proves the pairing.
+                    pairing.edit { putString("direct_address", mac.host.takeIf { mac.isManual }) }
+                    preferredHostId = if (mac.isManual) "" else mac.hostId
+                    prefs.edit { putString("preferred_host_id", preferredHostId) }
                 }
                 // Both hosts push the first snapshot as soon as pairing succeeds.
                 _uiState.value = AppUiState.Paired()
@@ -312,7 +333,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         gridRows = rows
         prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }
         clearConnection()
-        startDiscovery()
+        reconnectOrDiscover()
     }
 
     fun resetPairing() {

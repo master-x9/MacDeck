@@ -159,6 +159,7 @@ class MainActivity : FragmentActivity() {
                             is AppUiState.Searching -> {
                                 InfoScreen("Searching for computers…", "Open MacDeck or WinDeck on the same Wi-Fi.")
                             }
+                            is AppUiState.EnterAddress -> AddressDialog(state, viewModel::connectToMac, viewModel::chooseAnotherComputer)
                             is AppUiState.DiscoveryFailed -> {
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center) {
@@ -266,6 +267,13 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
+                        if (uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
+                            uiState is AppUiState.SelectingMac) {
+                            TextButton(
+                                onClick = viewModel::enterAddress,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+                            ) { Text("Connect by IP", color = Color.White) }
+                        }
                         val paired = uiState as? AppUiState.Paired
                         val locked = paired?.isLocked == true
                         LaunchedEffect(locked) { if (locked) showSettings = false }
@@ -310,6 +318,34 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
+internal fun AddressDialog(state: AppUiState.EnterAddress, connect: (DiscoveredMac) -> Unit, cancel: () -> Unit) {
+    var address by remember(state) { mutableStateOf(state.initial) }
+    val computer = remember(address) { localComputer(address) }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("Connect by IP") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(if (state.failed) "Couldn’t connect. Check the address and open MacDeck or WinDeck on the same Wi-Fi."
+                     else "Enter the local IPv4 address of the Mac or PC on your Wi-Fi.")
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = address, onValueChange = { address = it },
+                    label = { Text("Computer IP address") },
+                    placeholder = { Text("192.168.1.10") },
+                    isError = address.isNotBlank() && computer == null,
+                    singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = computer != null, onClick = { computer?.let(connect) }) { Text("Connect") }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } }
+    )
+}
+
+@Composable
 fun MacPickerScreen(
     macs: List<DiscoveredMac>,
     onSelect: (DiscoveredMac) -> Unit
@@ -317,6 +353,7 @@ fun MacPickerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .padding(bottom = 72.dp)
             .verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

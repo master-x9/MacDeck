@@ -154,11 +154,9 @@ final class DeckNetworkManager: ObservableObject {
     private let monitor = DeckMonitor()
     private var readings: [String: String] = [:]
     private let sounds = Soundboard()
-    private var spotifyTask: Task<Void, Never>?
     private var player: [String: KeyState] = [:]
-    private var homeTask: Task<Void, Never>?
     private var home: [String: KeyState] = [:]
-    private var liveTask: Task<Void, Never>?
+    private var monitorTasks: [Task<Void, Never>] = []
     private var previewRows = 2
     var previewing = false {
         didSet { if oldValue != previewing { refreshMonitors() } }
@@ -832,59 +830,42 @@ final class DeckNetworkManager: ObservableObject {
         }
         guard force || sources != lastSources else { return }
         lastSources = sources
-        liveTask?.cancel()
-        liveTask = nil
-        spotifyTask?.cancel()
-        spotifyTask = nil
-        homeTask?.cancel()
-        homeTask = nil
+        monitorTasks.forEach { $0.cancel() }
+        monitorTasks.removeAll(keepingCapacity: true)
         let targets = Set(sources.filter { $0.kind == .volume }.map(\.target))
         let metrics = Set(sources.filter { $0.kind == .widget }.compactMap { DeckTool.Metric(rawValue: $0.target) })
         let spotify = Set(sources.filter { $0.kind == .spotify }.map(\.option))
         let entities = Set(sources.filter { $0.kind == .home }.map(\.target))
         if !entities.isEmpty {
-            homeTask = Task { [weak self] in
-                while !Task.isCancelled, self != nil {
-                    let next = await HomeBridge.shared.states(entities)
-                    guard !Task.isCancelled else { return }
-                    if next != self?.home {
-                        self?.objectWillChange.send()
-                        self?.home = next
-                        self?.sendLivePage()
-                    }
-                    try? await Task.sleep(for: .seconds(5))
-                }
-            }
+            poll(\.home, every: .seconds(5)) { await HomeBridge.shared.states(entities) }
         }
         if !spotify.isDisjoint(with: ["playPause", "repeat", "shuffle"]) {
-            spotifyTask = Task { [weak self] in
-                while !Task.isCancelled, self != nil {
-                    let next = await SpotifyBridge.shared.snapshot(spotify)
-                    guard !Task.isCancelled else { return }
-                    if next != self?.player {
-                        self?.objectWillChange.send()
-                        self?.player = next
-                        self?.sendLivePage()
-                    }
-                    try? await Task.sleep(for: .seconds(next.isEmpty ? 4 : 1))
-                }
-            }
+            poll(\.player, whenEmpty: .seconds(4)) { await SpotifyBridge.shared.snapshot(spotify) }
         }
-        guard !targets.isEmpty || !metrics.isEmpty else { return }
-        liveTask = Task { [weak self, monitor] in
+        if !targets.isEmpty {
+            poll(\.levels) { await AudioMixer.shared.snapshot(targets) }
+        }
+        if !metrics.isEmpty {
+            poll(\.readings) { [monitor] in await monitor.snapshot(metrics) }
+        }
+    }
+
+    // A permission prompt or a slow integration must not delay unrelated keys.
+    private func poll<Value: Equatable>(_ field: ReferenceWritableKeyPath<DeckNetworkManager, [String: Value]>,
+                                        every interval: Duration = .seconds(1), whenEmpty: Duration? = nil,
+                                        read: @escaping @MainActor () async -> [String: Value]) {
+        monitorTasks.append(Task { [weak self] in
             while !Task.isCancelled, self != nil {
-                let next = targets.isEmpty ? [:] : await AudioMixer.shared.snapshot(targets)
-                let values = await monitor.snapshot(metrics)
+                let next = await read()
                 guard !Task.isCancelled else { return }
-                if self?.readings != values || self?.levels != next {
+                if self?[keyPath: field] != next {
                     self?.objectWillChange.send()
-                    self?.readings = values
-                    self?.levels = next
+                    self?[keyPath: field] = next
                     self?.sendLivePage()
                 }
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: next.isEmpty ? whenEmpty ?? interval : interval)
             }
-        }
+        })
     }
 
     // MARK: - Sending
