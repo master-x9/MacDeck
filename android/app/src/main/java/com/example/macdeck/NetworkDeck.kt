@@ -8,11 +8,13 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,20 +46,22 @@ private fun matchesKey(raw: Bitmap, art: Bitmap, key: StreamDeckArtwork): Boolea
     val live = IntArray(n * n)
     val source = IntArray(n * n)
     raw.getPixels(live, 0, n, 0, 0, n, n)
-    Bitmap.createScaledBitmap(art, n, n, true).getPixels(source, 0, n, 0, 0, n, n)
+    art.scale(n, n).getPixels(source, 0, n, 0, 0, n, n)
     val hasText = !key.title.isNullOrBlank()
     val both = key.title?.contains('\n') == true
     var samples = 0
     var error = 0
     var different = 0
-    for (y in 0 until n step 2) {
+    // Thin playback symbols have too few opaque pixels after subsampling.
+    val stride = if (key.overlay) 1 else 2
+    for (y in 0 until n step stride) {
         if (hasText && when {
             both -> y < n / 4 || y >= 3 * n / 4
             key.alignment == "top" -> y < n / 4
             key.alignment == "bottom" -> y >= 3 * n / 4
             else -> y in n / 3..2 * n / 3
         }) continue
-        for (x in 0 until n step 2) {
+        for (x in 0 until n step stride) {
             val i = y * n + x
             val a = source[i]
             val b = live[live.lastIndex - i]
@@ -71,7 +75,39 @@ private fun matchesKey(raw: Bitmap, art: Bitmap, key: StreamDeckArtwork): Boolea
             if (diff > 150) different++
         }
     }
-    return samples >= n * n / 100 && error < 45 * samples && different * 12 < samples
+    val minimum = if (key.overlay) n * n / 40 else n * n / 100
+    return samples >= minimum && error < 45 * samples && different * 12 < samples
+}
+
+// Compare color in blocks so JPEG ringing and small font differences don't reject a match.
+private fun matchesBlocks(raw: Bitmap, art: Bitmap, cover: Boolean, centerOnly: Boolean = false): Boolean {
+    fun blocks(bitmap: Bitmap, inverted: Boolean): IntArray {
+        val pixels = IntArray(72 * 72)
+        bitmap.scale(72, 72).getPixels(pixels, 0, 72, 0, 0, 72, 72)
+        val result = IntArray(64 * 3)
+        for (i in pixels.indices) {
+            val c = pixels[if (inverted) pixels.lastIndex - i else i]
+            val block = (i / 648 * 8 + i % 72 / 9) * 3
+            result[block] += Color.red(c)
+            result[block + 1] += Color.green(c)
+            result[block + 2] += Color.blue(c)
+        }
+        return result
+    }
+    val live = blocks(raw, true)
+    val original = blocks(art, false)
+    var error = 0
+    for (i in live.indices) {
+        val x = i / 3 % 8 * 2 - 7
+        val y = i / 24 * 2 - 7
+        if (cover && (x * x + y * y < 44) != centerOnly) continue
+        error += abs(live[i] - original[i])
+    }
+    return error < 3 * 81 * when {
+        centerOnly -> 32 * 12
+        cover -> 32 * 21
+        else -> 64 * 20
+    }
 }
 
 internal class DeckDisplay(val model: DeckModel) {
@@ -79,7 +115,17 @@ internal class DeckDisplay(val model: DeckModel) {
     private val frames = arrayOfNulls<ByteArray>(model.keys)
     private val scaler = KeyScaler(model.pixels)
     data class Face(val bitmap: Bitmap, val title: String?, val fontSize: Int, val alignment: String, val color: String,
-                    val overlay: Boolean, val monitor: MonitorKey? = null)
+                    val overlay: Boolean, val monitor: MonitorKey? = null, val background: Bitmap? = null)
+    private class Frame(val slot: Int, val jpeg: ByteArray) {
+        override fun equals(other: Any?) = other is Frame && slot == other.slot && jpeg.contentEquals(other.jpeg)
+        override fun hashCode() = 31 * slot + jpeg.contentHashCode()
+    }
+    // Cache exact verified frames for this session only. A changed title invalidates the entry.
+    private val originals = object : LruCache<Frame, Face>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Frame, value: Face) =
+            key.jpeg.size + value.bitmap.byteCount + (if (value.overlay) value.background?.byteCount ?: 0 else 0)
+    }
+    private val previews = ByteArray(model.keys * 64)
     val faces = List(model.keys) { mutableStateOf<Face?>(null) }
     val changes = Channel<Unit>(Channel.CONFLATED)
     private val changed = LongArray(model.keys)
@@ -88,6 +134,26 @@ internal class DeckDisplay(val model: DeckModel) {
     var brightness by mutableFloatStateOf(1f)
     val events = Channel<Int>(64)
     private var held = 0
+
+    // An upright 8x8 block average lets the paired Mac check covers without sending a screenshot.
+    private fun sample(slot: Int, image: Bitmap) {
+        val n = image.width
+        val pixels = IntArray(n * n)
+        image.getPixels(pixels, 0, n, 0, 0, n, n)
+        val block = n / 8
+        val sums = IntArray(64)
+        for (y in 0 until n) for (x in 0 until n) {
+            val c = pixels[pixels.lastIndex - y * n - x]
+            sums[y / block * 8 + x / block] += Color.red(c) + Color.green(c) + Color.blue(c)
+        }
+        for (i in sums.indices) previews[slot * 64 + i] = (sums[i] / (3 * block * block)).toByte()
+    }
+
+    @Synchronized fun samples(slots: Int): String {
+        val bytes = ByteArray(previews.size)
+        for (i in frames.indices) if (slots and (1 shl i) != 0) previews.copyInto(bytes, i * 64, i * 64, i * 64 + 64)
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
 
     @Synchronized fun changedSince(last: Long): Int {
         var mask = 0
@@ -114,9 +180,14 @@ internal class DeckDisplay(val model: DeckModel) {
         val tile = tiles[region.index]
         val face = faces.getOrNull(region.index)?.value
         val meter = face?.monitor?.render(image)
+        val restored = when {
+            meter != null -> face.copy(bitmap = meter)
+            key -> originals.get(Frame(region.index, jpeg))
+            else -> null
+        }
         // The HID images already come rotated 180°. Keep them in that orientation until display.
         tile.value = if (key) {
-            if (meter == null) scaler.scale(image) else image
+            if (restored == null || (restored.overlay && restored.background == null)) scaler.scale(image) else image
         } else if (region.width != 248 || region.height != 58) {
             val bar = tile.value?.copy(Bitmap.Config.ARGB_8888, true) ?: createBitmap(248, 58)
             Canvas(bar).drawBitmap(image, (248 - region.x - region.width).toFloat(), (58 - region.y - region.height).toFloat(), null)
@@ -126,16 +197,23 @@ internal class DeckDisplay(val model: DeckModel) {
             frames[region.index] = jpeg
             revision = SystemClock.elapsedRealtimeNanos()
             changed[region.index] = revision
-            faces[region.index].value = if (meter == null) null else face.copy(bitmap = meter)
-            if (meter == null) changes.trySend(Unit)
+            faces[region.index].value = restored
+            if (restored == null) {
+                sample(region.index, image)
+                changes.trySend(Unit)
+            }
         }
     }
 
-    private fun decodeArtwork(encoded: String, meter: Boolean): Bitmap? {
+    private fun decodeArtwork(encoded: String, meter: Boolean, cover: Boolean = false): Bitmap? {
         if (encoded.length > 350000) return null
         val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return null }
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        if (cover) {
+            if (size.outMimeType != "image/jpeg" || size.outWidth !in 144..1024 || size.outHeight != size.outWidth) return null
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
         if (size.outMimeType != "image/png") return null
         if (meter) {
             if (size.outWidth != model.pixels * 5 || size.outHeight != model.pixels / 4 * 21) return null
@@ -149,16 +227,25 @@ internal class DeckDisplay(val model: DeckModel) {
             val i = key.slot
             if (i !in faces.indices || (key.title?.length ?: 0) > 256) continue
             if (key.meter && (key.overlay || key.title !in listOf("CPU", "RAM"))) continue
-            if (key.alternate != null && !key.overlay) continue
+            if ((key.alternate != null || key.background != null) && !key.overlay) continue
+            if (key.queue && (key.meter || key.overlay || key.title != null)) continue
             val raw = synchronized(this) {
-                if (changed[i] > message.revision || faces[i].value != null) null else tiles[i].value
+                if (changed[i] > message.revision || (faces[i].value != null && key.background == null)) null else tiles[i].value
             } ?: continue
             val art = decodeArtwork(key.image, key.meter) ?: continue
             val monitor = if (key.meter) MonitorKey(model.pixels, art) else null
+            val cover = key.background?.let { decodeArtwork(it, false, cover = true) }
+                ?.takeIf { matchesBlocks(raw, it, true) }
             val bitmap = if (monitor != null) {
                 val jpeg = synchronized(this) { frames[i] } ?: continue
                 val frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: continue
                 monitor.render(frame) ?: continue
+            } else if (key.queue) {
+                if (!matchesBlocks(raw, art, false)) continue
+                art
+            } else if (cover != null && key.alternate != null && matchesBlocks(raw, cover, true, centerOnly = true)) {
+                // During playback Spotify can show only the album, without a play or pause symbol.
+                cover
             } else {
                 val first = art.takeIf { matchesKey(raw, it, key) }
                 val other = key.alternate?.let { decodeArtwork(it, false) }?.takeIf { matchesKey(raw, it, key) }
@@ -167,7 +254,13 @@ internal class DeckDisplay(val model: DeckModel) {
                 first ?: other ?: continue
             }
             synchronized(this) {
-                if (tiles[i].value === raw) faces[i].value = Face(bitmap, key.title, key.fontSize, key.alignment, key.color, key.overlay, monitor)
+                val prior = faces[i].value
+                if (tiles[i].value !== raw || changed[i] > message.revision ||
+                    (prior != null && (prior.background?.width ?: 0) >= (cover?.width ?: 0))) return@synchronized
+                val face = Face(bitmap, key.title, key.fontSize, key.alignment, key.color,
+                    key.overlay && bitmap !== cover, monitor, cover)
+                faces[i].value = face
+                if (monitor == null) frames[i]?.let { originals.put(Frame(i, it), face) }
             }
         }
     }
@@ -182,7 +275,9 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
     private companion object { val registration = Mutex() }
     var display by mutableStateOf<DeckDisplay?>(null)
         private set
-    var status by mutableStateOf("Starting network device…")
+    var status by mutableStateOf("Connecting to Stream Deck…")
+        private set
+    var setup by mutableStateOf<String?>(null)
         private set
 
     fun applyArtwork(message: KeyArtwork) {
@@ -219,7 +314,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
     // from the background. Advertise one stable IPv4 target on the paired interface.
     private suspend fun advertise(local: InetAddress) = registration.withLock {
         val address = local.hostAddress
-        status = "Add by IP in Stream Deck · $address"
+        setup = "Add by IP in Stream Deck · $address"
         var multicast: WifiManager.MulticastLock? = null
         try {
             multicast = wifi?.createMulticastLock("MacDeck:NetworkDeck")
@@ -231,11 +326,11 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
             val hostname = "macdeck-" + protocol.serial.lowercase()
             JmDNS.create(InetAddress.getByAddress(hostname, local.address), hostname).use { dns ->
                 dns.registerService(info)
-                status = "Add Network Device → $name · $address"
+                setup = "Add Network Device → $name · $address"
                 awaitCancellation()
             }
         } catch (error: Exception) {
-            if (scope.isActive) status = "Add by IP in Stream Deck · $address"
+            if (scope.isActive) status = "Discovery unavailable. Open Settings for the device address."
         } finally {
             if (multicast?.isHeld == true) multicast.release()
         }

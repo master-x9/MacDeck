@@ -95,22 +95,22 @@ internal fun FullScreenGrid(
     modifier: Modifier = Modifier,
     onLevel: (Int, DeckTile, Int) -> Unit = { _, _, _ -> },
     onInput: (Int, DeckTile, KeyInput) -> Unit = { _, _, _ -> },
-    showNames: Boolean = true,
-    display: DeckDisplay? = null
+    showNames: Boolean = true
 ) {
     val cutout = WindowInsets.displayCutout.asPaddingValues()
-    val margin = maxOf(7.dp, cutout.calculateStartPadding(LocalLayoutDirection.current),
-        cutout.calculateEndPadding(LocalLayoutDirection.current))
-    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = margin).padding(top = maxOf(7.dp, cutout.calculateTopPadding())),
-        contentAlignment = Alignment.Center) {
+    val direction = LocalLayoutDirection.current
+    BoxWithConstraints(modifier.fillMaxSize().padding(
+        start = maxOf(7.dp, cutout.calculateStartPadding(direction)),
+        end = maxOf(7.dp, cutout.calculateEndPadding(direction)),
+        top = maxOf(7.dp, cutout.calculateTopPadding()), bottom = 4.dp)) {
         val portrait = maxHeight > maxWidth
-        val columns = if (portrait) gridRows else deckColumns(gridRows)
-        val rows = if (portrait) deckColumns(gridRows) else gridRows
+        val columns = if (portrait) gridRows else MACDECK_COLUMNS
+        val rows = if (portrait) MACDECK_COLUMNS else gridRows
         val gap = (minOf(maxWidth, maxHeight) * 0.022f).coerceIn(5.dp, 12.dp)
-        val side = minOf((maxWidth - gap * (columns - 1)) / columns,
-            (maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(1.dp)
-        val step = side + gap
-        Box(Modifier.size(step * columns - gap, step * rows - gap)) {
+        val stepX = (maxWidth + gap) / columns
+        val stepY = (maxHeight + gap) / rows
+        val side = (minOf(stepX, stepY) - gap).coerceAtLeast(1.dp)
+        Box(Modifier.fillMaxSize()) {
             val cells = remember(columns, rows, page.tiles.map { it?.span ?: if (it != null) "single" else null }) {
                 page.cells(columns, rows)
             }
@@ -118,14 +118,12 @@ internal fun FullScreenGrid(
                 val slot = cell.index
                 val tile = page.tiles.getOrNull(slot)
                 val column = cell.position % columns
-                val size = Modifier.offset(step * column, step * (cell.position / columns))
-                    .size(step * cell.width - gap, step * cell.height - gap)
-                if (display != null) {
-                    DeviceKey(display, slot, enabled, showNames, size)
-                } else if (tile == null) {
+                val size = Modifier.offset(stepX * column, stepY * (cell.position / columns))
+                    .size((stepX * cell.width - gap).coerceAtLeast(1.dp), (stepY * cell.height - gap).coerceAtLeast(1.dp))
+                if (tile == null) {
                     Box(size.background(Color(0xFF101113), RoundedCornerShape(side * 0.145f)))
                 } else key(slot, tile.id, tile.tileType, tile.gestureLabels, tile.control) {
-                    val contentSide = side * minOf(cell.width.toFloat(), cell.height.toFloat(), 1.65f)
+                    val contentSide = minOf(stepX * cell.width - gap, stepY * cell.height - gap, side * 1.65f).coerceAtLeast(1.dp)
                     GridTile(tile, contentSide, images, enabled, showNames, size,
                         { onLevel(slot, tile, it) }, { onInput(slot, tile, KeyInput(it)) }) {
                         onTileClick(slot, tile)

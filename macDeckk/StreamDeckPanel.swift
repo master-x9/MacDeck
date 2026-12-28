@@ -7,12 +7,23 @@ nonisolated struct StreamDeckPanel: Sendable {
     struct Key: Sendable {
         let id: UUID
         let column, row, state: Int
+        var liveTitle: String? = nil
     }
     let device: String
     let id: UUID
     let keys: [Key]
 
-    func artwork(root: URL, rows: Int, slots: Int = 0x7fff) -> [StreamDeckArtwork] {
+    // A phone can keep its 20-key MacDeck grid while showing either Elgato model.
+    static func rows(for samples: Data?, fallback: Int) -> Int? {
+        switch samples?.count {
+        case 8 * 64: return 2
+        case 15 * 64: return 3
+        case nil: return (2...3).contains(fallback) ? fallback : nil
+        default: return nil
+        }
+    }
+
+    func artwork(root: URL, rows: Int, slots: Int = 0x7fff, samples: Data? = nil) -> [StreamDeckArtwork] {
         guard rows == 2 || rows == 3, keys.count <= 15,
               let profiles = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [] }
         for folder in profiles where folder.pathExtension == "sdProfile" {
@@ -25,19 +36,43 @@ nonisolated struct StreamDeckPanel: Sendable {
             else { continue }
             let columns = rows == 2 ? 4 : 5
             var remaining = 1_048_576
+            var spotify: SpotifyKeyArtwork?
             return keys.compactMap { key in
                 guard (0..<columns).contains(key.column), (0..<rows).contains(key.row),
                       slots & (1 << (key.row * columns + key.column)) != 0,
                       let action = actions["\(key.column),\(key.row)"] as? [String: Any],
                       let value = action["ActionID"] as? String, UUID(uuidString: value) == key.id,
                       let states = action["States"] as? [[String: Any]], states.indices.contains(key.state) else { return nil }
-                let state = states[key.state]
+                var state = states[key.state]
+                if let live = key.liveTitle, !live.isEmpty { state["Title"] = live }
                 let name = state["Image"] as? String ?? ""
                 let slot = key.row * columns + key.column
                 if name.isEmpty {
                     let plugins = root.deletingLastPathComponent().appendingPathComponent("Plugins")
-                    guard let icon = Self.pluginIcon(plugins, action, key.state, slot, rows) else { return nil }
-                    let size = icon.image.count + (icon.alternate?.count ?? 0)
+                    let type = action["UUID"] as? String
+                    let settings = action["Settings"] as? [String: Any]
+                    let isQueue = type == "com.elgato.spotify.queue"
+                    let isCover = type == "com.elgato.spotify.player-control" && settings?["showArtwork"] as? Bool == true
+                    let sample = samples.flatMap { data in
+                        data.count == rows * columns * 64 ? Array(data[(slot * 64)..<(slot * 64 + 64)]) : nil
+                    }
+                    if (isQueue || isCover), let sample {
+                        if spotify == nil { spotify = SpotifyKeyArtwork(root: root.deletingLastPathComponent()) }
+                        if isQueue, let png = spotify?.queue(sample), png.count <= remaining {
+                            remaining -= png.count
+                            return StreamDeckArtwork(slot: slot, image: png, title: nil, fontSize: 11,
+                                                     alignment: "bottom", color: "#ffffff", queue: true)
+                        }
+                    }
+                    guard var icon = Self.pluginIcon(plugins, action, key.state, slot, rows) else { return nil }
+                    if icon.meter != true, state["ShowTitle"] as? Bool != false, let title = key.liveTitle, !title.isEmpty {
+                        icon.title = String(title.prefix(128))
+                    }
+                    if isCover, let sample, let cover = spotify?.cover(sample: sample) {
+                        icon.background = cover.data
+                        icon.coverSource = cover.source
+                    }
+                    let size = icon.image.count + (icon.alternate?.count ?? 0) + (icon.background?.count ?? 0)
                     guard size <= remaining else { return nil }
                     remaining -= size
                     return icon
@@ -194,7 +229,7 @@ nonisolated struct StreamDeckPanel: Sendable {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private static func read(_ file: URL, limit: Int) -> Data? {
+    static func read(_ file: URL, limit: Int) -> Data? {
         guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
               let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
               let size = info.fileSize, size > 0, size <= limit, let data = try? Data(contentsOf: file),

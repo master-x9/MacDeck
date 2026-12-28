@@ -267,7 +267,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                     !state.hasSnapshot -> InfoScreen("Loading your deck…", "")
                                     state.pages.isEmpty() && networkDeck == null -> InfoScreen("Add your first key",
-                                        "Add a key on your computer in the first " + viewModel.gridRows * deckColumns(viewModel.gridRows) +
+                                        "Add a key on your computer in the first " + viewModel.gridRows * MACDECK_COLUMNS +
                                             " slots. Your page will appear here.", busy = false)
                                     else -> DeckPager(
                                         state, viewModel.gridRows, images,
@@ -276,6 +276,8 @@ class MainActivity : FragmentActivity() {
                                         preferElgato = viewModel.preferElgato,
                                         onDeckChange = viewModel::selectElgato,
                                         onArtwork = viewModel::requestArtwork,
+                                        deviceRows = viewModel.streamDeckRows,
+                                        onLayoutChange = viewModel::selectStreamDeckLayout,
                                         showNames = viewModel.showKeyNames,
                                         onTileClick = { pageID, index, key ->
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -308,7 +310,7 @@ class MainActivity : FragmentActivity() {
                         val searching = uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
                             uiState is AppUiState.SelectingMac
                         val paired = uiState as? AppUiState.Paired
-                        if (paired != null && !paired.isLocked && paired.pages.isEmpty() && display == null) {
+                        if (paired != null && !paired.isLocked && paired.pages.isEmpty() && networkDeck == null) {
                             TextButton(onClick = viewModel::requestSync, enabled = !paired.isDisconnected,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
                                 Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
@@ -324,7 +326,7 @@ class MainActivity : FragmentActivity() {
                         val locked = paired?.isLocked == true
                         LaunchedEffect(locked) { if (locked) showSettings = false }
                         if (uiState !is AppUiState.EnterAddress && uiState !is AppUiState.EnterPairingCode &&
-                            (paired == null || (!locked && paired.pages.isEmpty() && display == null))) {
+                            (paired == null || (!locked && paired.pages.isEmpty() && networkDeck == null))) {
                             IconButton(
                                 onClick = { showSettings = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
@@ -341,7 +343,7 @@ class MainActivity : FragmentActivity() {
                                 allowPortrait = viewModel.allowPortrait,
                                 showKeyNames = viewModel.showKeyNames,
                                 streamDeckEnabled = viewModel.streamDeckEnabled,
-                                deviceStatus = if (display != null) display.model.product + " connected" else networkDeck?.status,
+                                deviceStatus = if (display != null) display.model.product + " connected" else networkDeck?.setup ?: networkDeck?.status,
                                 onDismiss = { showSettings = false },
                                 onCheckUpdates = {
                                     showSettings = false
@@ -549,7 +551,7 @@ fun SettingsDialog(
                             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (rows in 2..4) {
                                     val selected = rows == gridRows
-                                    val columns = deckColumns(rows)
+                                    val columns = MACDECK_COLUMNS
                                     val ink = if (selected) Color.White else SecondaryText
                                     val shape = RoundedCornerShape(12.dp)
                                     Column(Modifier.weight(1f).height(66.dp).clip(shape)
@@ -570,28 +572,22 @@ fun SettingsDialog(
                                             }
                                             Text((rows * columns).toString(), color = ink, fontWeight = FontWeight.Bold)
                                         }
-                                        Text(when (rows) { 2 -> "Neo"; 3 -> "Classic"; else -> "5 × 4" },
+                                        Text("5 × $rows",
                                             color = ink, fontSize = 12.sp, maxLines = 1)
                                     }
                                 }
                             }
-                            Text(when (gridRows) {
-                                2 -> "4 × 2 · Use the arrows for pages. Tap the page name for settings."
-                                3 -> "5 × 3 · Swipe between pages. Tap the dots for settings."
-                                else -> "5 × 4 · Swipe between pages. Tap the dots for settings."
-                            }, color = SecondaryText,
+                            Text("Swipe between pages. Tap the dots for settings.", color = SecondaryText,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     val actions: @Composable () -> Unit = {
                         Column {
-                            if (gridRows != 4) {
-                                SettingsSwitch("Stream Deck device", device) { device = it }
-                                if (device) {
-                                    val status = deviceStatus?.takeIf { gridRows == currentGridRows }
-                                    Text(status ?: "Save, then choose Add Network Device in Stream Deck. Use trusted Wi-Fi only. Key images and presses are unencrypted.",
-                                        color = SecondaryText, style = MaterialTheme.typography.bodySmall)
-                                }
+                            SettingsSwitch("Stream Deck device", device) { device = it }
+                            if (device) {
+                                val status = deviceStatus?.takeIf { gridRows == currentGridRows }
+                                Text(status ?: "Open Stream Deck on your paired computer. Use trusted Wi-Fi only. Key images and presses are unencrypted.",
+                                    color = SecondaryText, style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsSwitch("Allow portrait", portrait) { portrait = it }
                             SettingsSwitch("Show key names", names) { names = it }

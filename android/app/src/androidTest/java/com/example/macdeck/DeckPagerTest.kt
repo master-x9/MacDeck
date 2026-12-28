@@ -42,7 +42,7 @@ class DeckPagerTest {
     }
 
     private fun currentPage(name: String) {
-        val pages = state.value.pages.screens(rows.value)
+        val pages = state.value.pages
         val index = pages.indexOfFirst { it.name == name }
         compose.onNodeWithContentDescription("Choose page")
             .assert(hasStateDescription(name + ", page " + (index + 1) + " of " + pages.size))
@@ -238,7 +238,9 @@ class DeckPagerTest {
         compose.onNodeWithText("Allow portrait").assertIsOn()
         compose.onNodeWithText("Show key names").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithText("Show key names").assertIsOff()
-        compose.onNodeWithText("20").performScrollTo().performClick()
+        for (count in 2..4) compose.onNodeWithText("5 × $count").performScrollTo().performClick()
+        compose.onNodeWithText("Neo").assertDoesNotExist()
+        compose.onNodeWithText("Classic").assertDoesNotExist()
         compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait); assertTrue(showNames) }
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait); assertFalse(showNames); assertTrue(device) }
@@ -342,7 +344,7 @@ class DeckPagerTest {
         }
     }
 
-    @Test fun neoControlsRouteTheSecondScreenToTheOriginalSlots() {
+    @Test fun twoRowsKeepAllTenMacDeckSlotsOnOnePage() {
         val keys = List(8) { DeckTile("k$it", it, ShortcutTile("Key " + (it + 1))) } + listOf(
             DeckTile("nine", 8, ShortcutTile("Nine"), gestureLabels = mapOf("hold" to "Hold")),
             DeckTile("ten", 9, ShortcutTile("Ten"), control = "slider", level = 30))
@@ -357,18 +359,13 @@ class DeckPagerTest {
         }
         currentPage("Main")
         compose.onNodeWithText("Key 8").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Next page").performClick()
-        currentPage("Main · 2")
+        compose.onNodeWithContentDescription("Next page").assertDoesNotExist()
         compose.onNodeWithText("Nine").performClick().performTouchInput { longClick() }
         compose.onNodeWithText("Ten").performTouchInput { swipe(bottomCenter, topCenter, durationMillis = 350) }
         compose.runOnIdle {
             assertEquals(listOf("main-8", "main-8-hold", "main-9-level"), events.distinct())
             assertEquals(setOf("main"), seen.toSet())
         }
-        compose.onNodeWithContentDescription("Previous page").performClick()
-        currentPage("Main")
-        compose.onNodeWithContentDescription("Previous page").performClick()
-        currentPage("Main · 2")
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(page)) }
         currentPage("Main")
     }
@@ -403,7 +400,7 @@ class DeckPagerTest {
             assertNull(state.value.targetPageID)
             device.value = null
         }
-        compose.onNodeWithText("Waiting for Stream Deck").assertIsDisplayed()
+        compose.onNodeWithText("Connecting").assertIsDisplayed()
         compose.runOnIdle { device.value = neo }
         key.assertIsDisplayed()
         compose.onNodeWithContentDescription("Switch to MacDeck").performClick()
@@ -432,7 +429,7 @@ class DeckPagerTest {
         }
         choose("Work")
         currentPage("Work")
-        squareKey(compose.onNodeWithText("Level"))
+        compose.onNodeWithText("Level").assertIsDisplayed()
         repeat(2) {
             compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performTouchInput { click() }
             for (slot in 1..15) {
@@ -442,6 +439,40 @@ class DeckPagerTest {
             currentPage("Work")
         }
         assertTrue(panel.events.tryReceive().isFailure)
+    }
+
+    @Test fun streamDeckPickerChangesLayoutWithoutOpeningMacDeckPages() {
+        var layout = 3
+        val device = DeckDisplay(DeckModel.CLASSIC)
+        compose.setContent {
+            DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
+                display = device, preferElgato = true, onLayoutChange = { layout = it })
+        }
+        compose.onNodeWithContentDescription("Stream Deck").performClick()
+        compose.onNodeWithText("Key layout").assertIsDisplayed()
+        compose.onNodeWithText("Pages").assertDoesNotExist()
+        compose.onNodeWithText("Classic").assertIsSelected()
+        compose.onNodeWithText("4 × 2").performClick()
+        compose.onNodeWithText("Key layout").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(2, layout)
+            assertTrue(device.events.tryReceive().isFailure)
+        }
+    }
+
+    @Test fun twentyKeyMacDeckStillSwitchesToASeparateNeoLayout() {
+        val elgato = mutableStateOf(false)
+        val device = DeckDisplay(DeckModel.NEO)
+        compose.setContent {
+            DeckPager(state.value, 4, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
+                display = device, preferElgato = elgato.value, deviceRows = 2, onDeckChange = { elgato.value = it })
+        }
+        compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performClick()
+        squareKey(compose.onNodeWithContentDescription("Stream Deck key 8"))
+        compose.onNodeWithContentDescription("Stream Deck key 9").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Switch to MacDeck").performClick()
+        compose.onNodeWithText("Play").assertIsDisplayed()
+        assertTrue(device.events.tryReceive().isFailure)
     }
 
     @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
@@ -474,10 +505,9 @@ class DeckPagerTest {
         assertNotNull(panel.faces[0].value)
         draw(Color.BLUE)
         assertNull(panel.faces[0].value)
-        draw(Color.RED)
         panel.applyArtwork(red)
         assertNull(panel.faces[0].value)
-        panel.applyArtwork(original(Color.RED))
+        draw(Color.RED)
         assertEquals("Mute", panel.faces[0].value?.title)
         val play = red.keys.single()
         val pause = original(Color.BLUE).keys.single().image
@@ -485,11 +515,58 @@ class DeckPagerTest {
         draw(Color.BLUE)
         panel.applyArtwork(overlay(pause))
         assertEquals(Color.BLUE, panel.faces[0].value?.bitmap?.getPixel(0, 0))
-        draw(Color.RED)
+        draw(Color.rgb(245, 0, 0))
         panel.applyArtwork(overlay(play.image))
         assertNull(panel.faces[0].value)
         panel.applyArtwork(overlay(pause))
         assertEquals(Color.RED, panel.faces[0].value?.bitmap?.getPixel(0, 0))
+    }
+
+    @Test fun verifiedCoverUsesUprightSamplesAndOnlyUpgradesTheMatchingFrame() {
+        val display = DeckDisplay(DeckModel.CLASSIC)
+        fun encode(bitmap: Bitmap, format: Bitmap.CompressFormat) = ByteArrayOutputStream().apply {
+            assertTrue(bitmap.compress(format, 98, this))
+        }.toByteArray()
+        fun cover(n: Int, inverted: Boolean): ByteArray {
+            val bitmap = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val white = Paint().apply { color = Color.WHITE }
+            if (inverted) canvas.drawRect(0f, n / 2f, n.toFloat(), n.toFloat(), white)
+            else canvas.drawRect(0f, 0f, n.toFloat(), n / 2f, white)
+            canvas.drawCircle(n / 2f, n / 2f, n * .14f, white)
+            return encode(bitmap, Bitmap.CompressFormat.JPEG)
+        }
+        val region = DeckImages.Region(0, 72, 72)
+        display.draw(region, cover(72, true))
+        val preview = Base64.decode(display.samples(1), Base64.DEFAULT)
+        assertEquals(15 * 64, preview.size)
+        assertTrue((preview[0].toInt() and 255) > 250 && preview[63].toInt() == 0)
+        assertTrue(Base64.decode(display.samples(0), Base64.DEFAULT).all { it == 0.toByte() })
+        val glyph = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        Canvas(glyph).drawCircle(72f, 72f, 16f, Paint().apply { color = Color.WHITE })
+        val png = Base64.encodeToString(encode(glyph, Bitmap.CompressFormat.PNG), Base64.NO_WRAP)
+        val revision = display.revision
+        fun upgrade(size: Int, inverted: Boolean = false) {
+            val data = Base64.encodeToString(cover(size, inverted), Base64.NO_WRAP)
+            display.applyArtwork(KeyArtwork(revision, listOf(StreamDeckArtwork(0, png, overlay = true, background = data))))
+        }
+        upgrade(144, true)
+        assertNotNull(display.faces[0].value)
+        assertNull(display.faces[0].value?.background)
+        upgrade(144)
+        assertEquals(144, display.faces[0].value?.background?.width)
+        upgrade(640)
+        upgrade(144)
+        assertEquals(640, display.faces[0].value?.background?.width)
+        display.draw(region, cover(72, false))
+        upgrade(640)
+        assertNull(display.faces[0].value)
+        // While a track plays the plugin can temporarily remove the glyph entirely.
+        val art = Base64.encodeToString(cover(640, true), Base64.NO_WRAP)
+        val bare = StreamDeckArtwork(0, png, overlay = true, alternate = png, background = art)
+        display.applyArtwork(KeyArtwork(display.revision, listOf(bare)))
+        assertEquals(640, display.faces[0].value?.bitmap?.width)
+        assertEquals(false, display.faces[0].value?.overlay)
     }
 
     @Test fun playbackGlyphKeepsContrastOnAWhiteCover() {
@@ -593,11 +670,11 @@ class DeckPagerTest {
         }
     }
 
-    @Test fun neoLockScreenKeepsVolumeAndMediaWithoutExposingSettings() {
+    @Test fun twoRowLockScreenKeepsVolumeAndMediaWithoutExposingSettings() {
         state.value = AppUiState.Paired(listOf(LockedPage.page), isLocked = true)
         render()
         compose.onNodeWithContentDescription("Choose page").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Next page").performClick()
+        compose.onNodeWithContentDescription("Next page").assertDoesNotExist()
         compose.onNodeWithText("Vol −").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf("locked-slot-9"), presses); assertTrue(seen.isEmpty()) }
     }
@@ -608,12 +685,18 @@ class DeckPagerTest {
         render()
         for (count in 2..4) {
             compose.runOnIdle { rows.value = count }
-            compose.onNodeWithText("Key " + count * deckColumns(count)).assertIsDisplayed().performClick()
+            val last = compose.onNodeWithText("Key " + count * MACDECK_COLUMNS).assertIsDisplayed()
+            val grid = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val first = compose.onNodeWithText("Key 1").fetchSemanticsNode().boundsInRoot
+            val end = last.fetchSemanticsNode().boundsInRoot
+            assertTrue("MacDeck should fill the width", end.right - first.left > grid.width * .8f)
+            assertTrue("MacDeck should fill the height", end.bottom - first.top > grid.height * .8f)
+            last.performClick()
         }
         compose.onRoot().performTouchInput {
             swipe(Offset(width * 0.8f, height * 0.4f), Offset(width * 0.1f, height * 0.4f), 250)
         }
         currentPage("Music")
-        compose.runOnIdle { assertEquals(listOf("k7", "k14", "k19"), presses) }
+        compose.runOnIdle { assertEquals(listOf("k9", "k14", "k19"), presses) }
     }
 }

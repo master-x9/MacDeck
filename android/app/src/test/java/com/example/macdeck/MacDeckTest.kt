@@ -10,25 +10,17 @@ class MacDeckTest {
     private val key = DeckTile("one", 0, SystemControlTile("volumeUp"), iconData = "YWJj")
     private val page = DeckPage("main", "Main", 1, listOf(key, null))
 
-    @Test fun neoKeepsBothLegacySlotsAndNeverCreatesAnEmptyScreen() {
+    @Test fun macDeckKeepsFiveColumnsAndOriginalSlotsInEveryLayout() {
         val keys = List(20) { key.copy(id = "key$it", slotIndex = it) }
+        assertEquals(5, MACDECK_COLUMNS)
         for (rows in 2..4) {
-            val columns = deckColumns(rows)
-            assertEquals(listOf(4, 5, 5)[rows - 2], columns)
-            val screens = listOf(page.copy(tiles = keys)).screens(rows)
-            assertEquals(if (rows == 2) 2 else 1, screens.size)
-            assertEquals(screens.size, screens.map { it.id }.distinct().size)
-            val visible = screens.flatMap { it.grid.tiles.take(columns * rows) }.filterNotNull()
-            assertEquals(keys.take(rows * 5), visible)
-            assertTrue(screens.all { it.page.id == "main" })
+            val cells = page.copy(tiles = keys).cells(MACDECK_COLUMNS, rows)
+            assertEquals((0 until rows * 5).toList(), cells.map { it.index })
+            assertTrue(cells.all { it.index == it.position })
         }
-        val later = page.copy(tiles = List(9) { null } + keys[9])
-        val only = listOf(later).screens(2).single()
-        assertEquals(8, only.offset)
-        assertEquals(page.name, only.name)
-        assertEquals(9, only.grid.tiles[1]?.slotIndex)
-        assertEquals(1, listOf(page).screens(2).size)
-        assertEquals(2, listOf(LockedPage.page).screens(2).size)
+        assertEquals(10, LockedPage.page.cells(MACDECK_COLUMNS, 2).size)
+        assertEquals(8, DeckModel.NEO.keys)
+        assertEquals(15, DeckModel.CLASSIC.keys)
     }
 
     @Test fun draftsAreFilteredAfterSyncAndStaleSwitchesAreIgnored() {
@@ -104,11 +96,6 @@ class MacDeckTest {
         assertEquals(7, portrait.size)
         assertEquals(4, portrait.first { it.index == 2 }.position)
         assertEquals(7, portrait.map { it.position }.distinct().size)
-        assertEquals(5, layout.cells(4, 2).size)
-        assertEquals(5, layout.cells(2, 4).size)
-        assertEquals(4, layout.cells(2, 4).first { it.index == 2 }.position)
-        val neoEdge = page.copy(tiles = listOf(null, null, null, wide))
-        assertEquals(8, neoEdge.cells(4, 2).size)
         val crowded = layout.copy(tiles = listOf(wide, key.copy(slotIndex = 1)))
         assertEquals(10, crowded.cells(2, 5).size)
         assertEquals(KeyCell(1, 1, 1), crowded.cells(2, 5)[1])

@@ -6,12 +6,14 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+internal fun streamDeckColumns(rows: Int) = if (rows == 2) 4 else 5
+
 // Elgato HID reports over CORA. Wire reference: DeckBridge (see assets/DeckBridge-LICENSE.txt).
 internal enum class DeckModel(val rows: Int, val pid: Int, val pixels: Int, val product: String) {
     NEO(2, 0x009a, 96, "Stream Deck Neo"),
     CLASSIC(3, 0x00b9, 72, "Stream Deck 15-Key Module");
 
-    val keys = rows * deckColumns(rows)
+    val keys = rows * streamDeckColumns(rows)
     val inputs = if (rows == 2) 10 else keys
 }
 
@@ -63,7 +65,7 @@ internal class NetworkDeckProtocol(val model: DeckModel, installId: String) {
     val discovery = mapOf("dt" to "215", "vid" to VID.toString(), "pid" to model.pid.toString(),
         "sn" to serial, "fw" to DOCK_VERSION)
 
-    private fun capabilities() = packet(1024, 1, 11, 0, 2, 2, model.rows, deckColumns(model.rows), model.keys).apply {
+    private fun capabilities() = packet(1024, 1, 11, 0, 2, 2, model.rows, streamDeckColumns(model.rows), model.keys).apply {
         put16(8, model.pixels)
         put16(10, model.pixels)
         put16(26, VID)

@@ -89,22 +89,7 @@ data class DeckPage(
 
 internal data class KeyCell(val index: Int, val width: Int, val height: Int, val position: Int = index)
 
-internal fun deckColumns(rows: Int) = if (rows == 2) 4 else 5
-
-// Keep the original page and slot for all host messages, including the two legacy slots.
-internal data class DeckScreen(val page: DeckPage, val offset: Int = 0, val name: String = page.name) {
-    val id = "$offset:" + page.id
-    val grid = if (offset == 0) page else page.copy(tiles = page.tiles.drop(offset).take(2))
-}
-
-internal fun List<DeckPage>.screens(rows: Int): List<DeckScreen> = buildList {
-    for (page in this@screens) {
-        val more = rows == 2 && (page.tiles.getOrNull(8) != null || page.tiles.getOrNull(9) != null)
-        val first = !more || (0..7).any { page.tiles.getOrNull(it) != null }
-        if (first) add(DeckScreen(page))
-        if (more) add(DeckScreen(page, 8, if (first) page.name + " · 2" else page.name))
-    }
-}
+internal const val MACDECK_COLUMNS = 5
 
 internal fun DeckPage.cells(columns: Int, rows: Int): List<KeyCell> {
     // Transpose expanded layouts as a unit so a portrait display preserves every reserved space.
@@ -165,7 +150,9 @@ data class TriggerSlotCommand(
 
 @Serializable
 @SerialName("PAGE_VISIBLE")
-data class PageVisibleCommand(val pageID: String?, val artwork: Long? = null, val slots: Int? = null) : ClientCommand()
+data class PageVisibleCommand(
+    val pageID: String?, val artwork: Long? = null, val slots: Int? = null, val samples: String? = null
+) : ClientCommand()
 
 @Serializable
 data class KeyInput(val kind: String, val dx: Int, val dy: Int) {
@@ -216,7 +203,8 @@ class PongMessage : ServerMessage()
 data class StreamDeckArtwork(
     val slot: Int, val image: String, val title: String? = null, val fontSize: Int = 11,
     val alignment: String = "bottom", val color: String = "#ffffff", val overlay: Boolean = false,
-    val meter: Boolean = false, val alternate: String? = null
+    val meter: Boolean = false, val alternate: String? = null,
+    val background: String? = null, val queue: Boolean = false
 )
 
 @Serializable

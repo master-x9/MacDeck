@@ -1,4 +1,5 @@
 import CoreAudio
+import CryptoKit
 import AVFAudio
 import AppKit
 import Foundation
@@ -470,10 +471,11 @@ struct MacDeckChecks {
         let trackpad = DeckTool(kind: .trackpad, target: "pointer", option: "trackpad")
         precondition(trackpad.isValid && !trackpad.canSequence)
         page.tiles[3] = DeckTile(slotIndex: 3, tileType: .tool(trackpad), span: "large", bindings: ["hold": second.steps[0]])
-        precondition(page.firstOpenSlot(rows: 2) == 4 && page.cells(rows: 2).count == 8)
+        precondition(page.firstOpenSlot(rows: 2) == 5 && page.cells(rows: 2).count == 7)
         precondition(page.firstOpenSlot(rows: 3) == 5 && page.cells(rows: 3).count == 12)
         page.tiles[4] = DeckTile(slotIndex: 4, tileType: .tool(text), span: "wide")
-        precondition(page.cells(rows: 2).count == 7 && page.cells(rows: 3).count == 15)
+        precondition(page.cells(rows: 2).map(\.id) == Array(0..<10) && page.cells(rows: 3).count == 15)
+        precondition(page.cells(rows: 4).map(\.id) == Array(0..<20))
         page.tiles[4] = nil
         page.tiles[2]?.bindings = ["up": second.steps[0]]
         precondition(!page.tiles[2]!.validOptions)
@@ -541,12 +543,22 @@ struct MacDeckChecks {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))
-        guard case .pageVisible(nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
+        guard case .pageVisible(nil, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
             preconditionFailure("Background pause lost")
         }
         let live = Data(#"{"command":"PAGE_VISIBLE","pageID":null,"artwork":199,"slots":5}"#.utf8)
-        guard case .pageVisible(nil, 199, 5) = try decoder.decode(ClientCommand.self, from: live) else {
+        guard case .pageVisible(nil, 199, 5, nil) = try decoder.decode(ClientCommand.self, from: live) else {
             preconditionFailure("Missing Stream Deck frame revision")
+        }
+        let samples = Data(repeating: 64, count: 64 * 15)
+        precondition(StreamDeckPanel.rows(for: samples, fallback: 4) == 3)
+        precondition(StreamDeckPanel.rows(for: samples.prefix(64 * 8), fallback: 4) == 2)
+        precondition(StreamDeckPanel.rows(for: samples.dropLast(), fallback: 3) == nil)
+        precondition(StreamDeckPanel.rows(for: nil, fallback: 2) == 2)
+        precondition(StreamDeckPanel.rows(for: nil, fallback: 4) == nil)
+        let measured = try JSONEncoder().encode(ClientCommand.pageVisible(nil, artwork: 201, slots: 7, samples: samples))
+        guard case .pageVisible(nil, 201, 7, samples) = try decoder.decode(ClientCommand.self, from: measured) else {
+            preconditionFailure("Lost key samples")
         }
         let key = page.tiles[2]!
         let command = ClientCommand.triggerSlot(pageID: page.id, slotIndex: 2, tileID: key.id)
@@ -586,6 +598,10 @@ struct MacDeckChecks {
         }
         let result = read(0)
         precondition(result.count == 1 && result[0].slot == 7 && result[0].image == icon && result[0].title == "Mute")
+        let renamed = StreamDeckPanel(device: "test", id: layerID, keys: [
+            .init(id: action, column: 2, row: 1, state: 0, liveTitle: "Updated")
+        ])
+        precondition(renamed.artwork(root: root, rows: 3).first?.title == "Updated")
         precondition(read(0, rows: 2).first?.slot == 6 && read(0, rows: 4).isEmpty)
         precondition(read(0, id: UUID()).isEmpty && read(0, device: "other").isEmpty)
         precondition((1...3).allSatisfy { read($0).isEmpty })
@@ -624,6 +640,8 @@ struct MacDeckChecks {
         try writePlugin("com.elgato.spotify.player-control", settings: ["multimediaCommand": "togglePlayPause"])
         let toggle = read(0)
         precondition(toggle.count == 1 && toggle[0].overlay == true && toggle[0].alternate != nil && toggle[0].alternate != toggle[0].image)
+        try writePlugin("com.elgato.spotify.player-control", settings: ["multimediaCommand": "togglePlayPause", "showArtwork": true])
+        try checkSpotifyKeys(root: root, panel: panel)
         try writePlugin("com.nativehardwaremonitor.cpu", style: ["Title": "CPU", "TitleAlignment": "top"])
         for rows in [2, 3] {
             let n = rows == 2 ? 96 : 72
@@ -644,6 +662,48 @@ struct MacDeckChecks {
                 .write(to: custom.appendingPathComponent("manifest.json"))
             precondition(read(0).first?.image == (image == "lamp" ? icon : nil))
         }
+    }
+
+    static func checkSpotifyKeys(root: URL, panel: StreamDeckPanel) throws {
+        let data = root.deletingLastPathComponent().appendingPathComponent("Data/com.elgato.spotify")
+        let cache = data.appendingPathComponent("spotify-track-cache")
+        let collection = data.appendingPathComponent("fixture/spotify-collections/spotify")
+        try FileManager.default.createDirectory(at: collection, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cache.appendingPathComponent("thumbs"), withIntermediateDirectories: true)
+        let address = "https://i.scdn.co/image/" + String(repeating: "a", count: 40)
+        let entry = ["title": "Fixture", "artist": "Test", "artworkUrl": address]
+        try JSONSerialization.data(withJSONObject: ["items": [["title": "Different", "artist": "Test"], entry, entry]])
+            .write(to: collection.appendingPathComponent("queue.json"))
+        let id = Insecure.MD5.hash(data: Data(address.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hash = String(repeating: "b", count: 40)
+        let path = cache.appendingPathComponent("thumbs/" + hash + ".jpg")
+        try JSONSerialization.data(withJSONObject: [id: ["artworkHash": hash, "accessedAt": 123] as [String: Any]])
+            .write(to: cache.appendingPathComponent("images-index.json"))
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 144, pixelsHigh: 144, bitsPerSample: 8,
+            samplesPerPixel: 1, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: 144, bitsPerPixel: 8)!
+        memset(image.bitmapData!, 255, 72 * 144)
+        memset(image.bitmapData! + 72 * 144, 0, 72 * 144)
+        let jpg = image.representation(using: .jpeg, properties: [:])!
+        try jpg.write(to: path)
+        var samples = Data(repeating: 0, count: 64 * 15)
+        precondition(panel.artwork(root: root, rows: 3, samples: samples).first?.background == nil)
+        samples.replaceSubrange((7 * 64)..<(7 * 64 + 32), with: Data(repeating: 255, count: 32))
+        let keys = panel.artwork(root: root, rows: 3, samples: samples)
+        precondition(keys.first?.background == jpg && keys.first?.coverSource?.absoluteString == address)
+        for i in 0..<64 {
+            let x = i % 8 * 2 - 7, y = i / 8 * 2 - 7
+            if x * x + y * y < 44 { samples[7 * 64 + i] = 100 }
+        }
+        precondition(panel.artwork(root: root, rows: 3, samples: samples).first?.background == jpg)
+        let encoded = try JSONEncoder().encode(keys)
+        precondition(!String(decoding: encoded, as: UTF8.self).contains("scdn.co"))
+        precondition(panel.artwork(root: root, rows: 3, samples: samples.dropLast()).first?.background == nil)
+        let plugin = SpotifyKeyArtwork(root: root.deletingLastPathComponent())
+        precondition(plugin.queue([UInt8](repeating: 252, count: 64)) == nil)
+        precondition(plugin.queue([]) == nil)
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createSymbolicLink(at: path, withDestinationURL: root.appendingPathComponent("outside.png"))
+        precondition(panel.artwork(root: root, rows: 3, samples: samples).first?.background == nil)
     }
 
     static func checkArtwork() throws {
@@ -766,10 +826,10 @@ struct MacDeckChecks {
         }
         try await wait { bridge.pages.count == 3 }
         let first = bridge.pages[0]
-        precondition(first.name == "Stream Deck" && first.tiles[6]?.id == link.id && first.tiles[6]?.span == nil)
-        precondition(first.tiles[6]?.keyColor == nil && store.pages[0].tiles[0]?.keyColor == "teal")
-        precondition(first.tiles[6]?.slotIndex == 6 && !bridge.isMCPPage(first.id))
-        precondition(bridge.pages[1].tiles[1]?.id == text.id && bridge.pages[2].tiles[0]?.id == text.id)
+        precondition(first.name == "Stream Deck" && first.tiles[7]?.id == link.id && first.tiles[7]?.span == nil)
+        precondition(first.tiles[7]?.keyColor == nil && store.pages[0].tiles[0]?.keyColor == "teal")
+        precondition(first.tiles[7]?.slotIndex == 7 && !bridge.isMCPPage(first.id))
+        precondition(bridge.pages[1].tiles[0]?.id == text.id && bridge.pages[2].tiles[0]?.id == text.id)
         precondition(bridge.pages.allSatisfy { $0.pageNumber < 0 && $0.hasKeys(rows: 2) })
         store.gridRows = 3
         precondition(bridge.pages[0] == first)

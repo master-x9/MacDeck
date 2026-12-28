@@ -43,8 +43,8 @@ final class AppUpdates {
     • Record shortcuts with held modifiers. Record any older shortcuts that lost their modifiers again.
     • Desktop toggles Show Desktop. Window keys show the part of the screen they fill.
     • System Stats shows live graphs and how much memory is used and left.
-    • Choose Neo (4 × 2) or Classic (5 × 3) and enable Stream Deck device in Android Settings.
-    • Pair with Add Network Device in Stream Deck. Tap Elgato or MacDeck to switch between square key layouts.
+    • MacDeck fills the screen with 5 × 2, 5 × 3 or 5 × 4 keys.
+    • Enable Stream Deck device on Android and pair in Stream Deck. Tap Stream Deck to choose square Classic or Neo keys.
     • Enable Stream Deck in MacDeck Settings and MCP Deck with HTTP in Stream Deck 8 for sharper supported icons.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"

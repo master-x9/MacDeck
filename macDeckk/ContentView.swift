@@ -286,7 +286,7 @@ struct ContentView: View {
     }
 
     private func keyCount(_ page: DeckPage) -> String {
-        let visible = store.gridRows * DeckPage.columns(rows: store.gridRows)
+        let visible = store.gridRows * DeckPage.columns
         let count = page.tiles.prefix(visible).compactMap { $0 }.count
         let hidden = page.tiles.dropFirst(visible).compactMap { $0 }.count
         let capacity = page.cells(rows: store.gridRows).count
@@ -294,7 +294,7 @@ struct ContentView: View {
     }
 
     private func miniDotMatrix(for page: DeckPage) -> some View {
-        let columns = Array(repeating: GridItem(.fixed(3), spacing: 2), count: DeckPage.columns(rows: store.gridRows))
+        let columns = Array(repeating: GridItem(.fixed(3), spacing: 2), count: DeckPage.columns)
         let empty = Set(page.cells(rows: store.gridRows).filter { page.tiles[$0.id] == nil }.map(\.id))
         return LazyVGrid(columns: columns, spacing: 2) {
             ForEach(0..<(store.gridRows * columns.count), id: \.self) { i in

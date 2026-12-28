@@ -198,7 +198,7 @@ final class StreamDeckEditor {
     }
 
     private func rebuild() {
-        let columns = DeckPage.columns(rows: rows)
+        let columns = DeckPage.columns
         var panels: [Panel: DeckPage] = [:]
         var count = 0
         for item in placements {

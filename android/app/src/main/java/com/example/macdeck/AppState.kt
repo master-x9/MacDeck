@@ -77,12 +77,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var streamDeckEnabled = prefs.getBoolean("network_deck", false)
         private set
+    var streamDeckRows by mutableStateOf(prefs.getInt("elgato_rows", gridRows).coerceIn(2, 3))
+        private set
     var preferElgato by mutableStateOf(prefs.getBoolean("elgato_view", false))
         private set
 
     fun selectElgato(selected: Boolean) {
         preferElgato = selected
         prefs.edit { putBoolean("elgato_view", selected) }
+    }
+
+    fun selectStreamDeckLayout(rows: Int) {
+        if (rows !in 2..3 || rows == streamDeckRows) return
+        selectElgato(true)
+        streamDeckRows = rows
+        prefs.edit { putInt("elgato_rows", rows) }
+        stopNetworkDeck()
+        refreshNetworkDeck()
     }
 
     internal var networkDeck by mutableStateOf<NetworkDeck?>(null)
@@ -125,7 +136,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onServiceFound = ::retryAddress,
         onServiceResolved = { mac ->
             macByServiceName[mac.serviceName] = mac
-            if (discoverySettle?.isActive != true) {
+            if (!chooseManually && visible && activeMac == null && preferredHostId.isNotEmpty() && mac.hostId == preferredHostId) {
+                connectToMac(mac)
+            } else if (discoverySettle?.isActive != true) {
                 discoverySettle = viewModelScope.launch {
                     delay(800)
                     if (visible && activeMac == null) evaluateDiscoveredMacs()
@@ -197,9 +210,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshNetworkDeck() {
         val state = _uiState.value as? AppUiState.Paired
         val mac = activeMac
-        val model = DeckModel.entries.firstOrNull { it.rows == gridRows }
+        val model = DeckModel.entries.first { it.rows == streamDeckRows }
         if (!visible || !streamDeckEnabled || state == null || !state.hasSnapshot || state.isLocked ||
-            state.isDisconnected || model == null || mac == null || localComputer(mac.host) == null) {
+            state.isDisconnected || mac == null || localComputer(mac.host) == null) {
             stopNetworkDeck()
         } else if (networkDeck == null) {
             networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID)).apply { start(mac.host) }
@@ -227,8 +240,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---------------------------------------------------------------------------
 
     private fun reconnectOrDiscover() {
-        val saved = pairing.getString("direct_address", null)?.let(::localComputer)
-        if (saved != null && !chooseManually) connectToMac(saved) else startDiscovery()
+        if (chooseManually) return startDiscovery()
+        val manual = pairing.getString("direct_address", null)?.let(::localComputer)
+        if (manual != null) return connect(manual, retry = false, automatic = true)
+        val service = pairing.getString("last_service", null)
+        val network = networkHandle
+        val saved = if (network != 0L && pairing.getLong("last_network", 0L) == network && service != null)
+            rememberedComputer(service, service, pairing.getString("last_address", null), preferredHostId) else null
+        if (saved != null) connect(saved, retry = true) else startDiscovery()
     }
 
     fun enterAddress() {
@@ -255,7 +274,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connectToMac(mac: DiscoveredMac) = connect(mac, retry = false)
 
-    private fun connect(mac: DiscoveredMac, retry: Boolean) {
+    private fun connect(mac: DiscoveredMac, retry: Boolean, automatic: Boolean = false) {
         if (!visible) return
         clearConnection()
         val generation = connectionGeneration
@@ -265,10 +284,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         discoveryManager.stopDiscovery()
         if (retry) {
             // A stale address gets one bounded attempt. Only a successful pairing restores it.
-            pairing.edit { remove("last_address") }
             addressRetry = viewModelScope.launch {
-                delay(5500)
+                delay(3200)
                 if (generation == connectionGeneration) {
+                    pairing.edit { remove("last_address") }
                     clearConnection()
                     startDiscovery()
                 }
@@ -308,7 +327,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation == connectionGeneration) {
                     val previous = _uiState.value
                     clearConnection()
-                    if (mac.isManual && (previous is AppUiState.Connecting || previous is AppUiState.PairingPending)) {
+                    if (retry && previous is AppUiState.Connecting) pairing.edit { remove("last_address") }
+                    if (!automatic && mac.isManual && (previous is AppUiState.Connecting || previous is AppUiState.PairingPending)) {
                         _uiState.value = AppUiState.EnterAddress(mac.host, failed = true)
                         return@launch
                     }
@@ -317,7 +337,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         is AppUiState.EnterPairingCode -> AppUiState.PairingDenied(mac.name)
                         else -> AppUiState.Searching
                     }
-                    delay(if (previous is AppUiState.EnterPairingCode) 3000 else 1500)
+                    delay(when {
+                        previous is AppUiState.EnterPairingCode -> 3000L
+                        previous is AppUiState.Connecting && (automatic || retry) -> 100L
+                        else -> 1500L
+                    })
                     if (generation + 1 == connectionGeneration) {
                         if (previous is AppUiState.Paired) reconnectOrDiscover() else startDiscovery()
                     }
@@ -450,7 +474,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestArtwork(revision: Long, slots: Int) {
-        if (visible && visiblePage == null && networkDeck?.display != null) webSocketManager?.pageVisible(null, revision, slots)
+        val display = networkDeck?.display ?: return
+        if (visible && visiblePage == null) webSocketManager?.pageVisible(null, revision, slots, display.samples(slots))
     }
 
     fun requestSync() { webSocketManager?.requestSync() }
@@ -472,8 +497,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (deviceName == name && gridRows == rows) return refreshNetworkDeck()
         deviceName = name
+        if (rows != gridRows && rows in 2..3) streamDeckRows = rows
         gridRows = rows
-        prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }
+        prefs.edit { putString("device_name", name).putInt("grid_rows", rows).putInt("elgato_rows", streamDeckRows) }
         val current = activeMac
         if (current != null && _uiState.value is AppUiState.Paired) {
             connect(current, retry = !current.isManual && current.hostId.isNotEmpty())

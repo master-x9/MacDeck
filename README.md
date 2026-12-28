@@ -42,19 +42,19 @@ New decks start with nine controls and an empty space at key 9. Choose **Classic
 2. Select an empty key, open **Key → Create Folder** and name it **Studio**. The new page has a **Back** key. For an existing page, use **Go to Page** on Mac or **Link to page** on Windows. Deleting a page removes its links.
 3. Choose **Key → Multi Action**. Add two to sixteen steps. For example, open a notes app, then add a 500 ms delay before opening a saved website key. Steps copied from existing keys keep their actions even if you edit the originals.
 4. Choose **Run** on the computer or tap the key on Android. A lit Multi Action is running. Press it again to cancel the remaining steps. Actions already started may finish. Live pages always run their keys.
-5. Android opens in landscape. Tap the page name or dots, open **Settings**, select a layout and tap **Save**. You can hide labels with **Show key names** or enable **Allow portrait**. Hold volume or brightness to repeat.
+5. Android opens in landscape. Tap the dots, open **Settings**, select a layout and tap **Save**. You can hide labels with **Show key names** or enable **Allow portrait**. Hold volume or brightness to repeat.
 
 | Phone layout | Controls |
 | --- | --- |
-| **Neo** · 4 × 2 | Eight keys with a black page strip and white arrows. Swipe or use the arrows. Tap the name for the page menu. |
-| **Classic** · 5 × 3 | Fifteen keys. Swipe to change pages or tap the dots for the page menu. |
-| **5 × 4** | Twenty keys with the same swipe and dot controls as Classic. |
+| **5 × 2** | Ten large keys, including keys 9 and 10 on the first screen. |
+| **5 × 3** | Fifteen keys. |
+| **5 × 4** | Twenty keys. |
 
-Neo replaces the old 5 × 2 layout. If a saved page uses keys 9 or 10, Neo puts them on the next screen. If only those keys are set, Neo skips the empty first screen. Choose Classic in the computer preview to edit them. Keys beyond the selected layout stay saved. Changing the preview leaves the phone layout alone.
+MacDeck tiles fill the screen. Swipe to change pages or tap the dots for the page menu and Settings. Keys beyond the selected layout stay saved. Changing the desktop preview leaves the phone layout alone.
 
 Your edits sync automatically. Selecting a page in the desktop editor leaves the phone on its current page. The phone icon in the sidebar marks the page in use. Empty pages stay hidden until you add a key that fits the phone’s current grid. The page then appears in the phone menu without interrupting you.
 
-Choose **Show on Phone** to open the selected page. Tap the page name or dots and choose **Sync deck** to request a complete copy.
+Choose **Show on Phone** to open the selected page. Tap the dots and choose **Sync deck** to request a complete copy.
 
 **Before switching builds**, quit the previous desktop host. When an existing deck first gains a page link, Multi Action or tool, the host copies its last saved file to `pages-before-workflows.json` next to `pages.json`. Older hosts may fail to read newer workflows. Keep a separate copy of the latest deck before restoring an older one.
 
@@ -87,25 +87,28 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 
 Pair Android with MacDeck on your computer first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
 
-1. On the phone, tap the page name or dots, open **Settings**, choose **Neo** or **Classic**, enable **Stream Deck device** and tap **Save**.
-2. Keep MacDeck open on the phone. In Stream Deck, open the device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery stalls, enter the phone IP shown in MacDeck Settings.
+1. On the phone, tap the dots, open **Settings**, choose your MacDeck grid, enable **Stream Deck device** and tap **Save**.
+2. Keep MacDeck open on the phone and computer. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery stalls, enter the phone IP shown in MacDeck Settings.
 3. Select the connected device in the editor and drag an action to a key. On the phone, tap **Elgato** at the bottom right to use it. Tap **MacDeck** to return to the page you left. The phone remembers your choice. Both views share one connection and the switch uses no key slots.
 
-The switch appears when **Stream Deck device** is on and a saved MacDeck page is available. Choose any profile in Stream Deck. Both views use square keys. The **MacDeck** button also works while the editor is reconnecting.
+Tap **Stream Deck** on the phone to open **Key layout** and choose **Classic (5 × 3)** or **Neo (4 × 2)**. The Neo infobar also opens the picker. Previously paired devices reconnect automatically while the apps are open. The network address remains available in Settings.
+
+The switch appears when **Stream Deck device** is on and a saved MacDeck page is available. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The **MacDeck** button also works while the editor is reconnecting.
 
 For sharper plugin icons on macOS, enable **Stream Deck** in MacDeck Settings and **MCP Deck** and **HTTP** under Stream Deck 8 → Preferences → AI. Enabling HTTP lets other local clients read and edit your profiles. MacDeck reads artwork for the visible keys from your local profiles and installed plugins, then sends it over the paired connection.
 
 - Discord, Spotify and other supported keys can use original vectors rendered at 448 × 448 or larger PNGs. The phone checks each image against the live key before using it. **Show key names** can hide titles drawn by MacDeck. Labels baked into images stay visible.
 - For Native Hardware Monitor’s default CPU and RAM area charts, the phone redraws the live trace and percentage when it can verify the reading against the graph.
-- With HTTP off, or when an image or reading cannot be matched, the phone displays the live 72 × 72 or 96 × 96 key from Stream Deck. That includes changing album artwork and queue text.
+- For visible Spotify keys, the phone sends an 8 × 8 brightness sample over its paired connection. MacDeck checks the Spotify plugin’s local queue and thumbnail cache against the key. It redraws matching queue text at 432 × 432 and can fetch the matching cover from Spotify’s image server. A previous track may have only a 144 × 144 thumbnail. Artwork URLs stay on the Mac.
+- The phone reuses verified images for identical keys in the current session. With HTTP off, or when an image or reading cannot be matched, the phone displays the live 72 × 72 or 96 × 96 key from Stream Deck.
 
 | Android layout | Device in Stream Deck | Controls |
 | --- | --- | --- |
 | Classic · 5 × 3 | Stream Deck Module 15 | 15 keys |
 | Neo · 4 × 2 | Stream Deck Neo | 8 keys, infobar and two page buttons |
-| 5 × 4 | MacDeck only | 20 keys |
+| 5 × 4 | Classic or Neo in the Elgato view | 20 keys in the MacDeck view |
 
-Changing layouts keeps a separate Stream Deck profile for each model. Only the selected model connects. The editor may retain the other as offline. Elgato uses the same device type for both Neo colors.
+Changing the Elgato layout leaves your MacDeck grid and pages intact. Stream Deck keeps a separate profile for each model. Only the selected model connects. The editor may retain the other as offline. Elgato uses the same device type for both Neo colors.
 
 Use a trusted private Wi-Fi network. MacDeck limits the device ports to the paired computer’s IPv4 address. The [network dock](https://help.elgato.com/hc/en-us/articles/48368666101905-Elgato-Network-Dock-for-Stream-Deck-Setup-Guide) protocol carries key images and key events in plaintext. Leaving the phone app, locking the host or turning off **Stream Deck device** in Settings closes the ports. If your router blocks multicast, pair by IP or connect your computer to the phone’s hotspot. The protocol reference is [DeckBridge](https://github.com/lukasMega/DeckBridge). This independent implementation was tested with Stream Deck 8 on macOS and can be affected by desktop updates.
 
@@ -115,7 +118,7 @@ Use a trusted private Wi-Fi network. MacDeck limits the device ports to the pair
 
 1. In MacDeck **Settings**, enable **Stream Deck** and choose **Install MacDeck Key…**. You can also open **com.jk.macdeck.streamDeckPlugin** in Stream Deck. See [building the plugin](plugins/README.md#stream-deck-for-macos) if you have the source.
 2. In Stream Deck, choose a profile. From **Actions → MacDeck**, drag **MacDeck Key** onto an empty slot. Select a saved MacDeck key under **Phone key**. Give keys recognizable names in MacDeck to make them easy to find.
-3. On Android, tap the page name or dots and choose **Stream Deck**. The page follows the visible editor layout without taking you away from a different phone page. The phone divides the editor into 4 × 2 blocks for Neo and 5 × 3 blocks for Classic. Extra blocks appear as additional pages. Only assigned MacDeck keys appear.
+3. On Android, tap the dots and choose **Stream Deck**. The page follows the visible editor layout without taking you away from a different phone page. Each block follows your five-column MacDeck layout. Extra blocks appear as additional pages. Only assigned MacDeck keys appear.
 
 Moving a saved key preserves its link. Replacing or removing it in MacDeck can require choosing the key again. The plugin receives names, positions, key IDs and rendered thumbnails of placed keys through a local socket. It sends the layout back to MacDeck. Taps run on the host through the existing paired connection. The plugin does not register a physical device. Close Stream Deck or turn off the integration to remove its live pages without changing saved decks.
 
@@ -125,9 +128,9 @@ Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/ar
 
 1. Open [Stream Deck 8](https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/). In **Preferences → AI**, enable **MCP Deck** and **HTTP** on the default port **29001**.
 2. Select **MCP Deck** in Stream Deck and add the actions you want paired phones to run. Give each key a short title.
-3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Tap the page name or dots on the phone or use **Show on Phone**.
+3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Tap the dots on the phone or use **Show on Phone**.
 
-Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, in groups of ten, up to 32. Neo splits each group across up to two screens. The page is called **MCP Deck** when both integrations have keys. Empty pages stay hidden. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
+Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, in groups of ten, up to 32. The page is called **MCP Deck** when both integrations have keys. Empty pages stay hidden. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
 
 ### Size, gestures and backup
 

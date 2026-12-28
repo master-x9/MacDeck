@@ -206,6 +206,7 @@ final class DeckNetworkManager: ObservableObject {
         var lastPages: [DeckPage] = []
         var visiblePage: UUID?
         var artworkRequest: Task<Void, Never>?
+        var coverRequest: Task<Void, Never>?
         var nextArtwork = ContinuousClock.now
         var nonce: Data?
         var session: SecureDeckSession?
@@ -471,6 +472,7 @@ final class DeckNetworkManager: ObservableObject {
         let resume = activePeer === peer || (pairingPhoneID == peer.id && pairingCode == nil)
         if activePeer === peer {
             peer.artworkRequest?.cancel()
+            peer.coverRequest?.cancel()
             for id in remoteRuns { running[id]?.cancel() }
             for request in mixing.values where request.remote { request.task.cancel() }
             unlockTask?.cancel()
@@ -616,24 +618,38 @@ final class DeckNetworkManager: ObservableObject {
                 return
             }
             trigger(pageID: pageID, slot: slot, tileID: sent.id, fromPhone: true)
-        case .pageVisible(let id, let revision, let slots):
+        case .pageVisible(let id, let revision, let slots, let samples):
             guard !RemoteUnlockManager.shared.isLocked else { return }
             if id == nil, let revision, peer.reportsPage, let client = peer.clientID, let streamDeck,
-               peer.nextArtwork <= .now, peer.rows == 2 || peer.rows == 3 {
-                peer.nextArtwork = .now + .milliseconds(500)
+               peer.nextArtwork <= .now, let rows = StreamDeckPanel.rows(for: samples, fallback: peer.rows) {
+                peer.nextArtwork = .now + .milliseconds(140)
                 peer.artworkRequest?.cancel()
                 peer.artworkRequest = Task { [weak self, weak peer] in
                     guard let peer else { return }
-                    let keys = await streamDeck.artwork(clientID: client, rows: peer.rows, slots: slots ?? 0x7fff)
+                    let keys = await streamDeck.artwork(clientID: client, rows: rows, slots: slots ?? 0x7fff, samples: samples)
                     guard !keys.isEmpty, !Task.isCancelled, self?.activePeer === peer,
                           peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
                     self?.send(.keyArtwork(revision, keys))
+                    let covers = keys.filter { $0.background != nil }
+                    guard !covers.isEmpty else { return }
+                    peer.coverRequest?.cancel()
+                    peer.coverRequest = Task { [weak self, weak peer] in
+                        for var key in covers {
+                            guard let thumbnail = key.background, !Task.isCancelled else { return }
+                            guard let original = await SpotifyBridge.shared.keyCover(thumbnail, source: key.coverSource) else { continue }
+                            guard let peer, self?.activePeer === peer, !Task.isCancelled,
+                                  peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
+                            key.background = original
+                            self?.send(.keyArtwork(revision, [key]))
+                        }
+                    }
                 }
             }
             guard id != peer.visiblePage else { return }
             if let id {
                 guard let page = peer.lastPages.first(where: { $0.id == id }) else { return }
                 peer.artworkRequest?.cancel()
+                peer.coverRequest?.cancel()
                 if page.pageNumber > 0, let client = peer.clientID {
                     lastPhonePage = (client, id)
                 }
@@ -1019,6 +1035,7 @@ final class DeckNetworkManager: ObservableObject {
         send(.lockStateChanged(isLocked: isLocked))
         if isLocked {
             peer.artworkRequest?.cancel()
+            peer.coverRequest?.cancel()
             peer.lastPages = []
             peer.visiblePage = nil
             phonePageID = nil

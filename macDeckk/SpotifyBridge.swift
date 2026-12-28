@@ -8,6 +8,7 @@ actor SpotifyBridge {
     private var duration = 0.0
     private var artwork: Data?
     private var coverTask: Task<Void, Never>?
+    private var keyCovers: [Data: Data] = [:]
 
     nonisolated static func progress(position: Double, length: Double) -> Int {
         guard position.isFinite, length.isFinite, length > 0 else { return 0 }
@@ -114,7 +115,16 @@ actor SpotifyBridge {
 
     private static let artworkSession = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
 
-    nonisolated private static func cover(_ address: String) async throws -> Data? {
+    func keyCover(_ thumbnail: Data, source: URL?) async -> Data? {
+        // After a skip the previous key has the same thumbnail but no longer has a queue URL.
+        if let data = keyCovers[thumbnail] { return data }
+        guard let source, let data = try? await Self.cover(source.absoluteString, original: true) else { return nil }
+        if keyCovers.count >= 8, let key = keyCovers.keys.first { keyCovers.removeValue(forKey: key) }
+        keyCovers[thumbnail] = data
+        return data
+    }
+
+    nonisolated private static func cover(_ address: String, original: Bool = false) async throws -> Data? {
         guard let url = coverURL(address) else { return nil }
         let (bytes, response) = try await artworkSession.bytes(for: URLRequest(url: url, timeoutInterval: 5))
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType?.hasPrefix("image/") == true,
@@ -124,10 +134,21 @@ actor SpotifyBridge {
             guard data.count < 3_000_000 else { return nil }
             data.append(byte)
         }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        if original {
+            guard CGImageSourceGetType(source) as String? == "public.jpeg",
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, (145...1024).contains(width),
+                  info[kCGImagePropertyPixelHeight] as? Int == width else { return nil }
+            if data.count <= 262144 { return data }
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.94]),
+                  jpeg.count <= 262144 else { return nil }
+            return jpeg
+        }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceThumbnailMaxPixelSize: 128] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 }

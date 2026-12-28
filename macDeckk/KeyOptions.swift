@@ -59,7 +59,7 @@ nonisolated extension DeckTile {
 }
 
 nonisolated extension DeckPage {
-    static func columns(rows: Int) -> Int { rows == 2 ? 4 : 5 }
+    static let columns = 5
 
     struct Cell: Identifiable {
         let id: Int
@@ -69,7 +69,7 @@ nonisolated extension DeckPage {
 
     // Enlarge only over unused cells. Rotating the phone must never hide another key.
     func cells(rows: Int) -> [Cell] {
-        let columns = Self.columns(rows: rows)
+        let columns = Self.columns
         let count = min(tiles.count, rows * columns)
         var occupied = Set<Int>()
         var result: [Cell] = []

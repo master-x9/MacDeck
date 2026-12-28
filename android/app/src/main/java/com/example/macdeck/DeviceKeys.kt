@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -28,6 +29,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.toColorInt
+import kotlinx.coroutines.delay
 
 @Composable
 private fun Modifier.deviceInput(panel: DeckDisplay, slot: Int, label: String, enabled: Boolean = true): Modifier {
@@ -68,19 +71,32 @@ private fun Modifier.deviceInput(panel: DeckDisplay, slot: Int, label: String, e
 private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = false) {
     val face = panel.faces.getOrNull(slot)?.value
     val bitmap = face?.bitmap ?: panel.tiles[slot].value ?: return
+    // Give a new static key one round trip to arrive at full resolution. Never stall live animations.
+    if (face == null && slot < panel.model.keys) {
+        var ready by remember(panel, slot) { mutableStateOf(false) }
+        LaunchedEffect(panel, slot) { delay(135); ready = true }
+        if (!ready) return
+    }
     val title = face?.title?.takeIf { it.isNotBlank() }
     Spacer(Modifier.fillMaxSize().semantics { if (title != null) stateDescription = title }.drawWithCache {
         val factor = minOf(size.width / bitmap.width, size.height / bitmap.height)
-        val scale = if (face == null) -factor else factor
+        val scale = when {
+            face == null -> -factor
+            face.overlay && face.background != null -> factor * .65f
+            else -> factor
+        }
         val transform = Matrix().apply {
             setScale(scale, scale)
             postTranslate((size.width - bitmap.width * scale) / 2, (size.height - bitmap.height * scale) / 2)
         }
-        val cover = if (face?.overlay == true) panel.tiles[slot].value else null
+        val cover = if (face?.overlay == true) face.background ?: panel.tiles[slot].value else null
         val coverTransform = cover?.let {
             Matrix().apply {
-                setScale(-size.width / it.width, -size.height / it.height)
-                postTranslate(size.width, size.height)
+                if (face?.background != null) setScale(size.width / it.width, size.height / it.height)
+                else {
+                    setScale(-size.width / it.width, -size.height / it.height)
+                    postTranslate(size.width, size.height)
+                }
             }
         }
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
@@ -90,7 +106,7 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
         val label = if (lines.isEmpty() || face == null) null else Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = if (face.monitor != null) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
-            color = runCatching { android.graphics.Color.parseColor(face.color) }.getOrDefault(android.graphics.Color.WHITE)
+            color = runCatching { face.color.toColorInt() }.getOrDefault(android.graphics.Color.WHITE)
             alpha = (255 * panel.brightness).toInt()
             textSize = minOf(size.width, size.height) * face.fontSize.coerceIn(7, 20) / 72f
             val width = lines.maxOf { measureText(it) }.coerceAtLeast(1f)
@@ -103,7 +119,8 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
                     val saved = canvas.nativeCanvas.saveLayerAlpha(0f, 0f, size.width, size.height, (255 * panel.brightness).toInt())
                     canvas.nativeCanvas.drawBitmap(cover, coverTransform, paint)
                     // Cover the low-resolution glyph and keep the white vector legible on light artwork.
-                    drawCircle(Color(0xEE080808), radius = size.minDimension * .31f)
+                    if (face?.background != null) drawCircle(Color(0xC0080808), radius = size.minDimension * .205f)
+                    else drawCircle(Color(0xEE080808), radius = size.minDimension * .31f)
                     saved
                 } else null
                 canvas.nativeCanvas.drawBitmap(bitmap, transform, paint)
@@ -127,9 +144,13 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
 @Composable
 internal fun DeviceKey(panel: DeckDisplay, slot: Int, enabled: Boolean, showNames: Boolean, modifier: Modifier) {
     val corner = RoundedCornerShape(15)
+    val rim = remember { Brush.verticalGradient(listOf(Color(0xff5d6065), Color(0xff25262a), Color(0xff111215))) }
     Box(modifier.deviceInput(panel, slot, "Stream Deck key " + (slot + 1), enabled)
-        .clip(corner).background(Color.Black).border(1.dp, Color(0xff303236), corner), Alignment.Center) {
-        DeviceImage(panel, slot, showNames)
+        .background(Color.Black, corner).padding(1.dp)
+        .clip(corner).border(1.dp, rim, corner).padding(1.dp), Alignment.Center) {
+        Box(Modifier.fillMaxSize().clip(corner).background(Color.Black)) {
+            DeviceImage(panel, slot, showNames)
+        }
     }
 }
 

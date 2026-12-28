@@ -69,23 +69,23 @@ struct PhoneFrameGridView: View {
         if let page = store.activePage {
             let editable = !runMode && store.activePageIndex != nil
             let rows = store.gridRows
-            let columns = DeckPage.columns(rows: rows)
+            let columns = DeckPage.columns
             let target = selectedSlot ?? page.firstOpenSlot(rows: rows)
             VStack(spacing: 10) {
                 GeometryReader { geometry in
                     let gap = rows == 4 ? 8.0 : 11.0
-                    let width = (geometry.size.width - 80 - CGFloat(columns - 1) * gap) / CGFloat(columns)
-                    let height = (geometry.size.height - 32 - CGFloat(rows - 1) * gap) / CGFloat(rows)
-                    let size = max(40, min(runMode ? 168 : 142, width, height).rounded(.down))
+                    let width = max(1, (geometry.size.width - 80 - CGFloat(columns - 1) * gap) / CGFloat(columns))
+                    let height = max(1, (geometry.size.height - 32 - CGFloat(rows - 1) * gap) / CGFloat(rows))
+                    let size = min(width, height)
                     ZStack(alignment: .topLeading) {
                         ForEach(page.cells(rows: rows)) { cell in
                             gridKey(page: page, slot: cell.id, size: size, editable: editable, target: target,
-                                    width: size + CGFloat(cell.width - 1) * (size + gap),
-                                    height: size + CGFloat(cell.height - 1) * (size + gap))
-                                .offset(x: CGFloat(cell.id % columns) * (size + gap), y: CGFloat(cell.id / columns) * (size + gap))
+                                    width: CGFloat(cell.width) * (width + gap) - gap,
+                                    height: CGFloat(cell.height) * (height + gap) - gap)
+                                .offset(x: CGFloat(cell.id % columns) * (width + gap), y: CGFloat(cell.id / columns) * (height + gap))
                         }
                     }
-                    .frame(width: CGFloat(columns) * (size + gap) - gap, height: CGFloat(rows) * (size + gap) - gap, alignment: .topLeading)
+                    .frame(width: CGFloat(columns) * (width + gap) - gap, height: CGFloat(rows) * (height + gap) - gap, alignment: .topLeading)
                     .padding(.horizontal, 40)
                     .padding(.vertical, 16)
                     .background(
@@ -109,11 +109,11 @@ struct PhoneFrameGridView: View {
 
                 HStack(spacing: 12) {
                     Picker("Preview", selection: $store.gridRows) {
-                        Text("Neo  4 × 2").tag(2)
-                        Text("Classic  5 × 3").tag(3)
+                        Text("5 × 2").tag(2)
+                        Text("5 × 3").tag(3)
                         Text("5 × 4").tag(4)
                     }
-                    .labelsHidden().frame(width: 122)
+                    .labelsHidden().frame(width: 92)
                     .help("Preview layout. Change the phone’s layout in Android Settings.")
 
                     Spacer(minLength: 0)
@@ -237,9 +237,6 @@ struct PhoneFrameGridView: View {
 
     private func editingHint(_ page: DeckPage, target: Int?) -> String {
         let rows = network.phoneRows ?? store.gridRows
-        if store.gridRows == 2, page.tiles.dropFirst(8).prefix(2).contains(where: { $0 != nil }) {
-            return "Choose Classic to edit keys 9–10. Neo shows them on the next screen."
-        }
         if !page.hasKeys(rows: rows) {
             return page.hasKeys(rows: 4) ? "Draft · Add a key in the first \(rows * 5) slots to show it on the phone."
                 : "Draft · Add a key to include this page on the phone."

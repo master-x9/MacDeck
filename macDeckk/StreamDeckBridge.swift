@@ -122,7 +122,7 @@ final class StreamDeckBridge: ObservableObject {
         }
     }
 
-    func artwork(clientID: String, rows: Int, slots: Int) async -> [StreamDeckArtwork] {
+    func artwork(clientID: String, rows: Int, slots: Int, samples: Data?) async -> [StreamDeckArtwork] {
         guard enabled, let client = connection, (1...0x7fff).contains(slots), !RemoteUnlockManager.shared.isLocked else { return [] }
         // Match Android's UUID.nameUUIDFromBytes prefix. This is only the keypad name.
         let suffix = Insecure.MD5.hash(data: Data(clientID.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
@@ -132,7 +132,7 @@ final class StreamDeckBridge: ObservableObject {
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/com.elgato.StreamDeck/ProfilesV3")
         return await Task.detached(priority: .userInitiated) {
-            panel.artwork(root: root, rows: rows, slots: slots)
+            panel.artwork(root: root, rows: rows, slots: slots, samples: samples)
         }.value
     }
 
@@ -210,7 +210,7 @@ private final class StreamDeckConnection {
                   let value = $0["id"] as? String, let action = UUID(uuidString: value),
                   let column = $0["col"] as? Int, let row = $0["row"] as? Int,
                   let state = $0["current_state"] as? Int else { return nil }
-            return .init(id: action, column: column, row: row, state: state)
+            return .init(id: action, column: column, row: row, state: state, liveTitle: $0["title"] as? String)
         }
         return StreamDeckPanel(device: device, id: layerID, keys: actions)
     }

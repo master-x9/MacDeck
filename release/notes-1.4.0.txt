@@ -1,16 +1,16 @@
 The Mac editor is back in charcoal and pink. Window keys show their positions, Desktop toggles Show Desktop, and recorded shortcuts include held modifiers. Record older keys again if they lost a modifier. System Stats now shows recent activity and memory used and left.
 
-In Android Settings, choose Neo for eight keys in a 4 × 2 grid with a page strip and arrows, or Classic for 15 keys in a 5 × 3 grid. Neo keeps keys 9 and 10 on a second screen. To edit them on the computer, select Classic. The 20-key layout remains available.
+Choose 5 × 2, 5 × 3 or 5 × 4 in MacDeck. Tiles fill the available space. Keys 9 and 10 stay on the first screen in the two-row layout. Switch layouts without changing your saved pages.
 
-To use your phone as a Stream Deck, enable Stream Deck device in Android Settings and save. In Stream Deck 8, choose Add Network Device, select MacDeck and pair. Classic appears as Stream Deck Module 15 and Neo as Stream Deck Neo. Both accept actions directly from the editor. Keep the phone app open on trusted Wi-Fi. Device images and key events use the unencrypted network dock protocol.
+To use your phone as a Stream Deck, enable Stream Deck device in Android Settings and save. Pair each layout once in Stream Deck 8 using Add Network Device. Paired devices reconnect automatically. Classic appears as Stream Deck Module 15 and Neo as Stream Deck Neo. Both accept actions directly from the editor. Keep the phone app open on trusted Wi-Fi. Device images and key events use the unencrypted network dock protocol.
 
-Tap Elgato in the lower right to use your current Stream Deck profile. Tap MacDeck to return to the page you left. The phone remembers your choice and leaves all keys free. Both views use square keys. Discord and Spotify can use vector icons installed with their plugins on Mac. Native Hardware Monitor’s CPU and RAM area charts get sharper traces and percentages when the phone can verify the reading. Other keys keep their live images.
+Tap Elgato in the lower right to use your current Stream Deck profile. Tap MacDeck to return to the page you left. The phone remembers your choice and leaves all keys free. Tap Stream Deck on the phone to choose Classic or Neo. Only Elgato keys stay square. Discord and Spotify can use vector icons installed with their plugins on Mac. Matching Spotify keys get sharper album covers and a high-resolution queue. MacDeck checks the plugin cache and can retrieve original covers from Spotify’s image server. Native Hardware Monitor’s CPU and RAM area charts get sharper traces and percentages when the phone can verify the reading. Other keys keep their live images.
 
 On Mac, enable Stream Deck in MacDeck Settings and MCP Deck and HTTP in Stream Deck 8 for sharper original key images and titles when available. Other local clients can also edit profiles while HTTP is on. Live images still work without HTTP. To arrange saved MacDeck keys inside Stream Deck, install the optional MacDeck Key plugin.
 
 Edit a page on your computer without switching the phone. New pages join the phone menu when you add a visible key. Choose Show on Phone to switch to the page you’re editing.
 
-The Android deck opens in landscape with larger icons. New decks and built-in packs use white controls on graphite keys. Apps keep their own artwork. Swipe between pages or tap the page name or dots for pages, sync and Settings. Turn off Show key names for icons only.
+The Android deck opens in landscape with larger icons. New decks and built-in packs use white controls on graphite keys. Apps keep their own artwork. Swipe between pages or tap the dots for pages, sync and Settings. Turn off Show key names for icons only.
 
 Use Edit → Tools to add a volume dial, an app mixer, a soundboard, text snippets, a trackpad or live system readings. Choose Alternate on success to make one key switch between two actions.
 
