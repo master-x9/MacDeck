@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var isHoveringNewPage = false
     @State private var isSyncing = false
     @State private var showsDevices = false
+    @State private var localAddresses: [String] = []
     @State private var showsMarketplace = false
     @State private var showsReleaseNotes = false
 
@@ -102,6 +103,7 @@ struct ContentView: View {
             .padding(.horizontal, 16)
 
             Button {
+                localAddresses = DeckNetworkManager.localAddresses()
                 showsDevices = true
             } label: {
                 HStack {
@@ -495,8 +497,14 @@ struct ContentView: View {
                 Divider()
             }
             if network.nearbyPhones.isEmpty {
-                Text("To add a phone, open MacDeck on it and choose this computer on the same Wi-Fi.")
+                Text("Open MacDeck on a phone on the same Wi-Fi and choose this computer.")
                     .foregroundStyle(.secondary)
+                if !localAddresses.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Can’t find this Mac? Tap Connect by IP on the phone.").font(.caption)
+                        Text(localAddresses.joined(separator: " · ")).monospacedDigit().textSelection(.enabled)
+                    }
+                }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {

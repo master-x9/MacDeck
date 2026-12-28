@@ -72,7 +72,9 @@ class WinDeckApiHandler(SimpleHTTPRequestHandler):
             self.send_error(403)
             return
         parsed = urlparse(self.path)
-        if parsed.path == "/api/state":
+        if parsed.path == "/api/addresses":
+            self._send_json(self.server.ctx.network.local_addresses())
+        elif parsed.path == "/api/state":
             with self.server.api_lock:
                 preview = self.headers.get("X-WinDeck-Preview")
                 if preview in ("2", "3", "4"):
@@ -737,6 +739,7 @@ class WinDeckApp:
                  asyncio.create_task(monitor(store, CALL_ID, discord_call, lambda: store.show_discord)),
                  asyncio.create_task(self.network.monitor_keys()),
                  asyncio.create_task(self.network.monitor_home()),
+                 asyncio.create_task(self.network.monitor_spotify()),
                  asyncio.create_task(self.refresh_windows())]
         try:
             while not self.quit.is_set():

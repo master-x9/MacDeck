@@ -221,6 +221,18 @@ class TestWinDeck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             asyncio.run(asyncio.wait_for(scenario(directory), timeout=12))
 
+    def test_pairing_addresses_follow_the_active_local_network(self):
+        import socket
+        from types import SimpleNamespace
+        def addr(value):
+            return SimpleNamespace(family=socket.AF_INET, address=value)
+        addresses = {"Lan": [addr("192.168.0.2"), addr("169.254.4.5"), addr("127.0.0.1"), addr("8.8.8.8")],
+                     "Off": [addr("10.0.2.3")]}
+        status = {"Lan": SimpleNamespace(isup=True), "Off": SimpleNamespace(isup=False)}
+        with unittest.mock.patch("psutil.net_if_addrs", return_value=addresses), \
+             unittest.mock.patch("psutil.net_if_stats", return_value=status):
+            self.assertEqual(NetworkManager.local_addresses(), ["169.254.4.5", "192.168.0.2"])
+
     def test_dashboard_with_idle_browser_connection(self):
         import http.client
         import socket

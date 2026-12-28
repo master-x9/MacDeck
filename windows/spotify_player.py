@@ -81,7 +81,7 @@ class Spotify:
         if not result:
             raise ActionError("Spotify doesn’t support that action in this session.")
 
-    async def snapshot(self):
+    async def snapshot(self, include_track=True):
         session = await self.session()
         if not session:
             return {}
@@ -90,6 +90,8 @@ class Spotify:
         for key, value in (("shuffle", info.is_shuffle_active), ("repeat", info.auto_repeat_mode)):
             if value is not None:
                 result[key] = dict(detail="On" if value else "Off", isActive=bool(value))
+        if not include_track:
+            return result
         song = await session.try_get_media_properties_async()
         if song:
             playing = info.playback_status.name == "PLAYING"

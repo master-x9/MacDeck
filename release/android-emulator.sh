@@ -3,6 +3,7 @@
 set -euo pipefail
 : "${RUNNER_TEMP:?Use a disposable CI runner}"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+if [[ -n "${GITHUB_PATH:-}" ]]; then echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; fi
 api="${1:-35}"
 [[ "$api" =~ ^[0-9]+$ ]]
 image="system-images;android-$api;google_apis;x86_64"

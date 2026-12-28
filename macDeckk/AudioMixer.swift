@@ -207,6 +207,7 @@ actor AudioMixer {
     }
 
     func snapshot(_ targets: Set<String>) -> [String: KeyState] {
+        guard !Task.isCancelled else { return [:] }
         guard let output = try? system.defaultOutputDevice else { routes.removeAll(); return [:] }
         let apps = targets.subtracting(["system"])
         let processes = apps.isEmpty && routes.isEmpty ? [] : sources()
@@ -229,6 +230,7 @@ actor AudioMixer {
     }
 
     func change(_ target: String, level: Int?) throws -> KeyState {
+        try Task.checkCancellation()
         guard let output = try system.defaultOutputDevice,
               level.map({ (0...100).contains($0) }) != false else { throw DeckError("No audio output available.") }
         if target == "system" {
@@ -261,12 +263,13 @@ actor AudioMixer {
             guard !routes.values.contains(where: { !$0.processes.isDisjoint(with: ids) }) else {
                 throw DeckError("This app already belongs to another mixer channel.")
             }
-            do {
-                routes[target] = try AppRoute(output: output, processes: ids, level: next)
-                watchRoutes()
-            }
+            let route: AppRoute
+            do { route = try AppRoute(output: output, processes: ids, level: next) }
             catch let error as DeckError { throw error }
             catch { throw DeckError("Audio mixer unavailable. Check the output and System Audio Recording permission.") }
+            try Task.checkCancellation()
+            routes[target] = route
+            watchRoutes()
         }
         return state(next)
     }

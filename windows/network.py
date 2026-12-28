@@ -202,13 +202,27 @@ class NetworkManager:
             except Exception as e:
                 logger.error(f"Error stopping mDNS: {e}")
 
+    @staticmethod
+    def local_addresses():
+        import ipaddress
+        import psutil
+        local = [ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")]
+        try:
+            interfaces = psutil.net_if_addrs()
+            status = psutil.net_if_stats()
+        except (OSError, psutil.Error):
+            return []
+        return sorted({item.address for name, items in interfaces.items() if name in status and status[name].isup
+                       for item in items if item.family == socket.AF_INET and
+                       any(ipaddress.ip_address(item.address) in network for network in local)})
+
     def _get_local_ip(self) -> str:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("8.8.8.8", 80))
             ip = s.getsockname()[0]
-        except Exception:
-            ip = "127.0.0.1"
+        except OSError:
+            ip = next(iter(self.local_addresses()), "127.0.0.1")
         finally:
             s.close()
         return ip
@@ -541,6 +555,21 @@ class NetworkManager:
             except TimeoutError:
                 pass
 
+    async def monitor_spotify(self):
+        # Reading artwork from an unresponsive player must not stall meters or sound buttons.
+        while True:
+            if self.has_live_display():
+                options = {key.tileType.action["option"] for key in self.observed_keys()
+                           if key.tileType.type == "tool" and key.tileType.action["kind"] == "spotify"}
+                if options.intersection(("playPause", "repeat", "shuffle")) and deck_tools.interactive_desktop():
+                    try:
+                        player = await asyncio.wait_for(self.spotify.snapshot("playPause" in options), timeout=3)
+                    except Exception:
+                        self.spotify.manager = None
+                        player = {}
+                    self.update_live(player=player)
+            await asyncio.sleep(1)
+
     async def monitor_keys(self):
         loop = asyncio.get_running_loop()
         next_sample = 0
@@ -564,12 +593,6 @@ class NetworkManager:
                         updates["readings"] = await loop.run_in_executor(self.actions, self.metrics.read, metrics)
                     except Exception:
                         updates["readings"] = {name: "—" for name in metrics}
-                if any(key.tileType.type == "tool" and key.tileType.action["kind"] == "spotify" for key in keys):
-                    try:
-                        updates["player"] = await asyncio.wait_for(self.spotify.snapshot(), timeout=3)
-                    except Exception:
-                        self.spotify.manager = None
-                        updates["player"] = {}
                 self.update_live(**updates)
             if self.playing:
                 try:

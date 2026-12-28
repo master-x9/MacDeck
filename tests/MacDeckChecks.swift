@@ -131,6 +131,8 @@ struct MacDeckChecks {
         try checkWire(page: page)
         try checkArtwork()
         try await checkIndependentDisplays()
+        precondition(["10.0.0.2", "172.31.0.1", "192.168.0.9", "169.254.2.3"].allSatisfy(DeckNetworkManager.isLocalAddress))
+        precondition(!["8.8.8.8", "127.0.0.1", "172.32.0.1", "localhost"].contains(where: DeckNetworkManager.isLocalAddress))
 
         let network = DeckNetworkManager()
         network.pagesProvider = { store.pages }
@@ -209,13 +211,20 @@ struct MacDeckChecks {
         let prompt = Task { await AudioMixer.shared.simulatePrompt(signal, until: done) }
         for await _ in ready { break }
         network.previewing = true
+        for level in 0...50 {
+            network.setLevel(level, pageID: page.id, slot: 1, tileID: page.tiles[1]!.id)
+        }
         let limit = ContinuousClock.now + .seconds(2)
         while network.display(clock).detail == "…" && ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(10))
         }
         network.previewing = false
+        network.stop()
         done.signal()
         await prompt.value
+        _ = await AudioMixer.shared.snapshot([])
+        await Task.yield()
+        precondition(network.actionError == nil, "A queued fader ran after the host stopped")
         precondition(network.display(clock).detail != "…", "Waiting for audio permission blocked the clock")
     }
 

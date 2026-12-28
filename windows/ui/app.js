@@ -1165,7 +1165,18 @@ function setupEventListeners() {
   });
 
   configureAction = setupKeyEditor();
-  document.getElementById("openDevices").onclick = () => devicesDialog.showModal();
+  document.getElementById("openDevices").onclick = async () => {
+    const hint = document.getElementById("desktopAddresses");
+    hint.hidden = true;
+    devicesDialog.showModal();
+    try {
+      const addresses = await (await fetch("/api/addresses")).json();
+      if (addresses.length) {
+        hint.textContent = "Can’t find this PC? Tap Connect by IP on the phone and enter " + addresses.join(" or ") + ".";
+        hint.hidden = false;
+      }
+    } catch { /* Discovery and pairing work without an address hint. */ }
+  };
   document.getElementById("cancelPairing").onclick = () => postApi("/api/cancel_pairing");
 
   tabButtons.forEach((btn) => {

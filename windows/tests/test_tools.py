@@ -210,12 +210,39 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
         player.manager.get_sessions.return_value = [other, session]
         await player.press("playPause")
         session.try_toggle_play_pause_async.assert_awaited_once()
+        self.assertFalse((await player.snapshot(include_track=False))["shuffle"]["isActive"])
+        session.try_get_media_properties_async.assert_not_awaited()
         face = (await player.snapshot())["playPause"]
         self.assertEqual(face, dict(detail="Song · Artist", progress=25, isActive=True))
         player.manager.get_sessions.return_value = [other]
         with self.assertRaises(deck_tools.ActionError):
             await player.press("next")
         self.assertFalse(other.mock_calls)
+
+    async def test_slow_spotify_does_not_stall_live_readings(self):
+        self.add(tool("spotify", "spotify", "playPause"), 0)
+        self.add(tool("widget", "CPU", "readout"), 1)
+        self.net.dashboard_seen = asyncio.get_running_loop().time()
+        self.net.metrics.read = Mock(return_value={"CPU": "25%"})
+        started = asyncio.Event()
+
+        async def stalled(include_track):
+            if include_track:
+                started.set()
+            await asyncio.Event().wait()
+
+        self.net.spotify.snapshot = stalled
+        tasks = [asyncio.create_task(self.net.monitor_keys()), asyncio.create_task(self.net.monitor_spotify())]
+        try:
+            async with asyncio.timeout(2):
+                await started.wait()
+                while not self.net.readings:
+                    await asyncio.sleep(0.01)
+            self.assertEqual(self.net.readings, {"CPU": "25%"})
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def test_live_patch_budget_and_order(self):
         from models import DeckPage

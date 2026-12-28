@@ -106,6 +106,20 @@ final class DeckNetworkManager: ObservableObject {
         return newID
     }
 
+    nonisolated static func localAddresses() -> [String] {
+        let pattern = ["State:/Network/Interface/en[0-9]+/IPv4"] as CFArray
+        let interfaces = SCDynamicStoreCopyMultiple(nil, nil, pattern) as? [String: [String: Any]] ?? [:]
+        let addresses = interfaces.values.flatMap { $0["Addresses"] as? [String] ?? [] }
+        return Set(addresses.filter(isLocalAddress)).sorted()
+    }
+
+    nonisolated static func isLocalAddress(_ value: String) -> Bool {
+        guard let ip = IPv4Address(value) else { return false }
+        let bytes = ip.rawValue
+        return bytes[0] == 10 || bytes.starts(with: [192, 168]) || ip.isLinkLocal ||
+            (bytes[0] == 172 && (16...31).contains(bytes[1]))
+    }
+
     /// User-friendly localized Mac computer name for unique Bonjour advertising.
     nonisolated static var computerName: String {
         if let name = SCDynamicStoreCopyComputerName(nil, nil) as String?,
@@ -151,6 +165,7 @@ final class DeckNetworkManager: ObservableObject {
     private var remoteRuns = Set<UUID>()
     private var secondSide = Set<UUID>()
     private var levels: [String: KeyState] = [:]
+    private var mixing: [UUID: (fader: String?, remote: Bool, task: Task<Void, Never>)] = [:]
     private let monitor = DeckMonitor()
     private var readings: [String: String] = [:]
     private let sounds = Soundboard()
@@ -393,6 +408,7 @@ final class DeckNetworkManager: ObservableObject {
     func stop() {
         restartWorkItem?.cancel()
         running.values.forEach { $0.cancel() }
+        mixing.values.forEach { $0.task.cancel() }
         listener?.cancel()
         listener = nil
         for peer in Array(peers.values) { close(peer) }
@@ -442,6 +458,7 @@ final class DeckNetworkManager: ObservableObject {
         guard peers.removeValue(forKey: peer.id) != nil else { return }
         if activePeer === peer {
             for id in remoteRuns { running[id]?.cancel() }
+            for request in mixing.values where request.remote { request.task.cancel() }
             unlockTask?.cancel()
             activePeer = nil
             refreshMonitors()
@@ -781,17 +798,33 @@ final class DeckNetworkManager: ObservableObject {
             return true
         }
         if case .tool(let tool) = type, tool.kind == .volume, tool.isValid {
-            Task {
+            // When Core Audio waits for consent, keep only the latest drag per channel.
+            if level != nil {
+                for (id, request) in mixing where request.fader == tool.target {
+                    request.task.cancel()
+                    mixing[id] = nil
+                }
+            }
+            let id = UUID()
+            let task = Task {
+                defer { mixing[id] = nil }
                 do {
+                    try Task.checkCancellation()
                     let state = try await AudioMixer.shared.change(tool.target, level: level)
+                    try Task.checkCancellation()
                     if levels[tool.target] != state {
                         objectWillChange.send()
                         levels[tool.target] = state
                         sendLivePage()
                     }
                     completed(nil)
-                } catch { completed(error.localizedDescription) }
+                } catch {
+                    if Task.isCancelled { finish?.finish() }
+                    else { completed(error.localizedDescription) }
+                }
             }
+            mixing[id] = (level == nil ? nil : tool.target, fromPhone, task)
+            finish?.onTermination = { if case .cancelled = $0 { task.cancel() } }
             return true
         }
         let error = actionEngine.execute(type, onFinish: completed)
@@ -919,7 +952,10 @@ final class DeckNetworkManager: ObservableObject {
     /// the lock state actually changes and right after a device connects,
     /// so a freshly-opened phone app is never showing a stale page.
     private func handleLockStateChange(_ isLocked: Bool) {
-        if isLocked { running.values.forEach { $0.cancel() } }
+        if isLocked {
+            running.values.forEach { $0.cancel() }
+            mixing.values.forEach { $0.task.cancel() }
+        }
         refreshMonitors(force: true)
         guard let peer = activePeer else { return }
         send(.lockStateChanged(isLocked: isLocked))
