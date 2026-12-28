@@ -286,7 +286,7 @@ final class PageStore: ObservableObject {
                 key.clearDisplayState()
                 if case .app(let id, _) = key.tileType, key.hasCustomIcon != true {
                     if appIcons[id] == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                        appIcons[id] = NSImage.deckIcon(at: url).pngData()
+                        appIcons[id] = NSImage.deckIcon(at: url).pngData(size: NSImage.deckArtworkSize)
                     }
                     key.iconData = appIcons[id] ?? key.iconData
                 }
@@ -302,13 +302,13 @@ final class PageStore: ObservableObject {
         switch type {
         case .app(let id, _):
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                return NSImage.deckIcon(at: url).pngData()
+                return NSImage.deckIcon(at: url).pngData(size: NSImage.deckArtworkSize)
             }
             background = .systemGray
         case .website(let url, _):
             if let cached = WebsiteIconLoader.cachedIconData(for: url) { return cached }
             background = .systemBlue
-        case .shortcut: background = .systemPurple
+        case .shortcut: background = .clear
         case .obsControl: background = .systemRed
         case .discordControl: background = .systemIndigo
         default: background = .clear
@@ -498,7 +498,7 @@ final class PageStore: ObservableObject {
     }
 
     func assignAppTile(bundleID: String, name: String, icon: NSImage, toSlot slot: Int) {
-        let iconData = icon.pngData(size: CGSize(width: 128, height: 128))
+        let iconData = icon.pngData(size: NSImage.deckArtworkSize)
         let tile = DeckTile(
             slotIndex: slot,
             tileType: .app(bundleIdentifier: bundleID, name: name),

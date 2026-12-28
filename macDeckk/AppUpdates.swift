@@ -41,6 +41,7 @@ final class AppUpdates {
     static let releaseNotes = """
     • Edit any page without moving the phone. Choose Show on Phone to switch pages.
     • Add the first visible key to put a draft in the phone’s page menu.
+    • Tap the dots on Android for pages and settings. Turn off Show key names for icons only.
     • Use Settings for live pages, trusted devices and updates.
     • Drag MacDeck into System Settings from MacDeck → Permissions. The tray closes when access is granted.
     • Open Edit → Tools to add an app mixer, soundboard, text snippet or live reading.

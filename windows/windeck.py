@@ -150,7 +150,7 @@ class WinDeckHttpServer(ThreadingHTTPServer):
         ctx = self.ctx
         store, net = ctx.page_store, ctx.network
         signature = (ctx.library_id, net.live_revision, store.revision, store.selected_page_id, store.grid_rows, store.save_error,
-                     net.status, net.connected_client_id, net.connected_device_name,
+                     net.status, net.connected_client_id, net.connected_device_name, net.visible_page,
                      net.available_phones, net.pairing, tuple(net.workflows), net.action_error,
                      [(d["clientID"], d["deviceName"]) for d in store.trusted_devices.devices],
                      ctx.obs.status, ctx.action_engine.keyboard_backlight.state.copy(),
@@ -193,6 +193,8 @@ class WinDeckHttpServer(ThreadingHTTPServer):
             ],
             "launchAtLogin": ctx.launch_at_login,
             "selectedPageId": ctx.page_store.selected_page_id,
+            "phonePageId": net.visible_page,
+            "hasPhoneKeys": bool(selected and selected.has_keys(store.grid_rows)),
             "status": ctx.network.status,
             "connectedClientID": ctx.network.connected_client_id,
             "connectedDeviceName": ctx.network.connected_device_name,
@@ -243,7 +245,6 @@ class WinDeckHttpServer(ThreadingHTTPServer):
                 ps.append_pages([plugin])
             except (ValueError, OSError):
                 return {"success": False, "error": "Could not save the new page."}
-            ctx.network.switch_to_page(plugin.id)
             return {"success": True, "state": self.get_state(library_version)}
 
         if path == "/api/home":
@@ -308,7 +309,6 @@ class WinDeckHttpServer(ThreadingHTTPServer):
                 return {"success": False, "error": "Invalid WinDeck profile. Check its pages, keys and links."}
             except OSError:
                 return {"success": False, "error": "Could not write the deck backup or the new pages."}
-            ctx.network.switch_to_page(ps.selected_page_id)
             return {"success": True, "state": self.get_state(library_version)}
 
         if path == "/api/check_updates":
@@ -321,8 +321,10 @@ class WinDeckHttpServer(ThreadingHTTPServer):
         if path == "/api/sync":
             if ctx.network.status != "connected":
                 return {"success": False, "error": "Connect a phone first."}
-            ctx.network.broadcast_page_update(force=True)
-            ctx.network.switch_to_page(ps.selected_page_id)
+            page = ps.active_page
+            if not page or not page.has_keys(ps.grid_rows):
+                return {"success": False, "error": "Add a key that fits your phone layout first."}
+            ctx.network.switch_to_page(page.id, force=True)
             return {"success": True}
 
         page_id, slot = body.get("pageId"), body.get("slotIndex")
@@ -359,26 +361,21 @@ class WinDeckHttpServer(ThreadingHTTPServer):
                 return {"success": False, "error": "Page unavailable"}
             ps.selected_page_id = page_id
             ps.save(settings_only=True)
-            ctx.network.switch_to_page(page_id)
 
         elif path == "/api/add_page":
             ps.add_page(name)
-            ctx.network.switch_to_page(ps.selected_page_id)
 
         elif path == "/api/create_folder":
             if page.tiles[slot]:
                 return {"success": False, "error": "Choose an empty key for the folder."}
             ps.add_page(name, parent=page, slot=slot)
-            ctx.network.switch_to_page(ps.selected_page_id)
 
         elif path == "/api/duplicate_page" and page:
             ps.add_page(page.name + " Copy", duplicate=page)
-            ctx.network.switch_to_page(ps.selected_page_id)
 
         elif path == "/api/delete_page":
             if not ps.delete_page(page_id):
                 return {"success": False, "error": "Keep at least one editable page."}
-            ctx.network.switch_to_page(ps.selected_page_id)
 
         elif path == "/api/rename_page" and page:
             ps.rename_page(page_id, name)
@@ -781,7 +778,6 @@ class WinDeckApp:
             if foreground and target is None:
                 target = next((p.id for p in self.page_store.pages if foreground in p.triggerApps), None)
             if target and target != previous_target and self.network.status == "connected":
-                self.page_store.selected_page_id = target
                 self.network.switch_to_page(target)
             had_call = has_call and self.network.status == "connected"
             previous_target = target if self.network.status == "connected" else None

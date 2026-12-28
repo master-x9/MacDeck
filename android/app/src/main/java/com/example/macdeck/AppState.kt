@@ -70,6 +70,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var allowPortrait: Boolean = prefs.getBoolean("allow_portrait", false)
         private set
+    var showKeyNames: Boolean = prefs.getBoolean("show_key_names", true)
+        private set
 
     /** hostId of the Mac the user last intentionally connected to. */
     private var preferredHostId: String = prefs.getString("preferred_host_id", "") ?: ""
@@ -412,12 +414,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestSync() { webSocketManager?.requestSync() }
 
-    fun updateSettings(input: String, rows: Int, portrait: Boolean) {
+    fun updateSettings(input: String, rows: Int, portrait: Boolean, names: Boolean) {
         val name = input.trim()
         if (name.isEmpty() || name.length > 64 || rows !in 2..4) return
-        if (allowPortrait != portrait) {
+        if (allowPortrait != portrait || showKeyNames != names) {
             allowPortrait = portrait
-            prefs.edit { putBoolean("allow_portrait", portrait) }
+            showKeyNames = names
+            prefs.edit {
+                putBoolean("allow_portrait", portrait)
+                putBoolean("show_key_names", names)
+            }
         }
         if (deviceName == name && gridRows == rows) return
         deviceName = name

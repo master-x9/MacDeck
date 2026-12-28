@@ -36,9 +36,11 @@ extension DeckPage {
             key.bindings = nil
             if key.isTrackpad { key.control = "trackpad" }
             switch key.tileType {
-            case .systemControl:
-                // Let phones use native glyphs without overriding imported artwork.
-                key.hasCustomIcon = key.hasCustomIcon ?? false
+            case .systemControl(let action):
+                if key.hasCustomIcon != true {
+                    key.hasCustomIcon = false
+                    key.iconData = action.phoneGlyph ?? key.iconData
+                }
             case .obsControl, .discordControl, .multiAction, .pageLink, .tool:
                 key.tileType = .shortcut(name: key.label)
             default: break

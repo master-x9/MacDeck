@@ -4,6 +4,8 @@ WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a 
 
 ## Run and pair
 
+The phone opens in landscape. Tap the dots to choose a page or open **Settings**. Turn off **Show key names** for icons only or use **Allow portrait** to enable rotation. Editing a page leaves the phone on its current page. A new page appears in the phone menu after its first visible key. The phone icon in the sidebar marks the page in use. Click **Show on Phone** to open the selected page.
+
 1. Run the WinDeck Setup EXE. Quit any portable copy before starting the installed app. You can also extract the complete portable ZIP and run WinDeck.exe.
 2. Connect the phone and PC to the same local network. If Windows Firewall asks, allow WinDeck on the private network.
 3. Open MacDeck on Android and choose the PC if prompted. If discovery stalls, open **Devices** on the PC and enter a displayed local address under **Connect by IP** on Android. Select your phone on the PC. Scan the QR code or enter the displayed code on Android.

@@ -232,6 +232,9 @@ class DeckPage:
 
     triggerApps: List[str] = field(default_factory=list)
 
+    def has_keys(self, rows: int) -> bool:
+        return any(self.tiles[:rows * 5])
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
@@ -284,6 +287,8 @@ class ServerMessage:
                     continue
                 face = tile.to_dict()
                 face.pop("customIcon", None)
+                if tile.tileType.type == "systemControl":
+                    face["hasCustomIcon"] = tile.customIcon
                 if bindings := face.pop("bindings", None):
                     face["gestureLabels"] = {kind: step["label"] for kind, step in bindings.items()}
                 if tile.tileType.type == "tool" and tile.tileType.action["kind"] == "trackpad":

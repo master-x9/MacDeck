@@ -145,7 +145,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (viewModel.allowPortrait) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+        if (viewModel.allowPortrait) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         showReleaseNotes { checkForAppUpdate() }
 
         enableEdgeToEdge()
@@ -166,16 +166,15 @@ class MainActivity : FragmentActivity() {
             MacDeckTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 var showSettings by rememberSaveable { mutableStateOf(false) }
-                val insets = WindowInsets.displayCutout.asPaddingValues()
-                val horizontalInset = maxOf(insets.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                    insets.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr))
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Chassis
                 ) {
-                    Box(Modifier.fillMaxSize().padding(horizontal = horizontalInset)
-                        .padding(top = insets.calculateTopPadding(), bottom = insets.calculateBottomPadding())) {
+                    val deck = uiState as? AppUiState.Paired
+                    val insets = if (deck != null && (deck.isLocked || deck.pages.isNotEmpty()))
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Vertical) else WindowInsets.displayCutout
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
                         when (val state = uiState) {
                             is AppUiState.Searching -> {
                                 InfoScreen("Looking for your computer", "Open MacDeck or WinDeck on the same Wi-Fi.")
@@ -257,6 +256,7 @@ class MainActivity : FragmentActivity() {
                                 when {
                                     state.isLocked -> FullScreenGrid(
                                         LockedPage.page, 2, images, enabled = !state.isDisconnected,
+                                        showNames = viewModel.showKeyNames,
                                         onTileClick = { index, _ ->
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             viewModel.triggerLockedSlot(index, ::authenticateThenUnlock)
@@ -268,6 +268,7 @@ class MainActivity : FragmentActivity() {
                                             " slots. Your page will appear here.", busy = false)
                                     else -> DeckPager(
                                         state, viewModel.gridRows, images,
+                                        showNames = viewModel.showKeyNames,
                                         onTileClick = { pageID, index, key ->
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             viewModel.triggerSlot(pageID, index, key)
@@ -330,6 +331,7 @@ class MainActivity : FragmentActivity() {
                                 currentName = viewModel.deviceName,
                                 currentGridRows = viewModel.gridRows,
                                 allowPortrait = viewModel.allowPortrait,
+                                showKeyNames = viewModel.showKeyNames,
                                 onDismiss = { showSettings = false },
                                 onCheckUpdates = {
                                     showSettings = false
@@ -339,10 +341,10 @@ class MainActivity : FragmentActivity() {
                                     showSettings = false
                                     viewModel.chooseAnotherComputer()
                                 },
-                                onSave = { newName, newRows, portrait ->
-                                    viewModel.updateSettings(newName, newRows, portrait)
+                                onSave = { newName, newRows, portrait, names ->
+                                    viewModel.updateSettings(newName, newRows, portrait, names)
                                     showSettings = false
-                                    requestedOrientation = if (viewModel.allowPortrait) ActivityInfo.SCREEN_ORIENTATION_USER
+                                    requestedOrientation = if (viewModel.allowPortrait) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                                         else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 },
                                 onReset = {
@@ -483,12 +485,23 @@ internal fun InfoScreen(title: String, subtitle: String, busy: Boolean = true) {
 }
 
 @Composable
+private fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
 fun SettingsDialog(
     currentName: String,
     currentGridRows: Int,
     allowPortrait: Boolean,
+    showKeyNames: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int, Boolean) -> Unit,
+    onSave: (String, Int, Boolean, Boolean) -> Unit,
     onReset: () -> Unit,
     onCheckUpdates: () -> Unit,
     onChooseComputer: () -> Unit
@@ -496,6 +509,7 @@ fun SettingsDialog(
     var name by rememberSaveable { mutableStateOf(currentName) }
     var gridRows by rememberSaveable { mutableIntStateOf(currentGridRows) }
     var portrait by rememberSaveable { mutableStateOf(allowPortrait) }
+    var names by rememberSaveable { mutableStateOf(showKeyNames) }
     var showConfirmReset by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
@@ -508,7 +522,7 @@ fun SettingsDialog(
                         fontWeight = FontWeight.Bold)
                     TextButton(onClick = onDismiss) { Text("Cancel", color = SecondaryText) }
                     Button(enabled = name.isNotBlank() && name.length <= 64,
-                        onClick = { onSave(name, gridRows, portrait) }) { Text("Save", fontWeight = FontWeight.Bold) }
+                        onClick = { onSave(name, gridRows, portrait, names) }) { Text("Save", fontWeight = FontWeight.Bold) }
                 }
                 BoxWithConstraints(Modifier.weight(1f, fill = false)) {
                     val wide = maxWidth >= 530.dp
@@ -548,13 +562,8 @@ fun SettingsDialog(
                     }
                     val actions: @Composable () -> Unit = {
                         Column {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .toggleable(portrait, role = Role.Switch) { portrait = it }.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text("Allow portrait", Modifier.weight(1f), color = Color.White,
-                                    fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                Switch(checked = portrait, onCheckedChange = null)
-                            }
+                            SettingsSwitch("Allow portrait", portrait) { portrait = it }
+                            SettingsSwitch("Show key names", names) { names = it }
                             SettingsAction("Choose a computer", Icons.Default.Computer, onClick = onChooseComputer)
                             SettingsAction("Check for updates", Icons.Default.SystemUpdate, onClick = onCheckUpdates)
                             SettingsAction("Source code · AGPL-3.0", Icons.Default.Code) {

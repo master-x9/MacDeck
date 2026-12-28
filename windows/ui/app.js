@@ -91,7 +91,7 @@ async function fetchState() {
   } catch (err) {
     if (requestRevision !== revision) return;
     etag = null;
-    applyState({...appState, status: "offline", connectedDeviceName: null,
+    applyState({...appState, status: "offline", connectedDeviceName: null, phonePageId: null,
       connectedClientID: null, availablePhones: [], pairing: null});
   } finally {
     polling = false;
@@ -151,7 +151,7 @@ function applyState(next) {
   }
   if (hasLoaded && next.actionError && next.actionError.id !== previous.actionError?.id) showToast(next.actionError.message);
   const layoutChanged = changed("layoutVersion", "selectedPageId", "gridRows", "status");
-  if (layoutChanged) renderPages();
+  if (layoutChanged || changed("phonePageId")) renderPages();
   if (layoutChanged || changed("keyStates")) renderGrid();
   if (changed("controlsLibrary", "installedApps", "websitesLibrary", "keyboardBacklight")) renderLibrary();
   hasLoaded = true;
@@ -178,7 +178,10 @@ function renderConnection() {
 
   const connected = appState.status === "connected";
   const waiting = appState.status === "waiting";
-  document.getElementById("btnSync").disabled = !connected;
+  const sync = document.getElementById("btnSync");
+  sync.disabled = !connected || !appState.hasPhoneKeys;
+  sync.title = !connected ? "Connect a phone in Devices." :
+    !appState.hasPhoneKeys ? "Add a key that fits your phone layout first." : "Open this page on your phone.";
   document.getElementById("keyboardStatus").textContent = appState.keyboardBacklight?.message || "Checking keyboard-light support…";
   document.getElementById("keyboardSupportedNote").hidden = !appState.keyboardBacklight?.supported;
   document.getElementById("bonjourStatus").textContent = connected ? "Connected to your phone" : waiting ? "Ready for connections" : statusText.textContent;
@@ -337,6 +340,11 @@ function renderPages() {
     const icon = page.readOnly ? uiIcon(page.name.includes("Discord") ? "chat" : page.name.includes("OBS") ? "record" : "apps") :
       `<span class="page-grid-icon" aria-hidden="true">${Array.from({length:capacity}, (_,i) => `<i class="${page.tiles[i] || !cells[i] ? "filled" : ""}"></i>`).join("")}</span>`;
     item.innerHTML = `${icon}<span class="page-item-copy"><span class="page-name">${escapeHtml(page.name)}</span><span class="page-item-badge">${page.readOnly ? "Live page" : `${count} of ${cells.filter(Boolean).length} keys`}</span></span>`;
+    if (page.id === appState.phonePageId) {
+      item.insertAdjacentHTML("beforeend", uiIcon("phone"));
+      item.setAttribute("aria-label", page.name + ", on phone");
+      item.title = "On phone";
+    }
     item.onclick = () => postApi("/api/select_page", {pageId:page.id});
     (page.readOnly ? dynamic : pagesList).append(item);
   });
@@ -1054,7 +1062,7 @@ function setupEventListeners() {
     if (apps !== null) postApi("/api/page_triggers", {pageId: page.id, apps});
   };
   document.getElementById("btnSync").onclick = async () => {
-    if (await postApi("/api/sync")) showToast("Deck sent to phone");
+    if (await postApi("/api/sync")) showToast("Page sent to phone");
   };
   const websiteDialog = document.getElementById("websiteDialog");
   document.getElementById("addCustomTile").onclick = () => selectedSlotIndex < 0

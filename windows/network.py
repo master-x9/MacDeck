@@ -116,6 +116,7 @@ class NetworkManager:
         self.sent_icons = {}
         self.sent_pages = {}
         self.visible_page = None
+        self.last_phone_page = None
         self.workflows = {}
         self.second_side = set()
         self.live_revision = 0
@@ -344,6 +345,8 @@ class NetworkManager:
                         if ((page_id is None and phone.reports_page)
                                 or (isinstance(page_id, str) and page_id in self.sent_pages)):
                             self.visible_page = page_id
+                            if page_id is not None and self.sent_pages[page_id]["pageNumber"] > 0:
+                                self.last_phone_page = (phone.client_id, page_id)
                             self.home_refresh.set()
                             if page_id is not None:
                                 await self._send_full_sync(websocket, force=False, live=True)
@@ -443,8 +446,10 @@ class NetworkManager:
         self._refresh_phones()
         await self._send(phone.socket, ServerMessage.pairing_approved())
         await self._send_full_sync(phone.socket)
-        if self.page_store.selected_page_id != self.page_store.pages[0].id:
-            await self._send(phone.socket, ServerMessage.switch_to_page(self.page_store.selected_page_id))
+        if self.last_phone_page:
+            client, page_id = self.last_phone_page
+            if client == phone.client_id and page_id in self.sent_pages:
+                await self._send(phone.socket, ServerMessage.switch_to_page(page_id))
 
     async def disconnect_device(self, client_id):
         if self.active_phone and client_id == self.connected_client_id:
@@ -659,10 +664,16 @@ class NetworkManager:
                 return False
             return await self._execute(target, phone, level=level)
         if target.type == "pageLink":
-            if not self.page_store.user_page(target.pageID):
+            destination = self.page_store.user_page(target.pageID)
+            if not destination:
                 return False
-            self.page_store.selected_page_id = target.pageID
-            self.switch_to_page(target.pageID)
+            if phone is None:
+                self.page_store.selected_page_id = target.pageID
+            elif destination.has_keys(phone.rows):
+                self.switch_to_page(target.pageID)
+            else:
+                await self._send(phone.socket, ServerMessage.error("This page has no keys in your phone layout."))
+                return False
             return True
         if target.type == "multiAction":
             if not supported(target):
@@ -766,8 +777,8 @@ class NetworkManager:
             return
         if live and self.active_phone.reports_page and self.visible_page is None:
             return
-        pages = self.page_store.all_pages
         rows = self.active_phone.rows
+        pages = [page for page in self.page_store.all_pages if page.has_keys(rows)]
         if self.visible_page and not any(p.id == self.visible_page for p in pages):
             self.visible_page = None
         single = self.visible_page if live and not force and [p.id for p in pages] == list(self.sent_pages) else None
@@ -787,14 +798,20 @@ class NetworkManager:
         if self.active_ws and self.loop and self.loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_full_sync(self.active_ws, force, live=live), self.loop)
 
-    def switch_to_page(self, page_id: str):
-        """Commands phone client to switch to a specific page."""
-        if self.active_ws and self.status == "connected":
-            try:
-                loop = self.loop
-                if loop and loop.is_running():
-                    asyncio.run_coroutine_threadsafe(
-                        self._send(self.active_ws, ServerMessage.switch_to_page(page_id)), loop
-                    )
-            except Exception as e:
-                logger.debug(f"Switch to page failed: {e}")
+    def switch_to_page(self, page_id: str, *, force=False):
+        socket = self.active_ws
+        if not socket or not self.loop or not self.loop.is_running():
+            return
+
+        async def show():
+            if force or page_id not in self.sent_pages:
+                await self._send_full_sync(socket, force=force)
+            if page_id in self.sent_pages:
+                await self._send(socket, ServerMessage.switch_to_page(page_id))
+
+        pending = show()
+        try:
+            asyncio.run_coroutine_threadsafe(pending, self.loop)
+        except RuntimeError as error:
+            pending.close()
+            logger.debug("Page switch unavailable: %s", error)

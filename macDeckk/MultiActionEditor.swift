@@ -170,7 +170,7 @@ struct MultiActionEditor: View {
         guard store.selectedPageID == pageID, store.activePage?.tiles[slot]?.id == original?.id else { return }
         var key = DeckTile(slotIndex: slot, tileType: action,
                            customLabel: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                           keyColor: original?.keyColor ?? "violet")
+                           keyColor: original?.keyColor)
         key.retainOptions(from: original)
         store.assignTile(key, toSlot: slot)
         onSave()

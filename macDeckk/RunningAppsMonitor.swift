@@ -96,7 +96,7 @@ final class RunningAppsMonitor: ObservableObject {
                     continue
                 }
                 let icon = NSImage.deckIcon(at: info.bundleURL)
-                let iconData = icon.pngData(size: CGSize(width: 128, height: 128))
+                let iconData = icon.pngData(size: NSImage.deckArtworkSize)
                 tiles[info.index] = DeckTile(
                     slotIndex: info.index,
                     tileType: action,

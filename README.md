@@ -42,11 +42,11 @@ New decks start with nine controls and an empty space at key 9. Existing decks k
 2. Select an empty key, open **Key → Create Folder** and name it **Studio**. The new page has a **Back** key. For an existing page, use **Go to Page** on Mac or **Link to page** on Windows. Deleting a page removes its links.
 3. Choose **Key → Multi Action**. Add two to sixteen steps. For example, open a notes app, then add a 500 ms delay before opening a saved website key. Steps copied from existing keys keep their actions even if you edit the originals.
 4. Choose **Run** on the computer or tap the key on Android. A lit Multi Action is running. Press it again to cancel the remaining steps. Actions already started may finish. Live pages always run their keys.
-5. Android opens in landscape. In **Settings**, choose 10, 15 or 20 keys, turn on **Allow portrait** if you want the deck to rotate, then tap **Save**. A smaller grid keeps extra keys saved. Swipe, use the arrows or tap the page name to jump. Hold volume or brightness to repeat.
+5. Android opens in landscape. Swipe between pages or tap the dots to choose a page. Tap the dots and open **Settings** to choose 10, 15 or 20 keys, hide labels with **Show key names**, or turn on **Allow portrait**. Tap **Save**. Smaller grids keep extra keys saved. Hold volume or brightness to repeat.
 
-Your edits sync automatically. Selecting a page in the Mac editor leaves the phone on its current page. The phone icon in the sidebar marks the page in use. Empty pages stay hidden until you add a key that fits the phone’s current grid. The page then appears in the phone menu without interrupting you.
+Your edits sync automatically. Selecting a page in the desktop editor leaves the phone on its current page. The phone icon in the sidebar marks the page in use. Empty pages stay hidden until you add a key that fits the phone’s current grid. The page then appears in the phone menu without interrupting you.
 
-Choose **Show on Phone** on Mac or **Sync to Phone** on Windows to open the selected page. The phone’s refresh button requests a complete copy of the deck.
+Choose **Show on Phone** to open the selected page. Tap the dots and choose **Sync deck** to request a complete copy.
 
 **Before switching builds**, quit the previous desktop host. When an existing deck first gains a page link, Multi Action or tool, the host copies its last saved file to `pages-before-workflows.json` next to `pages.json`. Older hosts may fail to read newer workflows. Keep a separate copy of the latest deck before restoring an older one.
 
@@ -154,7 +154,7 @@ Compare against the hash on the release entry before opening anything.
 2. Open the Android app and pick your computer by name from discovery.
 3. Open **Devices** (the connection status at the top of the Mac sidebar), select your phone, and scan the QR code or type the displayed pairing code in the Android app.
 4. In the desktop editor, create a page — name it **Everyday**.
-5. Drag **Volume Up** from the tile library onto an empty slot, then choose **Show on Phone** on Mac or **Sync to Phone** on Windows.
+5. Drag **Volume Up** from the tile library onto an empty slot, then choose **Show on Phone**.
 6. Tap the tile on your phone. The volume moves. Add your most-used app to the next slot.
 
 Choose **Disconnect** to end the session. Select the phone from **Devices** when you want to reconnect. Use **Forget** to remove its saved pairing.

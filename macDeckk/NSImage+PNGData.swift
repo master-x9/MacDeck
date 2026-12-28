@@ -8,7 +8,20 @@
 
 import AppKit
 
+extension SystemControlAction {
+    private static var glyphs: [Self: Data] = [:]
+
+    var phoneGlyph: Data? {
+        if let data = Self.glyphs[self] { return data }
+        let data = NSImage.sfSymbolPNGData(named: keySymbol, pointSize: 144, weight: .medium,
+                                         size: CGSize(width: 224, height: 224))
+        Self.glyphs[self] = data
+        return data
+    }
+}
+
 extension NSImage {
+    nonisolated static let deckArtworkSize = CGSize(width: 256, height: 256)
 
     /// A tinted Dock can turn every app key gray. Prefer the app's original artwork.
     nonisolated static func deckIcon(at url: URL) -> NSImage {
@@ -60,18 +73,17 @@ extension NSImage {
         return rep.representation(using: .png, properties: [:])
     }
     
-    /// Generates a white-tinted PNG data payload from an SF Symbol name.
-    /// This is used to force the iOS app to render specific macOS symbols (like keyboard brightness or Mac lock icons)
-    /// instead of falling back to its own hardcoded generic symbols.
-    static func sfSymbolPNGData(named name: String, pointSize: CGFloat = 60, weight: NSFont.Weight = .light) -> Data? {
-        let size = CGSize(width: 128, height: 128)
+    /// The phone tints the mask using the same control colors as the editor.
+    static func sfSymbolPNGData(named name: String, pointSize: CGFloat = 60, weight: NSFont.Weight = .light,
+                                size: CGSize = CGSize(width: 128, height: 128)) -> Data? {
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
             return nil
         }
         
         let finalImage = NSImage(size: size, flipped: false) { bounds in
-            let imageSize = image.size
+            let scale = min(1, size.width * 0.9 / image.size.width, size.height * 0.9 / image.size.height)
+            let imageSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             let targetRect = NSRect(
                 x: (size.width - imageSize.width) / 2.0,
                 y: (size.height - imageSize.height) / 2.0,
@@ -79,15 +91,10 @@ extension NSImage {
                 height: imageSize.height
             )
 
-            // Setting `isTemplate` alone does nothing during a manual draw —
-            // template tinting only applies when AppKit itself renders the
-            // image (e.g. inside a button). To force solid white here: fill
-            // white, then composite the symbol with `.destinationIn`, which
-            // keeps only the pixels where the symbol has alpha, filled with
-            // that white — i.e. an actual white silhouette of the symbol.
-            NSColor.white.set()
-            targetRect.fill()
-            image.draw(in: targetRect, from: .zero, operation: .destinationIn, fraction: 1.0)
+            // Tint the drawn pixels, so fractional image bounds never leave a hairline box.
+            image.draw(in: targetRect)
+            NSColor.white.setFill()
+            bounds.fill(using: .sourceIn)
             return true
         }
         

@@ -39,6 +39,31 @@ class DeckTests(unittest.TestCase):
         result = self.server.handle_api("/api/" + path, kwargs)
         self.assertTrue(result["success"], result.get("error"))
 
+    def test_editing_never_navigates_the_phone(self):
+        net = self.app.network
+        net.set_status("connected", "Android")
+        net.visible_page = self.main.id
+        with patch.object(net, "switch_to_page") as show:
+            self.call("add_page", name="Draft")
+            draft = self.store.active_page
+            self.assertFalse(self.server.get_state()["hasPhoneKeys"])
+            self.assertFalse(self.server.handle_api("/api/sync", {})["success"])
+            self.call("select_page", pageId=self.main.id)
+            self.call("duplicate_page", pageId=self.main.id)
+            copy = self.store.active_page
+            self.call("delete_page", pageId=draft.id)
+            self.assertEqual(self.server.get_state()["phonePageId"], self.main.id)
+            show.assert_not_called()
+            self.call("sync")
+            show.assert_called_once_with(copy.id, force=True)
+
+    def test_native_controls_preserve_custom_artwork(self):
+        self.main.tiles[0].customIcon = True
+        keys = json.loads(ServerMessage.page_sync([self.main]))["page"][0]["tiles"]
+        self.assertTrue(keys[0]["hasCustomIcon"])
+        self.assertEqual(keys[0]["iconData"], self.main.tiles[0].iconData)
+        self.assertFalse(keys[1]["hasCustomIcon"])
+
     def test_folder_links_names_and_copies_survive_reload(self):
         before = Path(self.store.pages_file).read_bytes()
         self.call("create_folder", pageId=self.main.id, slotIndex=8, name="Audio")
@@ -264,6 +289,47 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.engine.execute.assert_called_once()
             self.assertFalse(self.net.is_active(key))
 
+    async def test_encrypted_drafts_and_reconnect(self):
+        self.net.loop = asyncio.get_running_loop()
+        self.store.show_running_apps_page = False
+        async with asyncio.timeout(8), serve(self.net._handle_client, "127.0.0.1", 0) as host:
+            address = f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}"
+            async with connect(address) as socket:
+                client = PhoneClient(socket)
+                await client.join(reports_page=True)
+                await self.net.select_phone(self.net.available_phones[0]["id"])
+                code = self.net.pairing["code"]
+                await client.authenticate(code)
+                self.assertEqual((await client.recv())["type"], "pairingApproved")
+                self.assertEqual([p["id"] for p in (await client.recv())["page"]], [self.page.id])
+                await client.send(command="PAGE_VISIBLE", pageID=self.page.id)
+                await client.send(command="PING")
+                self.assertEqual(await client.recv(), dict(type="pong"))
+                draft = self.store.add_page("Draft")
+                self.store.set_tile(draft.id, 19, DeckTile(19, TileType("systemControl", action="mute")))
+                await client.send(command="PING")
+                self.assertEqual(await client.recv(), dict(type="pong"))
+                self.store.set_tile(draft.id, 1, DeckTile(1, TileType("systemControl", action="mute")))
+                ids = [p["id"] for p in (await client.recv())["page"]]
+                self.assertEqual(ids, [self.page.id, draft.id])
+                self.assertEqual(self.net.visible_page, self.page.id)
+                self.net.switch_to_page(draft.id, force=True)
+                self.assertEqual((await client.recv())["type"], "pageSync")
+                self.assertEqual(await client.recv(), dict(type="switchToPage", pageID=draft.id))
+                await client.send(command="PAGE_VISIBLE", pageID=draft.id)
+                await client.send(command="PING")
+                self.assertEqual(await client.recv(), dict(type="pong"))
+            self.store.selected_page_id = self.page.id
+            async with connect(address) as socket:
+                again = PhoneClient(socket, client.client_id)
+                await again.join(reports_page=True)
+                await again.authenticate(code)
+                self.assertEqual((await again.recv())["type"], "pairingApproved")
+                self.assertEqual((await again.recv())["type"], "pageSync")
+                self.assertEqual(await again.recv(), dict(type="switchToPage", pageID=draft.id))
+                self.store.clear_tile(draft.id, 1)
+                self.assertEqual([p["id"] for p in (await again.recv())["page"]], [self.page.id])
+
     async def test_encrypted_phone_page_links_stale_keys_sync_and_disconnect(self):
         self.net.loop = asyncio.get_running_loop()
         self.store.clear_tile(self.page.id, 7)
@@ -312,8 +378,11 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 await client.send(command="PAGE_VISIBLE", pageID=self.page.id)
                 await client.send(command="TRIGGER_SLOT", pageID=self.page.id, slotIndex=7, tileID=self.page.tiles[7].id)
                 self.assertEqual(await client.recv(), dict(type="switchToPage", pageID=child.id))
+                self.assertEqual(self.store.selected_page_id, self.page.id)
                 await client.send(command="TRIGGER_SLOT", pageID=child.id, slotIndex=0, tileID=child.tiles[0].id)
                 self.assertEqual(await client.recv(), dict(type="switchToPage", pageID=self.page.id))
+                await self.net.execute_slot(self.page, 7, self.page.tiles[7].id)
+                self.assertEqual(self.store.selected_page_id, child.id)
                 self.store.rename_page(child.id, "Audio")
                 self.assertTrue((await client.recv())["page"][-2]["tiles"][0]["reuseIcon"])
                 await client.send(command="REQUEST_SYNC")

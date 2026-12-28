@@ -45,7 +45,7 @@ extension SystemControlAction {
         case .quitFrontmostApp, .screenRecord, .emptyTrash:
             Color(red: 1, green: 0.52, blue: 0.52)
         case .dnd, .sleepMac:
-            Color(red: 0.78, green: 0.67, blue: 1)
+            Color(red: 0.76, green: 0.8, blue: 0.87)
         default:
             Color(red: 0.53, green: 0.75, blue: 1)
         }
@@ -411,44 +411,44 @@ private struct DeckKeyView: View {
         let tint = tile?.keyColor.flatMap { keyColors[$0] }
         let outline: Color = selected || targeted ? selectionRing : active ? .mint : .white.opacity(hovered ? 0.42 : 0.15)
         return ZStack {
-            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.098, green: 0.114, blue: 0.142))
+            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.098, green: 0.106, blue: 0.118))
             if let tint { shape.fill(tint.opacity(0.37)) }
-            shape.fill(LinearGradient(colors: [highlight.opacity(hovered ? 0.18 : 0.105), .clear, .black.opacity(0.22)], startPoint: .top, endPoint: .bottom))
+            if hovered { shape.fill(.white.opacity(0.06)) }
             if let tile {
-                VStack(spacing: size * 0.055) {
+                VStack(spacing: size * 0.035) {
                     if let level = dragLevel ?? tile.level, let style = tile.control {
                         LevelGauge(level: level, style: style, size: size, muted: active && dragLevel == nil)
                             .frame(height: size * 0.55)
                     } else if case .systemControl(let action) = tile.tileType, tile.hasCustomIcon != true {
                         VStack(spacing: 2) {
                             Image(systemName: action.keySymbol)
-                                .font(.system(size: size * (tile.detail == nil ? 0.35 : 0.26), weight: .medium))
+                                .font(.system(size: size * (tile.detail == nil ? 0.42 : 0.34), weight: .medium))
                             if let detail = tile.detail {
                                 Text(detail).font(.system(size: size * 0.12, weight: .semibold)).monospacedDigit()
                                     .lineLimit(1).minimumScaleFactor(0.7)
                             }
                         }
                         .foregroundStyle(tint == nil ? action.glyphColor : .white)
-                        .frame(height: size * 0.55)
+                        .frame(height: size * 0.67)
                     } else if tile.progress == nil, let detail = tile.detail {
                         Text(detail).font(.system(size: size * 0.20, weight: .semibold, design: .rounded))
                             .monospacedDigit().minimumScaleFactor(0.54).lineLimit(2)
                             .frame(width: size * 0.88, height: size * 0.55)
                     } else if let data = tile.iconData, let image = TileImageCache.image(for: data) {
                         Image(nsImage: image).resizable().scaledToFit()
-                            .frame(width: size * 0.58, height: size * 0.55)
+                            .frame(width: size * 0.72, height: size * 0.67)
                             .clipShape(RoundedRectangle(cornerRadius: size * 0.08))
                     } else {
                         Image(systemName: tile.tileType.systemImageName)
-                            .font(.system(size: size * 0.33, weight: .medium))
-                            .frame(height: size * 0.55)
+                            .font(.system(size: size * 0.42, weight: .medium))
+                            .frame(height: size * 0.67)
                     }
                     if let progress = tile.progress {
                         ProgressView(value: Double(progress), total: 100)
                             .tint(.mint).frame(width: size * 0.8, height: 2)
                     }
                     Text(tile.progress != nil ? tile.detail ?? tile.label : tile.label)
-                        .font(.system(size: min(17, max(10, size * 0.135)), weight: .semibold))
+                        .font(.system(size: min(14, max(10, size * 0.11)), weight: .medium))
                         .lineLimit(1).minimumScaleFactor(0.82)
                         .frame(width: width * 0.88)
                 }.foregroundStyle(.white)
@@ -468,11 +468,6 @@ private struct DeckKeyView: View {
         .contentShape(shape)
     }
 
-    private var highlight: Color {
-        if active { return .mint }
-        if tile?.keyColor == nil, case .systemControl(let action) = tile?.tileType { return action.glyphColor }
-        return tile == nil && !hovered ? .clear : .white
-    }
 }
 
 private struct LevelGauge: View {

@@ -106,8 +106,8 @@ internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
     AlertDialog.Builder(this)
         .setTitle("What’s new in MacDeck ${info.versionName}")
         .setMessage(
-            "Your phone stays on its page while you edit on Mac. New pages appear when you add the first visible key.\n\n" +
-                "Swipe or tap the page name to switch. In Settings, choose 10, 15 or 20 keys or turn on portrait."
+            "Your phone stays on its page while you edit on your computer. New pages appear when you add the first visible key.\n\n" +
+                "Swipe between pages. Tap the dots for pages, sync and Settings. Turn off Show key names for icons only. Landscape is the default."
         )
         .setPositiveButton("Done") { _, _ ->
             prefs.edit { putString("notesSeen", info.versionName) }

@@ -71,7 +71,7 @@ def tap(label, rotation=None):
                 break
             return
         time.sleep(0.3)
-    raise AssertionError(f"Missing accessible control {label}. Screen {describe(ui)}")
+    raise AssertionError(f"Could not tap {label} at rotation {rotation}. Screen {describe(ui)}")
 
 
 def enter(text):
@@ -104,6 +104,8 @@ async def exercise_release(host, main, folder):
         else:
             await command("settings", "put", "system", "accelerometer_rotation", "0")
             await command("settings", "put", "system", "user_rotation", str(rotation))
+        # Wait for the display transition before UI automation can freeze the old rotation.
+        await asyncio.sleep(0.8)
 
     async def submit(label):
         # On short landscape displays the keyboard can cover the dialog buttons.
@@ -121,6 +123,8 @@ async def exercise_release(host, main, folder):
     await asyncio.to_thread(tap, "Settings", "landscape")
     await asyncio.to_thread(tap, "Allow portrait")
     await asyncio.to_thread(tap, "Save")
+    # A UIAutomator session can restore the forced landscape orientation as the user lock.
+    await rotate(start)
     await asyncio.to_thread(tap, "Connect by IP", start)
     await asyncio.to_thread(enter, "10.0.2.2")
     await submit("Connect")
@@ -164,6 +168,8 @@ async def run(directory):
                     await exercise_release(host, main, folder)
                 except Exception:
                     print("Visible screen", describe(screen()))
+                    print("Rotation state", [line.strip() for line in shell("dumpsys", "window", "displays").splitlines()
+                                              if line.strip().startswith(("mCurrentAppOrientation=", "mUserRotationMode=", "mCurrentRotation="))])
                     print("Host status", host.status, "folder selected", store.selected_page_id == folder.id,
                           "folder visible", host.visible_page == folder.id)
                     raise

@@ -27,12 +27,24 @@ class DeckPagerTest {
     private val levels = mutableListOf<Int>()
     private val inputs = mutableListOf<KeyInput>()
 
-    private fun render() {
+    private fun currentPage(name: String) {
+        val pages = state.value.pages
+        val index = pages.indexOfFirst { it.name == name }
+        compose.onNodeWithContentDescription("Choose page")
+            .assert(hasStateDescription(name + ", page " + (index + 1) + " of " + pages.size))
+    }
+
+    private fun choose(name: String) {
+        compose.onNodeWithContentDescription("Choose page").performClick()
+        compose.onNodeWithText(name).performClick()
+    }
+
+    private fun render(showNames: Boolean = true) {
         compose.setContent {
             DeckPager(state.value, rows.value, rememberDeckImages(),
                 { _, _, tile -> presses.add(tile.id) },
                 { state.value = state.value.copy(targetPageID = null) }, {}, {}, { _, _, _, value -> levels.add(value) },
-                onVisible = { seen.add(it) }, onInput = { _, _, _, value -> inputs.add(value) })
+                showNames = showNames, onVisible = { seen.add(it) }, onInput = { _, _, _, value -> inputs.add(value) })
         }
     }
 
@@ -41,15 +53,15 @@ class DeckPagerTest {
         val ready = draft.copy(tiles = listOf(DeckTile("new", 0, ShortcutTile("New key"))))
         render()
         compose.runOnIdle { state.value = state.value.withPages(listOf(draft, page), 2) }
-        compose.onNodeWithContentDescription("Previous page").assertIsNotEnabled()
+        currentPage("Main")
+        compose.onNodeWithContentDescription("Previous page").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.withPages(listOf(ready, page), 2) }
-        compose.onNodeWithText("Main").assertIsDisplayed()
+        currentPage("Main")
         compose.runOnIdle { assertEquals(setOf("main"), seen.toSet()) }
-        compose.onNodeWithContentDescription("Choose page").performClick()
-        compose.onNodeWithText("Draft").performClick()
+        choose("Draft")
         compose.onNodeWithText("New key").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.withPages(listOf(draft, page), 2) }
-        compose.onNodeWithText("Main").assertIsDisplayed()
+        currentPage("Main")
     }
 
     @Test fun addressDialogOnlyConnectsToALocalComputer() {
@@ -74,12 +86,24 @@ class DeckPagerTest {
     @Test fun labelsAndSettingsStayAccessibleAndDisconnectDisablesKeys() {
         render()
         compose.onNodeWithText("Level").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Choose page").performClick()
+        compose.onNodeWithContentDescription("Sync deck").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(listOf("volume"), presses)
             state.value = state.value.copy(isDisconnected = true)
         }
         compose.onNodeWithText("Level").assertIsNotEnabled()
+    }
+
+    @Test fun iconOnlyKeysKeepAccessibleNamesAndActions() {
+        render(showNames = false)
+        compose.onNodeWithText("Level").assertDoesNotExist()
+        compose.onNodeWithText("Play").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Play").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("play"), presses) }
+        currentPage("Main")
     }
 
     @Test fun mixerDragSendsTheFinalLevelWithoutTriggeringMute() {
@@ -120,9 +144,9 @@ class DeckPagerTest {
             assertEquals(listOf("left", "up", "double", "hold"), inputs.map { it.kind })
             assertTrue(presses.isEmpty())
         }
-        compose.onNodeWithText("Main").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Next page").performClick()
-        compose.onNodeWithText("Later").assertIsDisplayed()
+        currentPage("Main")
+        choose("Later")
+        currentPage("Later")
     }
 
     @Test fun trackpadConsumesTouchesAndClosesWhenKeyIsRemoved() {
@@ -167,16 +191,20 @@ class DeckPagerTest {
     @Test fun layoutSettingsOnlyApplyOnSave() {
         var saved: Pair<String, Int>? = null
         var allowPortrait = false
-        compose.setContent { SettingsDialog("My phone", 2, false, {}, { name, count, portrait ->
+        var showNames = true
+        compose.setContent { SettingsDialog("My phone", 2, false, true, {}, { name, count, portrait, names ->
             saved = name to count
             allowPortrait = portrait
+            showNames = names
         }, {}, {}, {}) }
         compose.onNodeWithText("Allow portrait").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithText("Allow portrait").assertIsOn()
+        compose.onNodeWithText("Show key names").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("Show key names").assertIsOff()
         compose.onNodeWithText("20").performScrollTo().performClick()
-        compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait) }
+        compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait); assertTrue(showNames) }
         compose.onNodeWithText("Save").performClick()
-        compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait) }
+        compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait); assertFalse(showNames) }
     }
 
     @Test fun aHostSwitchCanReachANewPageAfterInitialComposition() {
@@ -192,7 +220,7 @@ class DeckPagerTest {
             assertEquals(listOf("link"), presses)
             assertEquals(second.id, seen.last())
         }
-        compose.onNodeWithContentDescription("Previous page").performClick()
+        choose("Main")
         compose.onNodeWithText("Play").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(page.id, seen.last())
@@ -210,9 +238,9 @@ class DeckPagerTest {
                 { state.value = state.value.copy(targetPageID = null) }, {}, {}, onVisible = { seen.add(it) })
         }
         compose.runOnIdle { state.value = state.value.copy(targetPageID = folder.id) }
-        compose.onNodeWithText("Studio").assertIsDisplayed()
+        currentPage("Studio")
         restore.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("Studio").assertIsDisplayed()
+        currentPage("Studio")
         compose.runOnIdle { assertEquals(folder.id, seen.last()) }
     }
 
@@ -235,15 +263,15 @@ class DeckPagerTest {
         val second = DeckPage("two", "Music", 2, emptyList())
         state.value = AppUiState.Paired(listOf(live, page, second))
         render()
-        compose.onNodeWithText("Main").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Next page").performClick()
-        compose.onNodeWithText("Music").assertIsDisplayed()
+        currentPage("Main")
+        choose("Music")
+        currentPage("Music")
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(page, second)) }
-        compose.onNodeWithText("Music").assertIsDisplayed()
+        currentPage("Music")
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(live, page, second), targetPageID = live.id) }
-        compose.onNodeWithText("Running").assertIsDisplayed()
+        currentPage("Running")
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(page, second)) }
-        compose.onNodeWithText("Music").assertIsDisplayed()
+        currentPage("Music")
     }
 
     @Test fun changingAnActionWhileHeldStopsTheGesture() {
@@ -288,7 +316,7 @@ class DeckPagerTest {
         compose.onRoot().performTouchInput {
             swipe(Offset(width * 0.8f, height * 0.4f), Offset(width * 0.1f, height * 0.4f), 250)
         }
-        compose.onNodeWithText("Music").assertIsDisplayed()
+        currentPage("Music")
         compose.runOnIdle { assertEquals(listOf("k9", "k14", "k19"), presses) }
     }
 }

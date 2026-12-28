@@ -3,6 +3,9 @@ package com.example.macdeck
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -13,8 +16,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.ImageLoader
 import kotlinx.coroutines.launch
 
@@ -41,7 +43,8 @@ internal fun DeckPager(
     onSettings: () -> Unit,
     onLevel: (String, Int, DeckTile, Int) -> Unit = { _, _, _, _ -> },
     onVisible: (String) -> Unit = {},
-    onInput: (String, Int, DeckTile, KeyInput) -> Unit = { _, _, _, _ -> }
+    onInput: (String, Int, DeckTile, KeyInput) -> Unit = { _, _, _, _ -> },
+    showNames: Boolean = true
 ) {
     val pages = state.pages
     val ids = pages.map { it.id }
@@ -93,7 +96,7 @@ internal fun DeckPager(
             key = { pages[it].id }, userScrollEnabled = !state.isDisconnected
         ) { index ->
             val page = pages[index]
-            FullScreenGrid(page, rows, images, enabled = !state.isDisconnected && !pager.isScrollInProgress,
+            FullScreenGrid(page, rows, images, showNames = showNames, enabled = !state.isDisconnected && !pager.isScrollInProgress,
                 onLevel = { slot, tile, value -> onLevel(page.id, slot, tile, value) },
                 onInput = { slot, tile, input -> onInput(page.id, slot, tile, input) },
                 onTileClick = { slot, tile ->
@@ -101,70 +104,64 @@ internal fun DeckPager(
                     else onTileClick(page.id, slot, tile)
                 })
         }
-        val colors = IconButtonDefaults.iconButtonColors(
-            contentColor = SecondaryText, disabledContentColor = Color(0xFF495263)
-        )
-        Row(
-            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onSync, colors = colors, enabled = !state.isDisconnected) {
-                Icon(Icons.Default.Refresh, "Sync deck", modifier = Modifier.size(22.dp))
-            }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(colors = colors, onClick = { goTo(current - 1) },
-                    enabled = !state.isDisconnected && current > 0) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous page", Modifier.size(28.dp))
+        val count = minOf(9, pages.size)
+        val first = (current - count / 2).coerceIn(0, pages.size - count)
+        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(min = 148.dp).height(22.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button) { menuOpen = true }
+            .semantics {
+                contentDescription = "Choose page"
+                stateDescription = currentPage.name + ", page " + (current + 1) + " of " + pages.size
+            },
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            repeat(count) { i ->
+                val index = first + i
+                val edge = i == 0 && first > 0 || i == count - 1 && index < pages.lastIndex
+                val diameter = when {
+                    index == current -> 5.dp
+                    edge -> 3.dp
+                    else -> 4.dp
                 }
-                Box(Modifier.weight(1f, fill = false)) {
-                    Column(Modifier.widthIn(min = 112.dp).heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp)).clickable(enabled = !state.isDisconnected,
-                            role = Role.Button, onClickLabel = "Choose page") { menuOpen = true }
-                        .semantics { stateDescription = "Page " + (current + 1) + " of " + pages.size }
-                        .padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(currentPage.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
-                                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false))
-                            Icon(Icons.Default.ExpandMore, "Choose page", Modifier.size(18.dp), tint = SecondaryText)
-                        }
-                        if (pages.size in 2..9) {
-                            Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                repeat(pages.size) { i ->
-                                    Box(Modifier.size(if (i == current) 16.dp else 5.dp, 5.dp)
-                                        .background(if (i == current) Ice else Color(0xFF465060), RoundedCornerShape(50)))
-                                }
-                            }
-                        } else if (pages.size > 9) {
-                            Text((current + 1).toString() + " of " + pages.size, color = SecondaryText,
-                                fontSize = 11.sp, lineHeight = 12.sp)
-                        }
+                Box(Modifier.size(diameter).background(
+                    if (index == current) Color.White else Color(0xFF60646B), RoundedCornerShape(50)))
+            }
+        }
+    }
+
+    if (menuOpen) Dialog(onDismissRequest = { menuOpen = false }) {
+        Surface(modifier = Modifier.padding(vertical = 10.dp), color = Panel, shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(vertical = 8.dp)) {
+                Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pages", Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { menuOpen = false; onSync() }, enabled = !state.isDisconnected) {
+                        Icon(Icons.Default.Refresh, "Sync deck")
                     }
-                    DropdownMenu(expanded = menuOpen && !state.isDisconnected, onDismissRequest = { menuOpen = false },
-                        shape = RoundedCornerShape(18.dp), containerColor = Panel, modifier = Modifier.widthIn(min = 200.dp)) {
-                        pages.forEachIndexed { i, page ->
-                            DropdownMenuItem(
-                                leadingIcon = { if (page.pageNumber > 0)
-                                    Text(page.pageNumber.toString().padStart(2, '0'), color = SecondaryText, fontSize = 12.sp)
-                                    else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice) },
-                                text = { Text(page.name, color = if (i == current) Ice else Color.White,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.semantics { selected = i == current },
-                                trailingIcon = { if (i == current) Icon(Icons.Default.Check, null, tint = Ice) },
-                                onClick = { menuOpen = false; goTo(i) }
-                            )
-                        }
+                    IconButton(onClick = { menuOpen = false; onSettings() }) {
+                        Icon(Icons.Default.Settings, "Settings")
                     }
                 }
-                IconButton(colors = colors, onClick = { goTo(current + 1) },
-                    enabled = !state.isDisconnected && current < pages.lastIndex) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next page", Modifier.size(28.dp))
+                LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
+                    state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 3).coerceAtLeast(0))) {
+                    itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
+                        val selectedPage = index == current
+                        val ink = if (selectedPage) Ice else Color.White
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                if (page.pageNumber > 0) Text(page.pageNumber.toString().padStart(2, '0'),
+                                    color = SecondaryText, fontSize = 12.sp)
+                                else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice)
+                            },
+                            text = { Text(page.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(if (selectedPage) Ice.copy(alpha = 0.1f) else Color.Transparent)
+                                .semantics { selected = selectedPage },
+                            enabled = !state.isDisconnected,
+                            trailingIcon = { if (selectedPage) Icon(Icons.Default.Check, null, tint = Ice) },
+                            onClick = { menuOpen = false; goTo(index) }
+                        )
+                    }
                 }
-            }
-            IconButton(onClick = onSettings, colors = colors) {
-                Icon(Icons.Default.Settings, "Settings", modifier = Modifier.size(22.dp))
             }
         }
     }

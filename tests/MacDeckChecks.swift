@@ -166,11 +166,14 @@ struct MacDeckChecks {
         precondition(!draft.hasKeys(rows: 3) && draft.hasKeys(rows: 4))
         for control in SystemControlAction.allCases {
             precondition(NSImage(systemSymbolName: control.keySymbol, accessibilityDescription: nil) != nil, control.keySymbol)
+            let glyph = NSBitmapImageRep(data: control.phoneGlyph!)!
+            precondition(glyph.pixelsWide == 224 && glyph.pixelsHigh == 224 && glyph.hasAlpha)
         }
         draft.tiles[0] = DeckTile(slotIndex: 0, tileType: .systemControl(action: .mute), hasCustomIcon: true,
                                   iconData: Data([3, 2, 1]))
         let custom = draft.phonePage(rows: 4, active: { _ in false })
         precondition(custom.tiles[15]?.hasCustomIcon == false)
+        precondition(custom.tiles[15]?.iconData == SystemControlAction.mute.phoneGlyph)
         precondition(custom.tiles[0]?.hasCustomIcon == true && custom.tiles[0]?.iconData == Data([3, 2, 1]))
         precondition(phone.tiles.count == 10 && phone.tiles[2]?.isActive == true)
         precondition(phone.tiles[2]?.tileType == .shortcut(name: "Cue") && page.tiles[19] != nil)
@@ -475,7 +478,7 @@ struct MacDeckChecks {
         let icon = Data((0..<16384).map { UInt8(truncatingIfNeeded: $0) })
         var page = DeckPage(name: "Artwork", pageNumber: 1)
         for slot in page.tiles.indices {
-            page.tiles[slot] = DeckTile(slotIndex: slot, tileType: .systemControl(action: .mute), iconData: icon)
+            page.tiles[slot] = DeckTile(slotIndex: slot, tileType: .systemControl(action: .mute), hasCustomIcon: true, iconData: icon)
         }
         let before = page.phonePage(rows: 4, active: { _ in false })
         page.tiles[2]?.customLabel = "Muted"

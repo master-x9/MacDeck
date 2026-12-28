@@ -524,7 +524,7 @@ struct ShortcutsLibraryGrid: View {
                         LazyVGrid(columns: libraryColumns, spacing: 8) {
                             ForEach(shortcuts, id: \.self) { name in
                                 LibraryAction(
-                                    title: name, icon: Image(systemName: "bolt.fill"), tint: .purple,
+                                    title: name, icon: Image(systemName: "bolt.fill"), tint: .secondary,
                                     slotIndex: selectedSlot,
                                     onSelect: {
                                         if let slot = selectedSlot {
