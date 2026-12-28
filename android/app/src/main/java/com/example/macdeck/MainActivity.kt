@@ -254,10 +254,11 @@ class MainActivity : FragmentActivity() {
                                 val view = LocalView.current
                                 val images = rememberDeckImages()
                                 when {
-                                    state.isLocked -> FullScreenGrid(
-                                        LockedPage.page, 2, images, enabled = !state.isDisconnected,
+                                    state.isLocked -> DeckPager(
+                                        state.copy(pages = listOf(LockedPage.page)), viewModel.gridRows, images,
+                                        onPageShown = {}, onSync = {}, onSettings = {},
                                         showNames = viewModel.showKeyNames,
-                                        onTileClick = { index, _ ->
+                                        onTileClick = { _, index, _ ->
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             viewModel.triggerLockedSlot(index, ::authenticateThenUnlock)
                                         }
@@ -532,31 +533,41 @@ fun SettingsDialog(
                                 singleLine = true, label = { Text("Device name") },
                                 shape = RoundedCornerShape(12.dp),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
-                            Text("Keys per page", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Key layout", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (rows in 2..4) {
                                     val selected = rows == gridRows
-                                    val ink = if (selected) Ice else SecondaryText
+                                    val columns = deckColumns(rows)
+                                    val ink = if (selected) Color.White else SecondaryText
                                     val shape = RoundedCornerShape(12.dp)
-                                    Row(Modifier.weight(1f).height(52.dp).clip(shape)
-                                        .background(if (selected) Ice.copy(alpha = 0.12f) else Chassis)
-                                        .border(1.dp, if (selected) Ice else Color.Transparent, shape)
+                                    Column(Modifier.weight(1f).height(66.dp).clip(shape)
+                                        .background(if (selected) Color.White.copy(alpha = 0.1f) else Chassis)
+                                        .border(1.dp, if (selected) Color.White else Color.Transparent, shape)
                                         .selectable(selected, role = Role.RadioButton) { gridRows = rows },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) {
-                                        Canvas(Modifier.size(28.dp, (rows * 6 - 2).dp)) {
-                                            val step = 6.dp.toPx()
-                                            val block = 4.dp.toPx()
-                                            repeat(rows * 5) { i ->
-                                                drawRoundRect(ink, Offset(i % 5 * step, i / 5 * step),
-                                                    Size(block, block), CornerRadius(1.dp.toPx()))
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Canvas(Modifier.size((columns * 6 - 2).dp, (rows * 6 - 2).dp)) {
+                                                val step = 6.dp.toPx()
+                                                val block = 4.dp.toPx()
+                                                repeat(rows * columns) { i ->
+                                                    drawRoundRect(ink, Offset(i % columns * step, i / columns * step),
+                                                        Size(block, block), CornerRadius(1.dp.toPx()))
+                                                }
                                             }
+                                            Text((rows * columns).toString(), color = ink, fontWeight = FontWeight.Bold)
                                         }
-                                        Text((rows * 5).toString(), color = ink, fontWeight = FontWeight.Bold)
+                                        Text(when (rows) { 2 -> "Neo"; 3 -> "Classic"; else -> "5 × 4" },
+                                            color = ink, fontSize = 12.sp, maxLines = 1)
                                     }
                                 }
                             }
-                            Text("A smaller layout keeps hidden keys saved.", color = SecondaryText,
+                            Text(when (gridRows) {
+                                2 -> "4 × 2 · Use the arrows for pages. Tap the page name for settings."
+                                3 -> "5 × 3 · Swipe between pages. Tap the dots for settings."
+                                else -> "5 × 4 · Swipe between pages. Tap the dots for settings."
+                            }, color = SecondaryText,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }

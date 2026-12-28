@@ -89,12 +89,29 @@ data class DeckPage(
 
 internal data class KeyCell(val index: Int, val width: Int, val height: Int, val position: Int = index)
 
+internal fun deckColumns(rows: Int) = if (rows == 2) 4 else 5
+
+// Keep the original page and slot for all host messages, including the two legacy slots.
+internal data class DeckScreen(val page: DeckPage, val offset: Int = 0, val name: String = page.name) {
+    val id = "$offset:" + page.id
+    val grid = if (offset == 0) page else page.copy(tiles = page.tiles.drop(offset).take(2))
+}
+
+internal fun List<DeckPage>.screens(rows: Int): List<DeckScreen> = buildList {
+    for (page in this@screens) {
+        val more = rows == 2 && (page.tiles.getOrNull(8) != null || page.tiles.getOrNull(9) != null)
+        val first = !more || (0..7).any { page.tiles.getOrNull(it) != null }
+        if (first) add(DeckScreen(page))
+        if (more) add(DeckScreen(page, 8, if (first) page.name + " · 2" else page.name))
+    }
+}
+
 internal fun DeckPage.cells(columns: Int, rows: Int): List<KeyCell> {
     // Transpose expanded layouts as a unit so a portrait display preserves every reserved space.
-    if (columns < 5 && rows == 5 && tiles.any { it?.span != null }) {
-        val landscape = cells(5, columns)
+    if (columns < rows && tiles.any { it?.span != null }) {
+        val landscape = cells(rows, columns)
         if (landscape.size < rows * columns) return landscape.map {
-            KeyCell(it.index, it.height, it.width, (it.index % 5) * columns + it.index / 5)
+            KeyCell(it.index, it.height, it.width, (it.index % rows) * columns + it.index / rows)
         }
     }
     val used = BooleanArray(rows * columns)

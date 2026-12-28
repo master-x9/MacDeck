@@ -3,6 +3,8 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +40,10 @@ class DeckTests(unittest.TestCase):
     def call(self, path, **kwargs):
         result = self.server.handle_api("/api/" + path, kwargs)
         self.assertTrue(result["success"], result.get("error"))
+
+    @unittest.skipUnless(shutil.which("node"), "Node required for the editor grid test")
+    def test_editor_grid(self):
+        subprocess.run(["node", Path(__file__).with_name("grid.cjs")], check=True, timeout=10)
 
     def test_editing_never_navigates_the_phone(self):
         net = self.app.network

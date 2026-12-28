@@ -59,6 +59,8 @@ nonisolated extension DeckTile {
 }
 
 nonisolated extension DeckPage {
+    static func columns(rows: Int) -> Int { rows == 2 ? 4 : 5 }
+
     struct Cell: Identifiable {
         let id: Int
         let width: Int
@@ -67,15 +69,16 @@ nonisolated extension DeckPage {
 
     // Enlarge only over unused cells. Rotating the phone must never hide another key.
     func cells(rows: Int) -> [Cell] {
-        let count = min(tiles.count, rows * 5)
+        let columns = Self.columns(rows: rows)
+        let count = min(tiles.count, rows * columns)
         var occupied = Set<Int>()
         var result: [Cell] = []
         for slot in 0..<count where !occupied.contains(slot) {
             let span = tiles[slot]?.span
             let wide = span == "wide" || span == "large"
             let tall = span == "tall" || span == "large"
-            let extra = (wide ? [slot + 1] : []) + (tall ? [slot + 5] : []) + (wide && tall ? [slot + 6] : [])
-            let fits = (!wide || slot % 5 < 4) && extra.allSatisfy { $0 < count && tiles[$0] == nil && !occupied.contains($0) }
+            let extra = (wide ? [slot + 1] : []) + (tall ? [slot + columns] : []) + (wide && tall ? [slot + columns + 1] : [])
+            let fits = (!wide || slot % columns < columns - 1) && extra.allSatisfy { $0 < count && tiles[$0] == nil && !occupied.contains($0) }
             if fits { occupied.formUnion(extra) }
             result.append(Cell(id: slot, width: wide && fits ? 2 : 1, height: tall && fits ? 2 : 1))
         }

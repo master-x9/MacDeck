@@ -76,6 +76,12 @@ final class PageStore: ObservableObject {
     }
 
     @Published var gridRows: Int = 2
+    @Published private var phoneRows = 2
+
+    func matchPhoneLayout(_ rows: Int) {
+        phoneRows = rows
+        gridRows = rows
+    }
 
     /// The page selected in the Mac editor. Each phone navigates independently.
     var activePage: DeckPage? {
@@ -233,7 +239,7 @@ final class PageStore: ObservableObject {
             .store(in: &cancellables)
 
         DiscordCalls.shared.enabled = showDiscordPage
-        Publishers.CombineLatest3($pages, $gridRows.removeDuplicates(), RemoteUnlockManager.shared.$isLocked.removeDuplicates())
+        Publishers.CombineLatest3($pages, $phoneRows.removeDuplicates(), RemoteUnlockManager.shared.$isLocked.removeDuplicates())
             .sink { [weak streamDeck] pages, rows, locked in
                 streamDeck?.editor?.update(locked ? [] : pages, rows: rows)
             }.store(in: &cancellables)

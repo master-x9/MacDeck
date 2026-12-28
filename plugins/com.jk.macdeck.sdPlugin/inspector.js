@@ -30,7 +30,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
             select.value = "";
             status.textContent = "That key was removed. Choose another saved key.";
         } else status.textContent = selected
-            ? "Tap the dots on your phone and open Stream Deck."
+            ? "On your phone, tap the page name or dots and choose Stream Deck."
             : "Choose a key to put it on your phone’s Stream Deck page.";
     }
 

@@ -198,15 +198,16 @@ final class StreamDeckEditor {
     }
 
     private func rebuild() {
+        let columns = DeckPage.columns(rows: rows)
         var panels: [Panel: DeckPage] = [:]
         var count = 0
         for item in placements {
             guard var key = saved[item.keyID] else { continue }
-            let panel = Panel(device: item.device, row: item.row / rows, column: item.column / 5)
+            let panel = Panel(device: item.device, row: item.row / rows, column: item.column / columns)
             if panels[panel] == nil {
                 panels[panel] = DeckPage(id: panelIDs[panel] ?? UUID(), name: "Stream Deck", pageNumber: -20)
             }
-            let slot = item.row % rows * 5 + item.column % 5
+            let slot = item.row % rows * columns + item.column % columns
             guard panels[panel]?.tiles[slot] == nil else { disconnect(); return }
             key.slotIndex = slot
             key.span = nil

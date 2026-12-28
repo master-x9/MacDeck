@@ -469,9 +469,10 @@ struct MacDeckChecks {
         let trackpad = DeckTool(kind: .trackpad, target: "pointer", option: "trackpad")
         precondition(trackpad.isValid && !trackpad.canSequence)
         page.tiles[3] = DeckTile(slotIndex: 3, tileType: .tool(trackpad), span: "large", bindings: ["hold": second.steps[0]])
-        precondition(page.firstOpenSlot(rows: 2) == 5 && page.cells(rows: 2).count == 7)
+        precondition(page.firstOpenSlot(rows: 2) == 4 && page.cells(rows: 2).count == 8)
+        precondition(page.firstOpenSlot(rows: 3) == 5 && page.cells(rows: 3).count == 12)
         page.tiles[4] = DeckTile(slotIndex: 4, tileType: .tool(text), span: "wide")
-        precondition(page.cells(rows: 2).count == 10)
+        precondition(page.cells(rows: 2).count == 7 && page.cells(rows: 3).count == 15)
         page.tiles[4] = nil
         page.tiles[2]?.bindings = ["up": second.steps[0]]
         precondition(!page.tiles[2]!.validOptions)
@@ -674,12 +675,14 @@ struct MacDeckChecks {
         }
         try await wait { bridge.pages.count == 3 }
         let first = bridge.pages[0]
-        precondition(first.name == "Stream Deck" && first.tiles[7]?.id == link.id && first.tiles[7]?.span == nil)
-        precondition(first.tiles[7]?.keyColor == nil && store.pages[0].tiles[0]?.keyColor == "teal")
-        precondition(first.tiles[7]?.slotIndex == 7 && !bridge.isMCPPage(first.id))
-        precondition(bridge.pages[1].tiles[0]?.id == text.id && bridge.pages[2].tiles[0]?.id == text.id)
+        precondition(first.name == "Stream Deck" && first.tiles[6]?.id == link.id && first.tiles[6]?.span == nil)
+        precondition(first.tiles[6]?.keyColor == nil && store.pages[0].tiles[0]?.keyColor == "teal")
+        precondition(first.tiles[6]?.slotIndex == 6 && !bridge.isMCPPage(first.id))
+        precondition(bridge.pages[1].tiles[1]?.id == text.id && bridge.pages[2].tiles[0]?.id == text.id)
         precondition(bridge.pages.allSatisfy { $0.pageNumber < 0 && $0.hasKeys(rows: 2) })
         store.gridRows = 3
+        precondition(bridge.pages[0] == first)
+        store.matchPhoneLayout(3)
         precondition(bridge.pages.count == 2 && bridge.pages[0].id == first.id && bridge.pages[0].tiles[10]?.id == text.id)
         network.trigger(pageID: first.id, slot: 7, tileID: link.id)
         precondition(store.selectedPageID == child.id)

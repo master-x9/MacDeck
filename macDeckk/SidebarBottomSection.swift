@@ -384,7 +384,7 @@ private struct StreamDeckSettings: View {
                         Link("Get Stream Deck for Mac", destination: URL(string: "https://www.elgato.com/downloads")!)
                     }
                 }
-                Text("In Stream Deck, drag MacDeck Key onto the grid and choose a saved key. Tap the dots on your phone to open Stream Deck.")
+                Text("Drag MacDeck Key onto the Stream Deck grid and choose a saved key. On your phone, tap the page name or dots and choose Stream Deck.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 DisclosureGroup("Optional MCP Deck") {
                     VStack(alignment: .leading, spacing: 5) {

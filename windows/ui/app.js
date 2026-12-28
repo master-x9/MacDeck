@@ -285,18 +285,24 @@ function selectKey(index) {
   document.getElementById("multiAction").textContent = tile?.tileType.type === "multiAction" ? "Edit steps…" : "Multi Action…";
 }
 
+function gridColumns() {
+  return rows === 2 ? 4 : 5;
+}
+
 function cellsFor(page) {
+  const columns = gridColumns();
+  const capacity = rows * columns;
   const used = new Set();
-  return Array.from({length: rows * 5}, (_, i) => {
+  return Array.from({length: capacity}, (_, i) => {
     if (used.has(i)) return null;
     const span = page.tiles[i]?.span;
     const wide = span === "wide" || span === "large";
     const tall = span === "tall" || span === "large";
     const extra = [];
     if (wide) extra.push(i + 1);
-    if (tall) extra.push(i + 5);
-    if (wide && tall) extra.push(i + 6);
-    const fits = (!wide || i % 5 < 4) && extra.every(j => j < rows * 5 && !page.tiles[j] && !used.has(j));
+    if (tall) extra.push(i + columns);
+    if (wide && tall) extra.push(i + columns + 1);
+    const fits = (!wide || i % columns < columns - 1) && extra.every(j => j < capacity && !page.tiles[j] && !used.has(j));
     if (fits) extra.forEach(j => used.add(j));
     return {width: fits && wide ? 2 : 1, height: fits && tall ? 2 : 1};
   });
@@ -329,7 +335,8 @@ function renderPages() {
   pagesList.replaceChildren();
   const dynamic = document.getElementById("dynamicPagesList");
   dynamic.replaceChildren();
-  const capacity = rows * 5;
+  const capacity = rows * gridColumns();
+  document.documentElement.style.setProperty("--columns", gridColumns());
   appState.pages.forEach(page => {
     const count = page.tiles.slice(0, capacity).filter(Boolean).length;
     const cells = cellsFor(page);
@@ -358,6 +365,7 @@ function renderPages() {
   activePageTitle.textContent = page.name;
   const hidden = page.tiles.slice(capacity).filter(Boolean).length;
   activePageBadge.textContent = page.readOnly ? "Live controls from your computer" : running ? "Press a key to run it" :
+    rows === 2 && page.tiles.slice(8, 10).some(Boolean) ? "Neo shows keys 9–10 on the next screen. Choose Classic to edit them." :
     `${page.tiles.slice(0, capacity).filter(Boolean).length} of ${cellsFor(page).filter(Boolean).length} keys${hidden ? " · " + hidden + " hidden by layout" : " · Drag or click to assign"}`;
   document.getElementById("editMode").disabled = page.readOnly;
   document.getElementById("editMode").setAttribute("aria-pressed", !running);
@@ -418,7 +426,8 @@ function renderGrid() {
   deckGrid.dataset.rows = rows;
   deckGrid.classList.toggle("running", running);
   const cells = cellsFor(page);
-  for (let i = 0; i < rows * 5; i++) {
+  const columns = gridColumns();
+  for (let i = 0; i < cells.length; i++) {
     const base = page.tiles[i];
     const live = base && appState.keyStates?.[base.id];
     const tile = live ? {...base, ...(running ? live : {isActive:live.isActive})} : base;
@@ -429,8 +438,8 @@ function renderGrid() {
       deckGrid.append(keycap);
       continue;
     }
-    keycap.style.gridColumn = (i % 5 + 1) + " / span " + cell.width;
-    keycap.style.gridRow = (Math.floor(i / 5) + 1) + " / span " + cell.height;
+    keycap.style.gridColumn = (i % columns + 1) + " / span " + cell.width;
+    keycap.style.gridRow = (Math.floor(i / columns) + 1) + " / span " + cell.height;
     keycap.setAttribute("role", "button");
     keycap.tabIndex = !tile && running ? -1 : 0;
     keycap.className = `keycap ${tile ? "" : "empty"}`;

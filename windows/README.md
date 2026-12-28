@@ -1,10 +1,10 @@
 # WinDeck for Windows
 
-WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a page sidebar, a phone preview, and a bottom tile library. Preview two, three or four rows of five keys. Choose the matching key count in Android Settings. Hidden rows stay saved. Lock, unlock and the locked-screen layout are exclusive to macOS.
+WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a page sidebar, a phone preview, and a bottom tile library. The preview offers Neo (4 × 2), Classic (5 × 3) and 5 × 4. Set the phone layout separately in Android Settings. Neo shows saved keys 9 and 10 on the next screen. Choose Classic in the editor to change those keys. Hidden rows stay saved. Lock, unlock and the locked-screen layout are exclusive to macOS.
 
 ## Run and pair
 
-The phone opens in landscape. Tap the dots to choose a page or open **Settings**. Turn off **Show key names** for icons only or use **Allow portrait** to enable rotation. Editing a page leaves the phone on its current page. A new page appears in the phone menu after its first visible key. The phone icon in the sidebar marks the page in use. Click **Show on Phone** to open the selected page.
+The phone opens in landscape. Swipe or use the white arrows on Neo to move between pages. Tap the page name or dots to choose a page or open **Settings**. Turn off **Show key names** for icons only or use **Allow portrait** to enable rotation. Editing a page leaves the phone on its current page. A new page appears in the phone menu after its first visible key. The phone icon in the sidebar marks the page in use. Click **Show on Phone** to open the selected page.
 
 1. Run the WinDeck Setup EXE. Quit any portable copy before starting the installed app. You can also extract the complete portable ZIP and run WinDeck.exe.
 2. Connect the phone and PC to the same local network. If Windows Firewall asks, allow WinDeck on the private network.
@@ -30,7 +30,7 @@ Use **Marketplace** to install built-in packs or validate and import a [custom p
 
 ## Discord calls
 
-Enable **Discord Page (Beta)** and keep the Discord desktop window open. WinDeck reads the English accessibility labels on Discord's own buttons. The top row shows microphone, deafen, call, camera and screen sharing in fixed positions. The call tile opens Discord, answers an incoming call, or disconnects. The second row shows up to five unread DMs and server mentions, falling back to visible joined servers in sidebar order. Counts and caller artwork depend on what Discord exposes. Choose the screen or window to share in Discord. Discord's tray-only mode, language, and which call controls are visible can affect availability.
+Enable **Discord Page (Beta)** and keep the Discord desktop window open. WinDeck reads the English accessibility labels on Discord's own buttons. The first five keys control microphone, deafen, call, camera and screen sharing. The call tile opens Discord, answers an incoming call, or disconnects. The next five keys show up to five unread DMs and server mentions, falling back to visible joined servers in sidebar order. Counts and caller artwork depend on what Discord exposes. Choose the screen or window to share in Discord. Discord's tray-only mode, language, and which call controls are visible can affect availability.
 
 ## OBS Studio
 

@@ -2,6 +2,7 @@ package com.example.macdeck
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,9 +47,9 @@ internal fun DeckPager(
     onInput: (String, Int, DeckTile, KeyInput) -> Unit = { _, _, _, _ -> },
     showNames: Boolean = true
 ) {
-    val pages = state.pages
+    val pages = remember(state.pages, rows) { state.pages.screens(rows) }
     val ids = pages.map { it.id }
-    val firstUser = pages.indexOfFirst { it.pageNumber > 0 }.coerceAtLeast(0)
+    val firstUser = pages.indexOfFirst { it.page.pageNumber > 0 }.coerceAtLeast(0)
     val pager = rememberPagerState(initialPage = firstUser, pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
@@ -58,21 +59,21 @@ internal fun DeckPager(
     // Resolve by ID before reporting visibility. An insertion can change the page at the old index.
     val reportPage by rememberUpdatedState(onVisible)
     LaunchedEffect(ids, state.targetPageID, state.isDisconnected) {
-        val requested = state.targetPageID
-        val index = when {
-            requested in ids -> ids.indexOf(requested)
-            lastPage in ids -> ids.indexOf(lastPage)
-            lastUserPage in ids -> ids.indexOf(lastUserPage)
-            else -> firstUser
+        fun restored(id: String): Int? {
+            val exact = ids.indexOf(id)
+            if (exact >= 0) return exact
+            return pages.indexOfFirst { it.page.id == id.substringAfter(':') }.takeIf { it >= 0 }
         }
+        val requested = pages.indexOfFirst { it.page.id == state.targetPageID }
+        val index = requested.takeIf { it >= 0 } ?: restored(lastPage) ?: restored(lastUserPage) ?: firstUser
         if (index != pager.currentPage || pager.isScrollInProgress) pager.scrollToPage(index)
         lastPage = ids[index]
-        if (requested == lastPage) onPageShown(lastPage)
+        if (requested >= 0) onPageShown(pages[index].page.id)
         snapshotFlow { pager.settledPage }.collect { settled ->
-            val page = pages.getOrNull(settled) ?: return@collect
-            lastPage = page.id
-            if (!state.isDisconnected) reportPage(page.id)
-            if (page.pageNumber > 0) lastUserPage = page.id
+            val item = pages.getOrNull(settled) ?: return@collect
+            lastPage = item.id
+            if (!state.isDisconnected && !state.isLocked) reportPage(item.page.id)
+            if (item.page.pageNumber > 0) lastUserPage = item.id
         }
     }
 
@@ -81,8 +82,9 @@ internal fun DeckPager(
         if (index in pages.indices) scope.launch { pager.animateScrollToPage(index, animationSpec = tween(160)) }
     }
 
-    val currentPage = pages[current]
-    var trackpad by remember(currentPage.id, state.isDisconnected) { mutableStateOf<DeckTile?>(null) }
+    val screen = pages[current]
+    val currentPage = screen.page
+    var trackpad by remember(screen.id, state.isDisconnected) { mutableStateOf<DeckTile?>(null) }
     trackpad?.let { tile ->
         val key = currentPage.tiles.getOrNull(tile.slotIndex)
         if (key?.id == tile.id && key.control == "trackpad" && !state.isDisconnected && !state.isLocked) {
@@ -95,41 +97,48 @@ internal fun DeckPager(
             state = pager, modifier = Modifier.fillMaxWidth().weight(1f).alpha(if (state.isDisconnected) 0.4f else 1f),
             key = { pages[it].id }, userScrollEnabled = !state.isDisconnected
         ) { index ->
-            val page = pages[index]
-            FullScreenGrid(page, rows, images, showNames = showNames, enabled = !state.isDisconnected && !pager.isScrollInProgress,
-                onLevel = { slot, tile, value -> onLevel(page.id, slot, tile, value) },
-                onInput = { slot, tile, input -> onInput(page.id, slot, tile, input) },
+            val item = pages[index]
+            val pageID = item.page.id
+            FullScreenGrid(item.grid, rows, images, showNames = showNames, enabled = !state.isDisconnected && !pager.isScrollInProgress,
+                onLevel = { slot, tile, value -> onLevel(pageID, item.offset + slot, tile, value) },
+                onInput = { slot, tile, input -> onInput(pageID, item.offset + slot, tile, input) },
                 onTileClick = { slot, tile ->
                     if (tile.control == "trackpad") trackpad = tile
-                    else onTileClick(page.id, slot, tile)
+                    else onTileClick(pageID, item.offset + slot, tile)
                 })
         }
-        val count = minOf(9, pages.size)
-        val first = (current - count / 2).coerceIn(0, pages.size - count)
-        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(min = 148.dp).height(22.dp)
-            .clip(RoundedCornerShape(50))
+        val picker = if (state.isLocked) Modifier else Modifier
             .clickable(role = Role.Button) { menuOpen = true }
             .semantics {
                 contentDescription = "Choose page"
-                stateDescription = currentPage.name + ", page " + (current + 1) + " of " + pages.size
-            },
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically) {
-            repeat(count) { i ->
-                val index = first + i
-                val edge = i == 0 && first > 0 || i == count - 1 && index < pages.lastIndex
-                val diameter = when {
-                    index == current -> 5.dp
-                    edge -> 3.dp
-                    else -> 4.dp
+                stateDescription = screen.name + ", page " + (current + 1) + " of " + pages.size
+            }
+        if (rows == 2) {
+            NeoBar(screen.name, current, pages.size, !state.isDisconnected, picker, ::goTo)
+        } else if (!state.isLocked) {
+            val count = minOf(9, pages.size)
+            val first = (current - count / 2).coerceIn(0, pages.size - count)
+            Row(Modifier.align(Alignment.CenterHorizontally).widthIn(min = 148.dp).height(22.dp)
+                .clip(RoundedCornerShape(50))
+                .then(picker),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                repeat(count) { i ->
+                    val index = first + i
+                    val edge = i == 0 && first > 0 || i == count - 1 && index < pages.lastIndex
+                    val diameter = when {
+                        index == current -> 5.dp
+                        edge -> 3.dp
+                        else -> 4.dp
+                    }
+                    Box(Modifier.size(diameter).background(
+                        if (index == current) Color.White else Color(0xFF60646B), RoundedCornerShape(50)))
                 }
-                Box(Modifier.size(diameter).background(
-                    if (index == current) Color.White else Color(0xFF60646B), RoundedCornerShape(50)))
             }
         }
     }
 
-    if (menuOpen) Dialog(onDismissRequest = { menuOpen = false }) {
+    if (menuOpen && !state.isLocked) Dialog(onDismissRequest = { menuOpen = false }) {
         Surface(modifier = Modifier.padding(vertical = 10.dp), color = Panel, shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(vertical = 8.dp)) {
                 Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -143,16 +152,17 @@ internal fun DeckPager(
                 }
                 LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
                     state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 3).coerceAtLeast(0))) {
-                    itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
+                    itemsIndexed(pages, key = { _, item -> item.id }) { index, item ->
                         val selectedPage = index == current
                         val ink = if (selectedPage) Ice else Color.White
+                        val page = item.page
                         DropdownMenuItem(
                             leadingIcon = {
                                 if (page.pageNumber > 0) Text(page.pageNumber.toString().padStart(2, '0'),
                                     color = SecondaryText, fontSize = 12.sp)
                                 else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice)
                             },
-                            text = { Text(page.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            text = { Text(item.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                 .background(if (selectedPage) Ice.copy(alpha = 0.1f) else Color.Transparent)
                                 .semantics { selected = selectedPage },
@@ -162,6 +172,31 @@ internal fun DeckPager(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NeoBar(name: String, current: Int, total: Int, enabled: Boolean, picker: Modifier, goTo: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        if (total > 1) {
+            IconButton(onClick = { goTo((current + total - 1) % total) }, enabled = enabled) {
+                Icon(Icons.Default.ChevronLeft, "Previous page", tint = Color.White)
+            }
+        }
+        Row(Modifier.weight(1f, fill = false).widthIn(max = 280.dp).fillMaxWidth().fillMaxHeight().then(picker)
+            .padding(vertical = 8.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black)
+            .border(1.dp, Color(0xFF26292C), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${current + 1} / $total", color = SecondaryText, fontSize = 12.sp)
+        }
+        if (total > 1) {
+            IconButton(onClick = { goTo((current + 1) % total) }, enabled = enabled) {
+                Icon(Icons.Default.ChevronRight, "Next page", tint = Color.White)
             }
         }
     }

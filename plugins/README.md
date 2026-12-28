@@ -32,7 +32,7 @@ Each key has exactly four string fields. Use `title` for the label (1–48 chara
 | `shortcut` | `Undo`, `Redo`, `Find`, `Select all`, `Save`, `Copy`, `Paste`, `Bold`, `Italic`, `Underline` |
 | `website` | An HTTPS URL including the hostname, without embedded credentials |
 
-The host fills keys from left to right. A 10-key phone shows the first 10 actions. Use 15 or 20 keys in Android Settings to reveal later rows. Brightness, window placement, mixer and Spotify actions depend on the connected computer and its permissions. Keyboard shortcuts act on the focused app.
+The host fills keys from left to right. Neo shows eight keys at a time with actions 9 and 10 on the next screen. Choose Classic for 15 keys or 5 × 4 for 20 keys in Android Settings. Brightness, window placement, mixer and Spotify actions depend on the connected computer and its permissions. Keyboard shortcuts act on the focused app.
 
 The validator rejects unknown fields and action kinds. Scripts, local executable paths, arbitrary keystrokes, pointer input, unlock operations, access tokens and Home Assistant endpoints are outside this format. Configure personal actions in **Tools** after installation. Never put a secret in a pack, including in its website URLs.
 

@@ -36,17 +36,25 @@ The 1.4.0 candidate adds these controls. Published builds may have fewer tools. 
 
 If a computer does not appear on the same Wi-Fi, open **Devices** on the desktop. Tap **Connect by IP** on the phone and enter a local IPv4 address shown there. Select your phone on the desktop and scan or type the pairing code. If the keyboard covers **Connect** or **Pair** in landscape, press **Go** or **Enter** to submit the field. The phone remembers a working address. Use **Cancel** or **Settings → Choose a computer** to return to discovery. Guest Wi-Fi that isolates devices still blocks connections.
 
-New decks start with nine controls and an empty space at key 9. Existing decks keep their saved positions.
+New decks start with nine controls and an empty space at key 9. Choose **Classic** in the computer preview to edit that space. Existing decks keep their saved positions.
 
 1. In **Edit**, select an empty key. Click an action in the library or drag it onto a key. Drag one configured key onto another to swap them. Click a configured key on Mac or double-click on Windows to edit its label, icon and color.
 2. Select an empty key, open **Key → Create Folder** and name it **Studio**. The new page has a **Back** key. For an existing page, use **Go to Page** on Mac or **Link to page** on Windows. Deleting a page removes its links.
 3. Choose **Key → Multi Action**. Add two to sixteen steps. For example, open a notes app, then add a 500 ms delay before opening a saved website key. Steps copied from existing keys keep their actions even if you edit the originals.
 4. Choose **Run** on the computer or tap the key on Android. A lit Multi Action is running. Press it again to cancel the remaining steps. Actions already started may finish. Live pages always run their keys.
-5. Android opens in landscape. Swipe between pages or tap the dots to choose a page. Tap the dots and open **Settings** to choose 10, 15 or 20 keys, hide labels with **Show key names**, or turn on **Allow portrait**. Tap **Save**. Smaller grids keep extra keys saved. Hold volume or brightness to repeat.
+5. Android opens in landscape. Tap the page name or dots, open **Settings**, select a layout and tap **Save**. You can hide labels with **Show key names** or enable **Allow portrait**. Hold volume or brightness to repeat.
+
+| Phone layout | Controls |
+| --- | --- |
+| **Neo** · 4 × 2 | Eight keys with a black page strip and white arrows. Swipe or use the arrows. Tap the name for the page menu. |
+| **Classic** · 5 × 3 | Fifteen keys. Swipe to change pages or tap the dots for the page menu. |
+| **5 × 4** | Twenty keys with the same swipe and dot controls as Classic. |
+
+Neo replaces the old 5 × 2 layout. If a saved page uses keys 9 or 10, Neo puts them on the next screen. If only those keys are set, Neo skips the empty first screen. Choose Classic in the computer preview to edit them. Keys beyond the selected layout stay saved. Changing the preview leaves the phone layout alone.
 
 Your edits sync automatically. Selecting a page in the desktop editor leaves the phone on its current page. The phone icon in the sidebar marks the page in use. Empty pages stay hidden until you add a key that fits the phone’s current grid. The page then appears in the phone menu without interrupting you.
 
-Choose **Show on Phone** to open the selected page. Tap the dots and choose **Sync deck** to request a complete copy.
+Choose **Show on Phone** to open the selected page. Tap the page name or dots and choose **Sync deck** to request a complete copy.
 
 **Before switching builds**, quit the previous desktop host. When an existing deck first gains a page link, Multi Action or tool, the host copies its last saved file to `pages-before-workflows.json` next to `pages.json`. Older hosts may fail to read newer workflows. Keep a separate copy of the latest deck before restoring an older one.
 
@@ -81,7 +89,7 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 
 1. In MacDeck **Settings**, enable **Stream Deck** and choose **Install MacDeck Key…**. You can also open **com.jk.macdeck.streamDeckPlugin** in Stream Deck. See [building the plugin](plugins/README.md#stream-deck-for-macos) if you have the source.
 2. In Stream Deck, choose a profile. From **Actions → MacDeck**, drag **MacDeck Key** onto an empty slot. Select a saved MacDeck key under **Phone key**. Give keys recognizable names in MacDeck to make them easy to find.
-3. On Android, tap the page dots and choose **Stream Deck**. The page follows the visible editor layout without taking you away from a different phone page. Extra rows or columns continue on additional pages. Only assigned MacDeck keys appear.
+3. On Android, tap the page name or dots and choose **Stream Deck**. The page follows the visible editor layout without taking you away from a different phone page. The phone divides the editor into 4 × 2 blocks for Neo and 5 × 3 blocks for Classic. Extra blocks appear as additional pages. Only assigned MacDeck keys appear.
 
 Moving a saved key preserves its link. Replacing or removing it in MacDeck can require choosing the key again. The plugin receives names, positions, key IDs and rendered thumbnails of placed keys through a local socket. It sends the layout back to MacDeck. Taps run on the host through the existing paired connection. The plugin does not register a physical device. Close Stream Deck or turn off the integration to remove its live pages without changing saved decks.
 
@@ -91,9 +99,9 @@ Elgato requires [Virtual Stream Deck access](https://help.elgato.com/hc/en-us/ar
 
 1. Open [Stream Deck 8](https://www.elgato.com/ww/en/explorer/products/stream-deck/sd-mcp-setup/). In **Preferences → AI**, enable **MCP Deck** and **HTTP** on the default port **29001**.
 2. Select **MCP Deck** in Stream Deck and add the actions you want paired phones to run. Give each key a short title.
-3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Select a page from the phone’s dots or use **Show on Phone**.
+3. Turn on **Stream Deck** in MacDeck **Settings**. The live pages refresh every five seconds. Tap the page name or dots on the phone or use **Show on Phone**.
 
-Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, ten per page, up to 32. The page is called **MCP Deck** when both integrations have keys. Empty pages stay hidden. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
+Elgato lists this virtual device as **MCP Deck**. MacDeck shows its configured keys in row order, in groups of ten, up to 32. Neo splits each group across up to two screens. The page is called **MCP Deck** when both integrations have keys. Empty pages stay hidden. Disable HTTP in Stream Deck when no local clients need it. Other local clients can read and edit profiles while HTTP is on. MacDeck requests only an action list and individual key presses.
 
 ### Size, gestures and backup
 
@@ -117,7 +125,7 @@ See the [implementation and verification plan](DECK-ROADMAP.md) for test coverag
 | **OBS** | Scene tiles generated from your scene list, plus record, stream, replay buffer and mic controls. |
 | **App-triggered pages** | A page can surface itself when an app comes to the foreground — e.g. the recording deck when OBS activates. macOS only. |
 
-Custom icons, including animated GIFs, can be assigned to any tile. The WinDeck editor shows two rows at a time. Its slot switcher opens slots 11–20 when the phone uses more rows or those slots contain saved tiles.
+Custom icons, including animated GIFs, can be assigned to any tile. The WinDeck editor can preview the same 8, 15 or 20 keys as the phone.
 
 ## Requirements
 

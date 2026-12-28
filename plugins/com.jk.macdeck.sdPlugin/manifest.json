@@ -6,7 +6,7 @@
   "CategoryIcon": "images/action",
   "Author": "MacDeck",
   "Description": "Arrange saved MacDeck keys in Stream Deck and use them on your paired Android phone.",
-  "Version": "1.0.1.0",
+  "Version": "1.0.2.0",
   "SDKVersion": 2,
   "Icon": "images/plugin",
   "CodePath": "plugin.js",

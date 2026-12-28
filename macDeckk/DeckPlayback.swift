@@ -1,6 +1,7 @@
 import Foundation
 
 extension DeckPage {
+    // The two-row wire format keeps ten slots. Neo presents slots 9 and 10 on a second screen.
     func hasKeys(rows: Int) -> Bool {
         tiles.prefix(rows * 5).contains { $0 != nil }
     }

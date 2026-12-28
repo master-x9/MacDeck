@@ -103,8 +103,8 @@ internal fun FullScreenGrid(
     BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 7.dp).padding(top = 7.dp),
         contentAlignment = Alignment.Center) {
         val portrait = maxHeight > maxWidth
-        val columns = if (portrait) gridRows else 5
-        val rows = if (portrait) 5 else gridRows
+        val columns = if (portrait) gridRows else deckColumns(gridRows)
+        val rows = if (portrait) deckColumns(gridRows) else gridRows
         val gap = (minOf(maxWidth, maxHeight) * 0.022f).coerceIn(5.dp, 12.dp)
         val cellWidth = ((maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(1.dp)
         val cellHeight = ((maxHeight - gap * (rows - 1)) / rows).coerceAtLeast(1.dp)

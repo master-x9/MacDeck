@@ -28,7 +28,7 @@ class DeckPagerTest {
     private val inputs = mutableListOf<KeyInput>()
 
     private fun currentPage(name: String) {
-        val pages = state.value.pages
+        val pages = state.value.pages.screens(rows.value)
         val index = pages.indexOfFirst { it.name == name }
         compose.onNodeWithContentDescription("Choose page")
             .assert(hasStateDescription(name + ", page " + (index + 1) + " of " + pages.size))
@@ -325,18 +325,58 @@ class DeckPagerTest {
         }
     }
 
+    @Test fun neoControlsRouteTheSecondScreenToTheOriginalSlots() {
+        val keys = List(8) { DeckTile("k$it", it, ShortcutTile("Key " + (it + 1))) } + listOf(
+            DeckTile("nine", 8, ShortcutTile("Nine"), gestureLabels = mapOf("hold" to "Hold")),
+            DeckTile("ten", 9, ShortcutTile("Ten"), control = "slider", level = 30))
+        state.value = AppUiState.Paired(listOf(page.copy(tiles = keys)))
+        val events = mutableListOf<String>()
+        compose.setContent {
+            DeckPager(state.value, 2, rememberDeckImages(),
+                { id, slot, _ -> events.add("$id-$slot") }, {}, {}, {},
+                onVisible = { seen.add(it) },
+                onInput = { id, slot, _, input -> events.add("$id-$slot-" + input.kind) },
+                onLevel = { id, slot, _, _ -> events.add("$id-$slot-level") })
+        }
+        currentPage("Main")
+        compose.onNodeWithText("Key 8").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Next page").performClick()
+        currentPage("Main · 2")
+        compose.onNodeWithText("Nine").performClick().performTouchInput { longClick() }
+        compose.onNodeWithText("Ten").performTouchInput { swipe(bottomCenter, topCenter, durationMillis = 350) }
+        compose.runOnIdle {
+            assertEquals(listOf("main-8", "main-8-hold", "main-9-level"), events.distinct())
+            assertEquals(setOf("main"), seen.toSet())
+        }
+        compose.onNodeWithContentDescription("Previous page").performClick()
+        currentPage("Main")
+        compose.onNodeWithContentDescription("Previous page").performClick()
+        currentPage("Main · 2")
+        compose.runOnIdle { state.value = AppUiState.Paired(listOf(page)) }
+        currentPage("Main")
+    }
+
+    @Test fun neoLockScreenKeepsVolumeAndMediaWithoutExposingSettings() {
+        state.value = AppUiState.Paired(listOf(LockedPage.page), isLocked = true)
+        render()
+        compose.onNodeWithContentDescription("Choose page").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Next page").performClick()
+        compose.onNodeWithText("Vol −").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("locked-slot-9"), presses); assertTrue(seen.isEmpty()) }
+    }
+
     @Test fun everyLayoutLeavesTheLastKeyClearOfNavigationAndSwipesDoNotTap() {
         val keys = List(20) { DeckTile("k$it", it, ShortcutTile("Key ${it + 1}")) }
         state.value = AppUiState.Paired(listOf(page.copy(tiles = keys), DeckPage("two", "Music", 2, emptyList())))
         render()
         for (count in 2..4) {
             compose.runOnIdle { rows.value = count }
-            compose.onNodeWithText("Key ${count * 5}").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Key " + count * deckColumns(count)).assertIsDisplayed().performClick()
         }
         compose.onRoot().performTouchInput {
             swipe(Offset(width * 0.8f, height * 0.4f), Offset(width * 0.1f, height * 0.4f), 250)
         }
         currentPage("Music")
-        compose.runOnIdle { assertEquals(listOf("k9", "k14", "k19"), presses) }
+        compose.runOnIdle { assertEquals(listOf("k7", "k14", "k19"), presses) }
     }
 }

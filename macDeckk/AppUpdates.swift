@@ -44,7 +44,7 @@ final class AppUpdates {
     • Desktop toggles Show Desktop. Window keys show the part of the screen they fill.
     • System Stats shows live graphs and how much memory is used and left.
     • Arrange saved keys with the MacDeck Key plugin in Stream Deck, then tap them on Android. MCP Deck is optional.
-    • Tap the dots on Android for pages and settings. Turn off Show key names for icons only.
+    • Choose Neo (4 × 2) or Classic (5 × 3) in Android Settings. Tap the page name or dots to change layouts.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"
     private static let notesRevision = version + "-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")

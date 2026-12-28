@@ -10,7 +10,7 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         network.pagesProvider = { [weak store] in store?.allPages ?? [] }
         network.selectedPageID = { [weak store] in store?.selectedPageID }
-        network.onGridRowsChanged = { [weak store] in store?.gridRows = $0 }
+        network.onGridRowsChanged = { [weak store] in store?.matchPhoneLayout($0) }
         network.autoSwitchPageResolver = { [weak store] in store?.autoSwitchPageID(forFrontmostBundleID: $0) }
         network.openLocalPage = { [weak store] in store?.selectedPageID = $0 }
         network.observeIntegrations(in: store)
