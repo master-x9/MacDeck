@@ -5,7 +5,7 @@ set -euo pipefail
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 if [[ -n "${GITHUB_PATH:-}" ]]; then echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; fi
 api="${1:-35}"
-[[ "$api" =~ ^[0-9]+$ ]]
+[[ "$api" =~ ^[0-9]+(\.[0-9]+)?$ ]]
 image="system-images;android-$api;google_apis;x86_64"
 sdkmanager 'platform-tools' 'emulator' 'build-tools;37.0.0' "$image"
 if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -u):rw" /dev/kvm; fi
@@ -24,6 +24,8 @@ for attempt in {1..100}; do
     sleep 3
 done
 [[ "$booted" == 1 ]]
+api="${api%%.*}"
+[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]]
 adb shell input keyevent KEYCODE_WAKEUP
 if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 adb shell settings put system screen_off_timeout 1800000

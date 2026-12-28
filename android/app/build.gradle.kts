@@ -30,13 +30,13 @@ val bundleProjectLicense by tasks.registering(BundleProjectLicense::class) {
 
 android {
     namespace = "com.example.macdeck"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.example.macdeck"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 5
         versionName = "1.4.0"
 

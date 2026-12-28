@@ -58,7 +58,7 @@ tests/check-mac.sh --transport
 python3 -B -m unittest discover -s release -p 'test_*.py'
 ```
 
-Use Android SDK Platform 35, Build Tools 37.0.0 and a compatible JDK. CI uses JDK 25. Run the following in `android/`. Connected tests need a disposable device or emulator. The optional host test uses the CI loopback fixture.
+Use Android SDK Platform 36, Build Tools 37.0.0 and a compatible JDK. CI uses JDK 25. Run the following in `android/`. Connected tests need a disposable device or emulator. The optional host test uses the CI loopback fixture.
 
 ```sh
 ./gradlew :app:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assemblePreview :app:assembleRelease :app:lintDebug :app:lintPreview :app:lintRelease

@@ -65,7 +65,7 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;37.0.0"'
       - name: Build the APKs once for every device
         working-directory: android
         run: bash gradlew :app:assembleRelease :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest
@@ -93,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 35, 36]
+        api: [24, 35, 36, "37.0"]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

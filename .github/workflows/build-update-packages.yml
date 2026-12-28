@@ -71,7 +71,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;37.0.0"'
       - run: bash gradlew :app:test :app:lintRelease :app:lintPreview :app:assembleRelease :app:assemblePreview
         working-directory: android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
