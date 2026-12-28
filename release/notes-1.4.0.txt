@@ -1,3 +1,7 @@
+Edit a page on your Mac without switching the phone. New pages join the phone menu when you add a visible key. Choose Show on Phone to switch to the page you’re editing.
+
+The Android deck opens in landscape. Use Settings to allow portrait, change the layout or choose a different computer.
+
 Use Edit → Tools to add a volume dial, an app mixer, a soundboard, text snippets, a trackpad or live system readings. Choose Alternate on success to make one key switch between two actions.
 
 Assign gestures, resize keys and save window layouts. Back up your pages with Export Profile. The Marketplace includes six editable packs. Spotify, Home Assistant and local programs can be configured on the desktop.

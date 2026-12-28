@@ -1,5 +1,6 @@
 package com.example.macdeck
 
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
@@ -13,6 +14,10 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
@@ -21,14 +26,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +53,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
-import com.example.macdeck.ui.theme.MacDeckTheme
+import com.example.macdeck.ui.theme.*
 
 internal fun unlockPrompt(): BiometricPrompt.PromptInfo {
     val builder = BiometricPrompt.PromptInfo.Builder()
@@ -133,6 +145,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (viewModel.allowPortrait) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
         showReleaseNotes { checkForAppUpdate() }
 
         enableEdgeToEdge()
@@ -150,18 +163,22 @@ class MainActivity : FragmentActivity() {
         windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         setContent {
-            MacDeckTheme(darkTheme = true) {
+            MacDeckTheme {
                 val uiState by viewModel.uiState.collectAsState()
-                var showSettings by remember { mutableStateOf(false) }
+                var showSettings by rememberSaveable { mutableStateOf(false) }
+                val insets = WindowInsets.displayCutout.asPaddingValues()
+                val horizontalInset = maxOf(insets.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+                    insets.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr))
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = Color.Black
+                    color = Chassis
                 ) {
-                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+                    Box(Modifier.fillMaxSize().padding(horizontal = horizontalInset)
+                        .padding(top = insets.calculateTopPadding(), bottom = insets.calculateBottomPadding())) {
                         when (val state = uiState) {
                             is AppUiState.Searching -> {
-                                InfoScreen("Searching for computers…", "Open MacDeck or WinDeck on the same Wi-Fi.")
+                                InfoScreen("Looking for your computer", "Open MacDeck or WinDeck on the same Wi-Fi.")
                             }
                             is AppUiState.EnterAddress -> AddressDialog(state, viewModel::connectToMac, viewModel::chooseAnotherComputer)
                             is AppUiState.DiscoveryFailed -> {
@@ -178,7 +195,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             is AppUiState.Connecting -> {
-                                InfoScreen("Connecting to ${state.hostName}...", "")
+                                InfoScreen("Connecting to ${state.hostName}…", "")
                             }
                             is AppUiState.PairingPending -> {
                                 InfoScreen(
@@ -224,7 +241,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             is AppUiState.PairingDenied -> {
-                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and scan the new QR.")
+                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and scan the new QR.", busy = false)
                             }
                             is AppUiState.VersionMismatch -> {
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,7 +262,10 @@ class MainActivity : FragmentActivity() {
                                             viewModel.triggerLockedSlot(index, ::authenticateThenUnlock)
                                         }
                                     )
-                                    state.pages.isEmpty() -> InfoScreen("Loading pages…", "")
+                                    !state.hasSnapshot -> InfoScreen("Loading your deck…", "")
+                                    state.pages.isEmpty() -> InfoScreen("Add your first key",
+                                        "Add a key on your computer in the first " + viewModel.gridRows * 5 +
+                                            " slots. Your page will appear here.", busy = false)
                                     else -> DeckPager(
                                         state, viewModel.gridRows, images,
                                         onTileClick = { pageID, index, key ->
@@ -278,13 +298,20 @@ class MainActivity : FragmentActivity() {
 
                         val searching = uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
                             uiState is AppUiState.SelectingMac
-                        if (searching || uiState is AppUiState.Connecting || uiState is AppUiState.PairingPending) {
+                        val paired = uiState as? AppUiState.Paired
+                        if (paired != null && !paired.isLocked && paired.pages.isEmpty()) {
+                            TextButton(onClick = viewModel::requestSync, enabled = !paired.isDisconnected,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                                Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync deck")
+                            }
+                        } else if (searching || uiState is AppUiState.Connecting || uiState is AppUiState.PairingPending) {
                             TextButton(
                                 onClick = if (searching) viewModel::enterAddress else viewModel::chooseAnotherComputer,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
-                            ) { Text(if (searching) "Connect by IP" else "Cancel", color = Color.White) }
+                            ) { Text(if (searching) "Connect by IP" else "Cancel") }
                         }
-                        val paired = uiState as? AppUiState.Paired
                         val locked = paired?.isLocked == true
                         LaunchedEffect(locked) { if (locked) showSettings = false }
                         if (uiState !is AppUiState.EnterAddress && uiState !is AppUiState.EnterPairingCode &&
@@ -292,9 +319,9 @@ class MainActivity : FragmentActivity() {
                             IconButton(
                                 onClick = { showSettings = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-                                    .background(Color(0xCC2C2C2E), CircleShape)
+                                    .background(Panel, CircleShape)
                             ) {
-                                Icon(Icons.Default.Settings, "Settings", tint = Color.White)
+                                Icon(Icons.Default.Settings, "Settings", tint = SecondaryText)
                             }
                         }
 
@@ -302,6 +329,7 @@ class MainActivity : FragmentActivity() {
                             SettingsDialog(
                                 currentName = viewModel.deviceName,
                                 currentGridRows = viewModel.gridRows,
+                                allowPortrait = viewModel.allowPortrait,
                                 onDismiss = { showSettings = false },
                                 onCheckUpdates = {
                                     showSettings = false
@@ -311,9 +339,11 @@ class MainActivity : FragmentActivity() {
                                     showSettings = false
                                     viewModel.chooseAnotherComputer()
                                 },
-                                onSave = { newName, newRows ->
-                                    viewModel.updateSettings(newName, newRows)
+                                onSave = { newName, newRows, portrait ->
+                                    viewModel.updateSettings(newName, newRows, portrait)
                                     showSettings = false
+                                    requestedOrientation = if (viewModel.allowPortrait) ActivityInfo.SCREEN_ORIENTATION_USER
+                                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 },
                                 onReset = {
                                     viewModel.resetPairing()
@@ -385,10 +415,10 @@ fun MacPickerScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "Computers on this network",
-            color = Color.Gray,
+            color = SecondaryText,
             fontSize = 14.sp
         )
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         macs.forEach { mac ->
             Box(
@@ -396,7 +426,7 @@ fun MacPickerScreen(
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1C1C1E))
+                    .background(Panel)
                     .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     .clickable { onSelect(mac) }
                     .padding(horizontal = 20.dp, vertical = 18.dp)
@@ -412,7 +442,7 @@ fun MacPickerScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = mac.host,
-                            color = Color.Gray,
+                            color = SecondaryText,
                             fontSize = 13.sp
                         )
                     }
@@ -423,54 +453,31 @@ fun MacPickerScreen(
 }
 
 @Composable
-fun InfoScreen(title: String, subtitle: String) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier
-                    .size(64.dp)
-                    .graphicsLayer { this.alpha = alpha }
-            )
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-            )
+internal fun InfoScreen(title: String, subtitle: String, busy: Boolean = true) {
+    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 60.dp)
+        .verticalScroll(rememberScrollState()).padding(top = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        val lights = remember { listOf(Ice, Mint, Color(0xFFFFC76A), Color(0xFFFF8585)) }
+        val phase = if (busy) rememberInfiniteTransition(label = "Connection").animateFloat(
+            0f, 4f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "Key light"
+        ) else null
+        Canvas(Modifier.size(72.dp, 58.dp)) {
+            val gap = 5.dp.toPx()
+            val cell = Size((size.width - gap) / 2, (size.height - gap) / 2)
+            lights.forEachIndexed { i, light ->
+                val intensity = phase?.let { (it.value - i + 4) % 4 }
+                drawRoundRect(light, Offset((i % 2) * (cell.width + gap), (i / 2) * (cell.height + gap)),
+                    cell, CornerRadius(7.dp.toPx()), alpha = if (intensity == null) 1f
+                    else 0.46f + 0.54f * (1f - kotlin.math.abs(2f - intensity) / 2f))
+            }
         }
-        Spacer(modifier = Modifier.height(32.dp))
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp
-        )
+        Spacer(Modifier.height(22.dp))
+        Text(title, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center, letterSpacing = (-0.45).sp)
         if (subtitle.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = subtitle,
-                color = Color.Gray,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Normal
-            )
+            Spacer(Modifier.height(8.dp))
+            Text(subtitle, Modifier.widthIn(max = 390.dp), color = SecondaryText, fontSize = 15.sp,
+                lineHeight = 21.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -479,84 +486,99 @@ fun InfoScreen(title: String, subtitle: String) {
 fun SettingsDialog(
     currentName: String,
     currentGridRows: Int,
+    allowPortrait: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int) -> Unit,
+    onSave: (String, Int, Boolean) -> Unit,
     onReset: () -> Unit,
     onCheckUpdates: () -> Unit,
     onChooseComputer: () -> Unit
 ) {
-    var name by remember { mutableStateOf(currentName) }
-    var gridRows by remember { mutableIntStateOf(currentGridRows) }
+    var name by rememberSaveable { mutableStateOf(currentName) }
+    var gridRows by rememberSaveable { mutableIntStateOf(currentGridRows) }
+    var portrait by rememberSaveable { mutableStateOf(allowPortrait) }
     var showConfirmReset by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = Color(0xFF1C1C1E),
-        title = { Text("Settings", fontWeight = FontWeight.Bold, color = Color.White) },
-        text = {
-            Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(64) },
-                    label = { Text("Device Name") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color.White,
-                        unfocusedBorderColor = Color.Gray,
-                        focusedLabelColor = Color.White,
-                        unfocusedLabelColor = Color.Gray
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Keys per page", color = Color.LightGray, fontSize = 14.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(2, 3, 4).forEach { rows ->
-                        FilterChip(
-                            selected = gridRows == rows,
-                            onClick = { gridRows = rows },
-                            label = { Text("${rows * 5}") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color.White.copy(alpha = 0.2f),
-                                selectedLabelColor = Color.White,
-                                labelColor = Color.Gray
-                            )
-                        )
+    Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.safeDrawingPadding().imePadding().padding(12.dp)
+            .widthIn(max = 680.dp).fillMaxWidth(), color = Panel, shape = RoundedCornerShape(24.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Settings", Modifier.weight(1f), color = Color.White, fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onDismiss) { Text("Cancel", color = SecondaryText) }
+                    Button(enabled = name.isNotBlank() && name.length <= 64,
+                        onClick = { onSave(name, gridRows, portrait) }) { Text("Save", fontWeight = FontWeight.Bold) }
+                }
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    val wide = maxWidth >= 530.dp
+                    val fields: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(name, { name = it.take(64) }, Modifier.fillMaxWidth(),
+                                singleLine = true, label = { Text("Device name") },
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
+                            Text("Keys per page", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (rows in 2..4) {
+                                    val selected = rows == gridRows
+                                    val ink = if (selected) Ice else SecondaryText
+                                    val shape = RoundedCornerShape(12.dp)
+                                    Row(Modifier.weight(1f).height(52.dp).clip(shape)
+                                        .background(if (selected) Ice.copy(alpha = 0.12f) else Chassis)
+                                        .border(1.dp, if (selected) Ice else Color.Transparent, shape)
+                                        .selectable(selected, role = Role.RadioButton) { gridRows = rows },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) {
+                                        Canvas(Modifier.size(28.dp, (rows * 6 - 2).dp)) {
+                                            val step = 6.dp.toPx()
+                                            val block = 4.dp.toPx()
+                                            repeat(rows * 5) { i ->
+                                                drawRoundRect(ink, Offset(i % 5 * step, i / 5 * step),
+                                                    Size(block, block), CornerRadius(1.dp.toPx()))
+                                            }
+                                        }
+                                        Text((rows * 5).toString(), color = ink, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text("A smaller layout keeps hidden keys saved.", color = SecondaryText,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    val actions: @Composable () -> Unit = {
+                        Column {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .toggleable(portrait, role = Role.Switch) { portrait = it }.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("Allow portrait", Modifier.weight(1f), color = Color.White,
+                                    fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Switch(checked = portrait, onCheckedChange = null)
+                            }
+                            SettingsAction("Choose a computer", Icons.Default.Computer, onClick = onChooseComputer)
+                            SettingsAction("Check for updates", Icons.Default.SystemUpdate, onClick = onCheckUpdates)
+                            SettingsAction("Source code · AGPL-3.0", Icons.Default.Code) {
+                                uriHandler.openUri("https://github.com/master-x9/MacDeck/releases")
+                            }
+                            SettingsAction("Reset pairing", Icons.Default.LinkOff, MaterialTheme.colorScheme.error) {
+                                showConfirmReset = true
+                            }
+                        }
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+                        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            Box(Modifier.weight(1.15f)) { fields() }
+                            Box(Modifier.weight(1f)) { actions() }
+                        } else {
+                            fields()
+                            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Color.White.copy(0.1f))
+                            actions()
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Hidden keys stay saved when you shrink the grid.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                TextButton(onClick = onChooseComputer) { Text("Choose a computer") }
-                TextButton(onClick = onCheckUpdates) { Text("Check for updates") }
-                TextButton(onClick = { uriHandler.openUri("https://github.com/master-x9/MacDeck/releases") }) {
-                    Text("Source code · AGPL-3.0")
-                }
-                Button(
-                    onClick = { showConfirmReset = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3B30).copy(alpha = 0.2f), contentColor = Color(0xFFFF453A))
-                ) {
-                    Text("Reset Pairing", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = name.isNotBlank() && name.length <= 64, onClick = { onSave(name, gridRows) }) {
-                Text("Save", fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.Gray)
             }
         }
-    )
+    }
 
     if (showConfirmReset) {
         AlertDialog(
@@ -577,5 +599,16 @@ fun SettingsDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color = Color.White, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(21.dp), tint = if (color == Color.White) SecondaryText else color)
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = color)
     }
 }

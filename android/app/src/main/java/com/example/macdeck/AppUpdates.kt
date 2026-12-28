@@ -106,10 +106,8 @@ internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
     AlertDialog.Builder(this)
         .setTitle("What’s new in MacDeck ${info.versionName}")
         .setMessage(
-            "Choose 10, 15 or 20 keys in Settings. Tap the page name to switch pages.\n\n" +
-                "In the desktop editor, use Tools to add live readings, mixer controls and a trackpad. " +
-                "Drag a dial or slider vertically to adjust volume. Tap it to mute or restore.\n\n" +
-                "A hand on a key means it has extra gestures. Assign them in the desktop key editor."
+            "Your phone stays on its page while you edit on Mac. New pages appear when you add the first visible key.\n\n" +
+                "Swipe or tap the page name to switch. In Settings, choose 10, 15 or 20 keys or turn on portrait."
         )
         .setPositiveButton("Done") { _, _ ->
             prefs.edit { putString("notesSeen", info.versionName) }

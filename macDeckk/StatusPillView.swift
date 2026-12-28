@@ -1,71 +1,33 @@
-//
-//  StatusPillView.swift
-//  MacDeck (macOS Host)
-//
-//  A compact status indicator displaying live connection state
-//  with breathing glow dot and device status label.
-//
-
 import SwiftUI
 
 struct StatusPillView: View {
     let status: DeckNetworkManager.ConnectionStatus
+    let nearby: Int
+
+    private var detail: (title: String, caption: String, tint: Color) {
+        switch status {
+        case .disconnected: ("Devices", "Service offline", .orange)
+        case .waiting: ("Devices", nearby == 0 ? "Connect a phone" : "\(nearby) nearby", .secondary)
+        case .connected(let name): (name, "Connected", .mint)
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 7) {
-            ZStack {
-                Circle()
-                    .fill(dotColor.opacity(0.35))
-                    .frame(width: 14, height: 14)
-                    .scaleEffect(isPulsing ? 1.4 : 0.8)
-                    .opacity(isPulsing ? 1.0 : 0.0)
-                    .animation(
-                        isPulsing ?
-                        .easeInOut(duration: 1.1).repeatForever(autoreverses: true) :
-                        .default,
-                        value: isPulsing
-                    )
-
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: dotColor.opacity(0.8), radius: 3)
+        HStack(spacing: 10) {
+            Image(systemName: "iphone.gen3")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(detail.tint)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(detail.title).font(.system(size: 13, weight: .semibold))
+                Text(detail.caption).font(.system(size: 11)).foregroundStyle(detail.tint)
             }
-
-            Text(label)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .lineLimit(1)
+            .lineLimit(1)
+            Spacer(minLength: 2)
+            Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .glassPill(tint: dotColor)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: dotColor)
-    }
-
-    private var dotColor: Color {
-        switch status {
-        case .disconnected: return .red
-        case .waiting: return .orange
-        case .connected: return .green
-        }
-    }
-
-    private var isPulsing: Bool {
-        switch status {
-        case .waiting: return true
-        default: return false
-        }
-    }
-
-    private var label: String {
-        switch status {
-        case .disconnected:
-            return "Disconnected"
-        case .waiting:
-            return "Searching for Phone…"
-        case .connected(let deviceName):
-            return deviceName.isEmpty ? "Connected" : deviceName
-        }
+        .padding(12)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
     }
 }

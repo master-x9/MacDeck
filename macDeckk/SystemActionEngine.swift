@@ -52,18 +52,10 @@ final class SystemActionEngine {
     /// call with `prompt: false` on launch / app-foreground to just refresh state.
     @discardableResult
     func refreshAccessibilityPermission(prompt: Bool) -> Bool {
-        let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
-        let isTrusted = AXIsProcessTrustedWithOptions(options)
-        hasAccessibilityPermission = isTrusted
-
-        // If we prompted but it's still not trusted or we just want to force open the UI if prompt is true
-        if prompt && !isTrusted {
-            let urlString = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            if let url = URL(string: urlString) {
-                NSWorkspace.shared.open(url)
-            }
+        hasAccessibilityPermission = AXIsProcessTrusted()
+        if prompt && !hasAccessibilityPermission {
+            PermissionTray.open(.accessibility)
         }
-
         return hasAccessibilityPermission
     }
 
@@ -263,7 +255,7 @@ final class SystemActionEngine {
                     guard let bundle = Bundle(url: url),
                           let bundleID = bundle.bundleIdentifier else { continue }
                     let name = fm.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-                    let icon = NSWorkspace.shared.icon(forFile: url.path)
+                    let icon = NSImage.deckIcon(at: url)
                     icon.size = NSSize(width: 44, height: 44)
                     results.append((bundleID, name, icon))
                 }

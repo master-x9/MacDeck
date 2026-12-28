@@ -16,11 +16,21 @@ class HostConnectionTest {
         val (port, id, hostId, code) = fixture!!.split(",")
         val events = LinkedBlockingQueue<Any>()
         fun read() = events.poll(10, TimeUnit.SECONDS) ?: error("Timed out waiting for WinDeck")
-        val connection = WebSocketManager(id, "Emulator", 4, { host -> if (host == hostId) code else null },
+        val address = if (InstrumentationRegistry.getArguments().getString("usb") == "1") "127.0.0.1" else "10.0.2.2"
+        fun client(expected: String) = WebSocketManager(id, "Android test", 4, { host -> if (host == hostId) code else null },
             { events.add(it) }, { events.add("challenge") },
-            { host, _ -> events.add(host ?: "missing ID") }, { events.add("disconnected") })
+            { host, _ -> events.add(host ?: "missing ID") }, { events.add("disconnected") }, expected)
+        val stale = client("a different host")
         try {
-            connection.connect("10.0.2.2", port.toInt())
+            stale.connect(address, port.toInt())
+            check(read() is PairingPending)
+            check(read() == "disconnected")
+        } finally {
+            stale.disconnect()
+        }
+        val connection = client(hostId)
+        try {
+            connection.connect(address, port.toInt())
             check(read() is PairingPending)
             check(read() == hostId)
             check(read() is PairingApproved)

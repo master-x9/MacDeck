@@ -95,7 +95,7 @@ final class RunningAppsMonitor: ObservableObject {
                     tiles[info.index] = previous[info.index]
                     continue
                 }
-                let icon = NSWorkspace.shared.icon(forFile: info.bundleURL.path)
+                let icon = NSImage.deckIcon(at: info.bundleURL)
                 let iconData = icon.pngData(size: CGSize(width: 128, height: 128))
                 tiles[info.index] = DeckTile(
                     slotIndex: info.index,

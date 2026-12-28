@@ -67,7 +67,8 @@ data class DeckTile(
     val level: Int? = null,
     val progress: Int? = null,
     val span: String? = null,
-    val gestureLabels: Map<String, String> = emptyMap()
+    val gestureLabels: Map<String, String> = emptyMap(),
+    val hasCustomIcon: Boolean? = null
 ) {
     val label get() = customLabel?.takeIf { it.isNotBlank() } ?: tileType.defaultLabel()
     val adjustable get() = (control == "dial" || control == "slider") && level != null && level in 0..100
@@ -282,4 +283,9 @@ internal fun localComputer(input: String): DiscoveredMac? {
     val host = java.net.InetAddress.getByAddress(octets)
     if (!host.isSiteLocalAddress && !host.isLinkLocalAddress) return null
     return DiscoveredMac(address, "ip:$address", address, 62233, serviceName = "")
+}
+
+internal fun rememberedComputer(service: String, lastService: String?, address: String?, hostId: String): DiscoveredMac? {
+    if (service.isBlank() || service != lastService || hostId.isBlank() || address == null) return null
+    return localComputer(address)?.copy(name = service, serviceName = service, hostId = hostId)
 }

@@ -1,6 +1,10 @@
 import Foundation
 
 extension DeckPage {
+    func hasKeys(rows: Int) -> Bool {
+        tiles.prefix(rows * 5).contains { $0 != nil }
+    }
+
     func key(at slot: Int, matching tileID: UUID?) -> DeckTile? {
         guard tiles.indices.contains(slot), let key = tiles[slot],
               tileID == nil || tileID == key.id else { return nil }
@@ -32,6 +36,9 @@ extension DeckPage {
             key.bindings = nil
             if key.isTrackpad { key.control = "trackpad" }
             switch key.tileType {
+            case .systemControl:
+                // Let phones use native glyphs without overriding imported artwork.
+                key.hasCustomIcon = key.hasCustomIcon ?? false
             case .obsControl, .discordControl, .multiAction, .pageLink, .tool:
                 key.tileType = .shortcut(name: key.label)
             default: break

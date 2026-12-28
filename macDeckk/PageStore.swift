@@ -76,7 +76,7 @@ final class PageStore: ObservableObject {
 
     @Published var gridRows: Int = 2
 
-    /// The page currently shown in the phone-frame preview (and sent to the phone).
+    /// The page selected in the Mac editor. Each phone navigates independently.
     var activePage: DeckPage? {
         if showBrowserControlPage, let bp = browserMonitor.browserPage, selectedPageID == BrowserMonitor.browserPageID {
             return bp
@@ -274,6 +274,7 @@ final class PageStore: ObservableObject {
     private static func normalizedPages(_ pages: [DeckPage]) -> [DeckPage] {
         var pageIDs = Set<UUID>()
         var keyIDs = Set<UUID>()
+        var appIcons: [String: Data] = [:]
         return pages.enumerated().map { position, original in
             var page = original
             if !pageIDs.insert(page.id).inserted { page.id = UUID() }
@@ -283,6 +284,12 @@ final class PageStore: ObservableObject {
                 key.slotIndex = i
                 if !keyIDs.insert(key.id).inserted { key.id = UUID() }
                 key.clearDisplayState()
+                if case .app(let id, _) = key.tileType, key.hasCustomIcon != true {
+                    if appIcons[id] == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                        appIcons[id] = NSImage.deckIcon(at: url).pngData()
+                    }
+                    key.iconData = appIcons[id] ?? key.iconData
+                }
                 if key.iconData == nil { key.iconData = defaultIcon(for: key.tileType) }
                 return key
             }
@@ -295,7 +302,7 @@ final class PageStore: ObservableObject {
         switch type {
         case .app(let id, _):
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                return NSWorkspace.shared.icon(forFile: url.path).pngData()
+                return NSImage.deckIcon(at: url).pngData()
             }
             background = .systemGray
         case .website(let url, _):

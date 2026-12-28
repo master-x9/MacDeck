@@ -237,74 +237,52 @@ struct TileLibraryView: View {
     @Binding var editor: KeyEditorRequest?
 
     @State private var selectedTab: Int = 1 // Defaults to Controls tab
-    @State private var showFullLayout = false
     @State private var searchText: String = ""
     @FocusState private var isSearchFocused: Bool
 
+    private var categories: some View {
+        Picker("Action library", selection: $selectedTab) {
+            Text("Controls").tag(1)
+            Text("Tools").tag(5)
+            Text("Apps").tag(0)
+            Text("Shortcuts").tag(2)
+            Text("Websites").tag(3)
+            Text("Setup").tag(4)
+        }.labelsHidden()
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Header Bar with Tab Buttons & Search
-            HStack(spacing: 12) {
-                // Tab Selection Pills
-                HStack(spacing: 4) {
-                    ForEach([1, 5, 0, 2, 3, 4], id: \.self) { tag in
-                        LibraryTabButton(
-                            title: ["Apps", "Controls", "Shortcuts", "Websites", "Setup", "Tools"][tag],
-                            customIcon: ["square.grid.2x2", "control", "bolt.fill", "globe", "slider.horizontal.2", "wrench.and.screwdriver"][tag],
-                            tag: tag, selectedTab: $selectedTab, searchText: $searchText
-                        )
-                    }
+            HStack(spacing: 14) {
+                ViewThatFits(in: .horizontal) {
+                    categories.pickerStyle(.segmented).fixedSize()
+                    categories.pickerStyle(.segmented).controlSize(.small).fixedSize()
+                    categories.pickerStyle(.menu).frame(width: 135)
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(3)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.black.opacity(0.3))
-                )
+                .onChange(of: selectedTab) { _, _ in searchText = "" }
 
-                Spacer()
-
-                // Integrated Search Field (for Apps, Shortcuts, Websites)
+                Spacer(minLength: 0)
                 if selectedTab != 4 {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                        TextField("Filter", text: $searchText)
-                            .accessibilityLabel(selectedTab == 3 ? "Filter websites" : "Filter items")
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search", text: $searchText)
+                            .accessibilityLabel("Search actions")
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
                             .focused($isSearchFocused)
                         if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
+                            Button { searchText = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(minWidth: 62, maxWidth: 168)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(isSearchFocused ? Color.accentColor.opacity(0.6) : Color.white.opacity(0.1), lineWidth: 0.8)
-                    )
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 9).frame(minWidth: 84, maxWidth: 190, minHeight: 27)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? .blue : .clear))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-
-            Divider()
-                .opacity(0.5)
+            .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 6)
 
             // Tab Content
             Group {
@@ -327,102 +305,70 @@ struct TileLibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .proCard(cornerRadius: 16)
+        .background(.white.opacity(0.025))
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var tools: some View {
         let kinds: [DeckTool.Kind?] = [nil] + DeckTool.Kind.allCases.map(Optional.some)
         return ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: libraryColumns, spacing: 8) {
                 ForEach(kinds, id: \.self) { kind in
                     let title = kind?.title ?? "Multi Action"
                     if searchText.isEmpty || title.localizedCaseInsensitiveContains(searchText) {
-                        Button {
+                        LibraryAction(title: title, icon: Image(systemName: kind?.symbol ?? "square.stack.3d.up"),
+                                      tint: .mint, slotIndex: selectedSlot) {
                             if let slot = selectedSlot { editor = KeyEditorRequest(slot: slot, kind: kind) }
-                            else { showFullLayout = true }
-                        } label: {
-                            VStack(spacing: 9) {
-                                Image(systemName: kind?.symbol ?? "square.stack.3d.up")
-                                    .font(.system(size: 23)).foregroundStyle(.mint)
-                                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 76)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.plain)
-                        .help(selectedSlot == nil ? "Drag to replace a key" : "Configure " + title)
                         .onDrag {
                             DragTilePayload(kind: kind == nil ? .multiAction : .tool, bundleID: nil, appName: nil,
                                             control: nil, url: nil, websiteName: nil, shortcutName: nil, tool: kind).itemProvider
                         }
                     }
                 }
-            }.padding(14)
-        }
-        .alert("This layout is full", isPresented: $showFullLayout) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Drag a tool onto a key to replace it, or add a page with the + button.")
+            }.padding(.horizontal, 22).padding(.vertical, 12)
         }
     }
 }
 
-// MARK: - Tab Button
+private let libraryColumns = [GridItem(.adaptive(minimum: 150), spacing: 10)]
 
-struct LibraryTabButton: View {
+private struct LibraryAction: View {
     let title: String
-    let customIcon: String
-    let tag: Int
-
-    @Binding var selectedTab: Int
-    @Binding var searchText: String
-
-    @State private var isHovered = false
-
-    var isSelected: Bool { selectedTab == tag }
+    let icon: Image
+    var tint: Color = .white
+    let slotIndex: Int?
+    let onSelect: () -> Void
+    @State private var hovered = false
+    @State private var showFullLayout = false
 
     var body: some View {
         Button {
-            searchText = ""
-            withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                selectedTab = tag
-            }
+            if slotIndex == nil { showFullLayout = true }
+            else { onSelect() }
         } label: {
-            HStack(spacing: 5) {
-                if tag == 1 {
-                    // Authentic Mac keyboard Control key symbol
-                    Text("⌃")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.6))
-                } else {
-                    Image(systemName: customIcon)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.6))
-                }
-
-                Text(title)
-                    .lineLimit(1)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.8))
+            HStack(spacing: 9) {
+                icon.resizable().scaledToFit()
+                    .frame(width: 20, height: 20).foregroundStyle(tint)
+                Text(title).font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected ?
-                        Color.white.opacity(0.18) :
-                        (isHovered ? Color.white.opacity(0.08) : Color.clear)
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, minHeight: 39)
+            .background(.white.opacity(hovered ? 0.095 : 0.028), in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hovered = $0 }
+        .help(slotIndex.map { "Add \(title) to key \($0 + 1), or drag onto a key" } ?? "Drag \(title) onto a key to replace it")
+        .alert("This layout is full", isPresented: $showFullLayout) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Drag \(title) onto a key to replace it, or add a page with the + button.")
+        }
     }
 }
-
-// MARK: - Controls Tab (Authentic Mac Keyboard Control Keycaps)
 
 struct ControlsLibraryGrid: View {
     @EnvironmentObject var store: PageStore
@@ -439,10 +385,10 @@ struct ControlsLibraryGrid: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 143), spacing: 9)], spacing: 8) {
                 ForEach(controls, id: \.self) { control in
-                    ControlKeycapChip(
-                        control: control,
+                    LibraryAction(
+                        title: control.displayName, icon: Image(systemName: control.keySymbol), tint: control.glyphColor,
                         slotIndex: selectedSlot,
                         onSelect: {
                             if let slot = selectedSlot {
@@ -466,45 +412,11 @@ struct ControlsLibraryGrid: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 22).padding(.vertical, 12)
         }
-    }
-}
-
-private struct ControlKeycapChip: View {
-    let control: SystemControlAction
-    let slotIndex: Int?
-    let onSelect: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            VStack(spacing: 6) {
-                Spacer(minLength: 16)
-
-                // Laser-etched Mac control symbol
-                Image(systemName: control.defaultSystemImageName)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .frame(height: 28)
-                    .shadow(color: Color.white.opacity(0.2), radius: 2)
-
-                // Label
-                Text(control.displayName)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .lineLimit(1)
-                    .foregroundStyle(Color.white.opacity(0.9))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
-            .keycapSurface(isHovered: isHovered, isControl: true, cornerRadius: 12)
+        .overlay {
+            if controls.isEmpty { Text("No matching controls").foregroundStyle(.secondary) }
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -540,12 +452,10 @@ struct AppsLibraryGrid: View {
                     )
                 } else {
                     ScrollView(.vertical, showsIndicators: true) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: libraryColumns, spacing: 8) {
                             ForEach(apps, id: \.bundleID) { app in
-                                AppKeycapChip(
-                                    bundleID: app.bundleID,
-                                    name: app.name,
-                                    icon: app.icon,
+                                LibraryAction(
+                                    title: app.name, icon: Image(nsImage: app.icon),
                                     slotIndex: selectedSlot,
                                     onSelect: {
                                         if let slot = selectedSlot {
@@ -568,7 +478,7 @@ struct AppsLibraryGrid: View {
                                 }
                             }
                         }
-                        .padding(14)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
                     }
                 }
             }
@@ -576,42 +486,6 @@ struct AppsLibraryGrid: View {
         .onAppear {
             cache.loadIfNeeded()
         }
-    }
-}
-
-private struct AppKeycapChip: View {
-    let bundleID: String
-    let name: String
-    let icon: NSImage
-    let slotIndex: Int?
-    let onSelect: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            VStack(spacing: 6) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 36, height: 36)
-                    .cornerRadius(8)
-                    .shadow(color: Color.black.opacity(0.3), radius: 2, y: 1)
-
-                Text(name)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Color.white.opacity(0.9))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
-            .keycapSurface(isHovered: isHovered, cornerRadius: 12)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -647,10 +521,10 @@ struct ShortcutsLibraryGrid: View {
                     )
                 } else {
                     ScrollView(.vertical, showsIndicators: true) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: libraryColumns, spacing: 8) {
                             ForEach(shortcuts, id: \.self) { name in
-                                ShortcutKeycapChip(
-                                    name: name,
+                                LibraryAction(
+                                    title: name, icon: Image(systemName: "bolt.fill"), tint: .purple,
                                     slotIndex: selectedSlot,
                                     onSelect: {
                                         if let slot = selectedSlot {
@@ -674,7 +548,7 @@ struct ShortcutsLibraryGrid: View {
                                 }
                             }
                         }
-                        .padding(14)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
                     }
                 }
             }
@@ -682,49 +556,6 @@ struct ShortcutsLibraryGrid: View {
         .onAppear {
             cache.loadIfNeeded()
         }
-    }
-}
-
-private struct ShortcutKeycapChip: View {
-    let name: String
-    let slotIndex: Int?
-    let onSelect: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            VStack(spacing: 6) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.pink.opacity(0.3), Color.purple.opacity(0.3)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 34, height: 34)
-
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color.pink.opacity(0.9))
-                }
-
-                Text(name)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Color.white.opacity(0.9))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
-            .keycapSurface(isHovered: isHovered, cornerRadius: 12)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(slotIndex.map { "Click to assign key \($0 + 1), or drag onto a key" } ?? "Drag onto a key to replace it")
     }
 }
 
@@ -837,7 +668,7 @@ struct WebsitesLibraryGrid: View {
                         }
                         .padding(.horizontal, 14)
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: libraryColumns, spacing: 8) {
                             ForEach(filteredCustomSites) { site in
                                 WebsiteKeycapChip(
                                     name: site.name,
@@ -870,7 +701,7 @@ struct WebsitesLibraryGrid: View {
                         .tracking(0.6)
                         .padding(.horizontal, 14)
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 10)], spacing: 10) {
+                    LazyVGrid(columns: libraryColumns, spacing: 8) {
                         ForEach(filteredPopularSites, id: \.name) { site in
                             WebsiteKeycapChip(
                                 name: site.name,
@@ -957,58 +788,19 @@ private struct WebsiteKeycapChip: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onSelect) {
-            ZStack(alignment: .topTrailing) {
-                VStack(spacing: 6) {
-                    // Favicon Image / Crisp Logo View
-                    ZStack {
-                        if let iconData, let nsImage = NSImage(data: iconData) {
-                            Image(nsImage: nsImage)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 36, height: 36)
-                                .cornerRadius(8)
-                                .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
-                        } else {
-                            // Sleek placeholder while fetching
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.blue.opacity(0.18))
-                                .frame(width: 36, height: 36)
-                                .overlay(
-                                    Image(systemName: "globe")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(Color.blue.opacity(0.9))
-                                )
-                        }
-                    }
-
-                    Text(name)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .lineLimit(1)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Color.white.opacity(0.9))
+        LibraryAction(title: name,
+                      icon: iconData.flatMap { TileImageCache.image(for: $0) }.map { Image(nsImage: $0) } ?? Image(systemName: "globe"),
+                      slotIndex: slotIndex, onSelect: onSelect)
+        .overlay(alignment: .trailing) {
+            if isCustom && isHovered, let onDelete {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .red)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 10)
-                .keycapSurface(isHovered: isHovered, cornerRadius: 12)
-
-                // Delete custom site badge on hover
-                if isCustom && isHovered, let onDelete {
-                    Button {
-                        onDelete()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(Color.white, Color.red)
-                            .shadow(color: Color.black.opacity(0.5), radius: 2, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(4)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Delete \(name)")
+                .padding(6)
             }
         }
-        .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .onAppear {
             if iconData == nil {
@@ -1083,6 +875,9 @@ struct SetupLibraryGrid: View {
             .padding(14)
         }
         .onAppear {
+            hasAX = SystemActionEngine.shared.refreshAccessibilityPermission(prompt: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAX = SystemActionEngine.shared.refreshAccessibilityPermission(prompt: false)
         }
     }

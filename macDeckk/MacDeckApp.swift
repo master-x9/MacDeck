@@ -12,7 +12,7 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
         network.selectedPageID = { [weak store] in store?.selectedPageID }
         network.onGridRowsChanged = { [weak store] in store?.gridRows = $0 }
         network.autoSwitchPageResolver = { [weak store] in store?.autoSwitchPageID(forFrontmostBundleID: $0) }
-        network.onAutoSwitchPage = { [weak store] in store?.selectedPageID = $0 }
+        network.openLocalPage = { [weak store] in store?.selectedPageID = $0 }
         network.observeIntegrations(in: store)
         let updates = AppUpdates.shared
         network.start()
@@ -40,10 +40,14 @@ struct MacDeckApp: App {
                 .environmentObject(delegate.store)
                 .environmentObject(delegate.network)
         }
-        .defaultSize(width: 900, height: 650)
+        .defaultSize(width: 1080, height: 760)
         .commands {
             SidebarCommands()
             CommandGroup(after: .appInfo) {
+                Menu("Permissions") {
+                    Button("Accessibility…") { PermissionTray.open(.accessibility) }
+                    Button("Screen & System Audio Recording…") { PermissionTray.open(.screenRecording) }
+                }
                 Button("Check for Updates…") { AppUpdates.shared.checkNow() }
             }
         }

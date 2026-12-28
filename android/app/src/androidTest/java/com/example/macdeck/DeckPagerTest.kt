@@ -36,6 +36,22 @@ class DeckPagerTest {
         }
     }
 
+    @Test fun addingFirstKeyToDraftKeepsVisiblePageEvenWhenInsertedBeforeIt() {
+        val draft = DeckPage("draft", "Draft", 1, emptyList())
+        val ready = draft.copy(tiles = listOf(DeckTile("new", 0, ShortcutTile("New key"))))
+        render()
+        compose.runOnIdle { state.value = state.value.withPages(listOf(draft, page), 2) }
+        compose.onNodeWithContentDescription("Previous page").assertIsNotEnabled()
+        compose.runOnIdle { state.value = state.value.withPages(listOf(ready, page), 2) }
+        compose.onNodeWithText("Main").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(setOf("main"), seen.toSet()) }
+        compose.onNodeWithContentDescription("Choose page").performClick()
+        compose.onNodeWithText("Draft").performClick()
+        compose.onNodeWithText("New key").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.withPages(listOf(draft, page), 2) }
+        compose.onNodeWithText("Main").assertIsDisplayed()
+    }
+
     @Test fun addressDialogOnlyConnectsToALocalComputer() {
         var chosen: DiscoveredMac? = null
         compose.setContent { AddressDialog(AppUiState.EnterAddress(""), { chosen = it }, {}) }
@@ -150,11 +166,17 @@ class DeckPagerTest {
 
     @Test fun layoutSettingsOnlyApplyOnSave() {
         var saved: Pair<String, Int>? = null
-        compose.setContent { SettingsDialog("My phone", 2, {}, { name, count -> saved = name to count }, {}, {}, {}) }
+        var allowPortrait = false
+        compose.setContent { SettingsDialog("My phone", 2, false, {}, { name, count, portrait ->
+            saved = name to count
+            allowPortrait = portrait
+        }, {}, {}, {}) }
+        compose.onNodeWithText("Allow portrait").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("Allow portrait").assertIsOn()
         compose.onNodeWithText("20").performScrollTo().performClick()
-        compose.runOnIdle { assertNull(saved) }
+        compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait) }
         compose.onNodeWithText("Save").performClick()
-        compose.runOnIdle { assertEquals("My phone" to 4, saved) }
+        compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait) }
     }
 
     @Test fun aHostSwitchCanReachANewPageAfterInitialComposition() {

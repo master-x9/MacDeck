@@ -31,6 +31,27 @@ async def run(home):
                 assert len(main["tiles"]) == 15
                 assert await phone.recv() == dict(type="switchToPage", pageID=main["id"])
                 await phone.send(command="PAGE_VISIBLE", pageID=main["id"])
+                # Selecting another page and creating a draft cannot steal the phone.
+                (home / "edit-pages").touch()
+                draft_sync = await phone.recv()
+                assert draft_sync["type"] == "pageSync" and draft_sync["page"] == [main, child]
+                (home / "first-key").touch()
+                added = await phone.recv()
+                assert added["type"] == "pageSync" and not added.get("partial")
+                assert [p["id"] for p in added["page"][:2]] == [main["id"], child["id"]]
+                assert len(added["page"]) == 3 and added["page"][2]["tiles"][0]["tileType"]["action"] == "mute"
+                await phone.send(command="PING")
+                assert await phone.recv() == dict(type="pong"), "Adding a key switched the phone"
+                (home / "last-key").touch()
+                removed = await phone.recv()
+                assert removed["type"] == "pageSync" and [p["id"] for p in removed["page"]] == [main["id"], child["id"]]
+                await phone.send(command="PING")
+                assert await phone.recv() == dict(type="pong")
+                (home / "show-page").touch()
+                assert (await phone.recv())["page"] == [main, child]
+                assert await phone.recv() == dict(type="switchToPage", pageID=child["id"])
+                await phone.send(command="PAGE_VISIBLE", pageID=child["id"])
+                await phone.send(command="PAGE_VISIBLE", pageID=main["id"])
                 key = main["tiles"][2]
                 assert key["control"] == "trackpad" and key["gestureLabels"] == {"hold": "Chime"}
                 assert "private.wav" not in str(key) and "bindings" not in key
@@ -102,9 +123,16 @@ async def run(home):
                 await trusted.authenticate(code)
                 assert (await trusted.recv())["type"] == "pairingApproved"
                 assert (await trusted.recv())["type"] == "lockStateChanged"
-                synced = (await trusted.recv())["page"][0]["tiles"]
+                restored = (await trusted.recv())["page"]
+                assert len(restored) == 2
+                assert await trusted.recv() == dict(type="switchToPage", pageID=main["id"])
+                synced = restored[0]["tiles"]
                 assert len(synced) == 10 and synced[0]["iconData"] == link["iconData"]
-        print("Mac encrypted pairing, page links, simulated lock cancellation, live visibility, reuse, manual sync and trusted reconnect passed")
+                (home / "empty-deck").touch()
+                assert (await trusted.recv())["page"] == []
+                await trusted.send(command="REQUEST_SYNC")
+                assert (await trusted.recv())["page"] == []
+        print("Mac encrypted pairing, page links, draft visibility, lock cancellation, live visibility, reuse, manual sync and trusted reconnect passed")
     finally:
         (home / "stop").touch()
         await asyncio.wait_for(process.wait(), 5)

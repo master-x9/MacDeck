@@ -2,6 +2,7 @@ package com.example.macdeck
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,8 +30,24 @@ sealed class AppUiState {
         val isDisconnected: Boolean = false,
         val isLocked: Boolean = false,
         val targetPageID: String? = null,
-        val error: String? = null
-    ) : AppUiState()
+        val error: String? = null,
+        val hasSnapshot: Boolean = pages.isNotEmpty()
+    ) : AppUiState() {
+        fun withPages(snapshot: List<DeckPage>, rows: Int): Paired {
+            if (isLocked) return this
+            // Filter after the transport restores partial updates and reused artwork.
+            val visible = snapshot.filter { page ->
+                (0 until minOf(rows * 5, page.tiles.size)).any { page.tiles[it] != null }
+            }
+            return copy(pages = visible, hasSnapshot = true,
+                targetPageID = targetPageID?.takeIf { id -> visible.any { it.id == id } })
+        }
+
+        fun requestPage(id: String): Paired {
+            if (isLocked || id == LockedPage.ID || (hasSnapshot && pages.none { it.id == id })) return this
+            return copy(targetPageID = id)
+        }
+    }
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -51,6 +68,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     var gridRows: Int = prefs.getInt("grid_rows", 2).coerceIn(2, 4)
         private set
+    var allowPortrait: Boolean = prefs.getBoolean("allow_portrait", false)
+        private set
 
     /** hostId of the Mac the user last intentionally connected to. */
     private var preferredHostId: String = prefs.getString("preferred_host_id", "") ?: ""
@@ -69,8 +88,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var visiblePage: String? = null
     private var connectionGeneration = 0
     private var discoverySettle: Job? = null
+    private var addressRetry: Job? = null
+    private val connectivity = application.getSystemService(ConnectivityManager::class.java)
+    private val networkHandle get() = connectivity?.activeNetwork?.networkHandle ?: 0L
+
+    private fun retryAddress(service: String) {
+        if (chooseManually || addressRetry != null) return
+        val known = rememberedComputer(service, pairing.getString("last_service", null),
+            pairing.getString("last_address", null), preferredHostId) ?: return
+        val network = networkHandle
+        addressRetry = viewModelScope.launch {
+            delay(2600)
+            if (visible && activeMac == null && network == networkHandle && macByServiceName.isEmpty() &&
+                _uiState.value == AppUiState.Searching) connect(known, retry = true)
+        }
+    }
 
     private val discoveryManager = DiscoveryManager(application,
+        onServiceFound = ::retryAddress,
         onServiceResolved = { mac ->
             macByServiceName[mac.serviceName] = mac
             if (discoverySettle?.isActive != true) {
@@ -82,9 +117,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         },
         onServiceLost = { name ->
             macByServiceName.remove(name)
+            if (name == pairing.getString("last_service", null)) cancelAddressRetry()
             if (visible && activeMac == null) evaluateDiscoveredMacs()
         },
         onFailure = {
+            cancelAddressRetry()
             discoverySettle?.cancel()
             _uiState.value = AppUiState.DiscoveryFailed
         }
@@ -116,8 +153,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun cancelAddressRetry() {
+        addressRetry?.cancel()
+        addressRetry = null
+    }
+
     private fun clearConnection() {
         connectionGeneration++
+        cancelAddressRetry()
         discoverySettle?.cancel()
         discoverySettle = null
         webSocketManager?.disconnect()
@@ -155,19 +198,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun enterAddress() {
         discoveryManager.stopDiscovery()
         clearConnection()
-        _uiState.value = AppUiState.EnterAddress(pairing.getString("direct_address", null).orEmpty())
+        _uiState.value = AppUiState.EnterAddress(pairing.getString("direct_address", null)
+            ?: pairing.getString("last_address", null).orEmpty())
     }
 
     fun startDiscovery() {
         if (!visible) return
+        cancelAddressRetry()
         discoveryManager.stopDiscovery()
         discoverySettle?.cancel()
         macByServiceName.clear()
         _uiState.value = AppUiState.Searching
         discoveryManager.startDiscovery()
+        // On the same Android network, the multicast announcement itself can also go missing.
+        val previousNetwork = pairing.getLong("last_network", 0L)
+        if (previousNetwork != 0L && previousNetwork == networkHandle) {
+            pairing.getString("last_service", null)?.let(::retryAddress)
+        }
     }
 
-    fun connectToMac(mac: DiscoveredMac) {
+    fun connectToMac(mac: DiscoveredMac) = connect(mac, retry = false)
+
+    private fun connect(mac: DiscoveredMac, retry: Boolean) {
         if (!visible) return
         clearConnection()
         val generation = connectionGeneration
@@ -175,6 +227,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeMac = mac
         _uiState.value = AppUiState.Connecting(mac.name)
         discoveryManager.stopDiscovery()
+        if (retry) {
+            // A stale address gets one bounded attempt. Only a successful pairing restores it.
+            pairing.edit { remove("last_address") }
+            addressRetry = viewModelScope.launch {
+                delay(5500)
+                if (generation == connectionGeneration) {
+                    clearConnection()
+                    startDiscovery()
+                }
+            }
+        }
         // Discovery and manual IP connections should share one authenticated pairing.
         fun codeKey(hostId: String?): String? {
             val id = if (mac.isManual || mac.hostId.isEmpty()) hostId ?: mac.hostId else mac.hostId
@@ -184,6 +247,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             clientID = clientID,
             deviceName = deviceName.trim().take(64).ifEmpty { "Android" },
             gridRows = gridRows,
+            expectedHost = mac.hostId.takeIf { retry },
             savedCode = { hostId -> codeKey(hostId)?.let { pairing.getString(it, null) } },
             onMessage = { message -> viewModelScope.launch {
                 if (generation == connectionGeneration) handleServerMessage(message, mac.name)
@@ -193,6 +257,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } },
             onPaired = { hostId, code -> viewModelScope.launch {
                 if (generation == connectionGeneration) {
+                    cancelAddressRetry()
+                    val remember = !mac.isManual && hostId == mac.hostId && mac.port == 62233 &&
+                        localComputer(mac.host) != null
+                    pairing.edit {
+                        putString("last_service", mac.serviceName.takeIf { remember })
+                        putString("last_address", mac.host.takeIf { remember })
+                        putLong("last_network", if (remember) networkHandle else 0L)
+                    }
                     codeKey(hostId)?.let { key -> pairing.edit { putString(key, code) } }
                 }
             } },
@@ -228,7 +300,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun chooseAnotherComputer() {
         chooseManually = true
-        pairing.edit { remove("direct_address") }
+        pairing.edit {
+            remove("direct_address")
+            remove("last_service")
+            remove("last_address")
+            remove("last_network")
+        }
         clearConnection()
         preferredHostId = ""
         prefs.edit { remove("preferred_host_id") }
@@ -253,15 +330,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.value = AppUiState.VersionMismatch(message.requiredVersion)
                 webSocketManager?.disconnect()
             }
-            is PageSync -> paired { if (it.isLocked) it else it.copy(pages = message.page) }
-            is SwitchToPage -> paired {
-                if (it.isLocked || message.pageID == LockedPage.ID) it else it.copy(targetPageID = message.pageID)
+            is PageSync -> paired { current ->
+                current.withPages(message.page, gridRows).also { next ->
+                    if (visiblePage != null && next.pages.none { it.id == visiblePage }) {
+                        visiblePage = null
+                        if (visible) webSocketManager?.pageVisible(null)
+                    }
+                }
             }
+            is SwitchToPage -> paired { it.requestPage(message.pageID) }
             is LockStateChanged -> paired {
                 if (it.isLocked == message.isLocked) it else {
                     lockGeneration++
                     visiblePage = null
-                    it.copy(isLocked = message.isLocked, pages = emptyList(), targetPageID = null, error = null)
+                    AppUiState.Paired(isLocked = message.isLocked)
                 }
             }
             is ErrorMessage -> paired { it.copy(error = message.message) }
@@ -330,14 +412,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestSync() { webSocketManager?.requestSync() }
 
-    fun updateSettings(input: String, rows: Int) {
+    fun updateSettings(input: String, rows: Int, portrait: Boolean) {
         val name = input.trim()
-        if (name.isEmpty() || name.length > 64 || rows !in 2..4 || (deviceName == name && gridRows == rows)) return
+        if (name.isEmpty() || name.length > 64 || rows !in 2..4) return
+        if (allowPortrait != portrait) {
+            allowPortrait = portrait
+            prefs.edit { putBoolean("allow_portrait", portrait) }
+        }
+        if (deviceName == name && gridRows == rows) return
         deviceName = name
         gridRows = rows
         prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }
-        clearConnection()
-        reconnectOrDiscover()
+        val current = activeMac
+        if (current != null && _uiState.value is AppUiState.Paired) {
+            connect(current, retry = !current.isManual && current.hostId.isNotEmpty())
+        } else {
+            clearConnection()
+            reconnectOrDiscover()
+        }
     }
 
     fun resetPairing() {

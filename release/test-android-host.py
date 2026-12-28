@@ -52,14 +52,14 @@ def describe(ui):
 def tap(label, rotation=None):
     for _ in range(8):
         ui = screen()
-        if rotation is not None and ui.get("rotation") != str(rotation):
+        if rotation is not None and ui.get("rotation") not in (("1", "3") if rotation == "landscape" else (str(rotation),)):
             time.sleep(0.3)
             continue
         for item in ui.iter("node"):
             package, text = item.get("package"), item.get("text", "")
             if item.get("enabled") != "true":
                 continue
-            notes = label == "Connect by IP" and package == APPLICATION_ID and text.lower() == "done"
+            notes = label in ("Settings", "Connect by IP") and package == APPLICATION_ID and text.lower() == "done"
             if not notes and label not in (text, item.get("content-desc"), item.get("class")):
                 continue
             x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
@@ -115,8 +115,12 @@ async def exercise_release(host, main, folder):
     launch = ("am", "start", "-W", "-n", f"{APPLICATION_ID}/com.example.macdeck.MainActivity")
     sdk = int(await asyncio.to_thread(shell, "getprop", "ro.build.version.sdk"))
     start, end = (1, 0) if PREVIEW else (0, 1)
-    await command(*launch)
     await rotate(start)
+    await command(*launch)
+    # The deck always starts in landscape. Opt in to portrait before the rotation check.
+    await asyncio.to_thread(tap, "Settings", "landscape")
+    await asyncio.to_thread(tap, "Allow portrait")
+    await asyncio.to_thread(tap, "Save")
     await asyncio.to_thread(tap, "Connect by IP", start)
     await asyncio.to_thread(enter, "10.0.2.2")
     await submit("Connect")
@@ -166,10 +170,18 @@ async def run(directory):
             return
         async with serve(host._handle_client, "127.0.0.1", 0, origins=[None]) as server:
             port = server.sockets[0].getsockname()[1]
-            process = await asyncio.create_subprocess_exec(
-                "adb", "shell", "am", "instrument", "-w", "-e", "testHost", f"{port},{client},{host.host_id},{code.hex()}",
-                "com.example.macdeck.test/androidx.test.runner.AndroidJUnitRunner", stdout=asyncio.subprocess.PIPE)
-            output, _ = await process.communicate()
+            usb = "--usb" in sys.argv
+            if usb:
+                subprocess.run(["adb", "-d", "reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}"], check=True)
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    "adb", *(["-d"] if usb else []), "shell", "am", "instrument", "-w", "-e", "usb", str(int(usb)),
+                    "-e", "testHost", f"{port},{client},{host.host_id},{code.hex()}",
+                    "com.example.macdeck.test/androidx.test.runner.AndroidJUnitRunner", stdout=asyncio.subprocess.PIPE)
+                output, _ = await process.communicate()
+            finally:
+                if usb:
+                    subprocess.run(["adb", "-d", "reverse", "--remove", f"tcp:{port}"], check=True)
             print(output.decode(errors="replace"))
             if process.returncode or not re.search(rb"OK \([1-9][0-9]* tests\)", output):
                 raise SystemExit("Android device tests failed")

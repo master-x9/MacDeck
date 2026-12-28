@@ -10,6 +10,25 @@ class MacDeckTest {
     private val key = DeckTile("one", 0, SystemControlTile("volumeUp"), iconData = "YWJj")
     private val page = DeckPage("main", "Main", 1, listOf(key, null))
 
+    @Test fun draftsAreFilteredAfterSyncAndStaleSwitchesAreIgnored() {
+        val draft = DeckPage("draft", "New", 2, List(19) { null } + key.copy(slotIndex = 19))
+        val waiting = AppUiState.Paired()
+        assertFalse(waiting.hasSnapshot)
+        val empty = waiting.requestPage("draft").withPages(listOf(draft), 2)
+        assertTrue(empty.hasSnapshot)
+        assertTrue(empty.pages.isEmpty())
+        assertNull(empty.targetPageID)
+        assertSame(empty, empty.requestPage("draft"))
+        val phone = empty.withPages(listOf(page, draft), 3)
+        assertEquals(listOf(page), phone.pages)
+        val added = phone.withPages(listOf(page, draft), 4)
+        assertNull(added.targetPageID)
+        assertEquals(listOf(page, draft), added.pages)
+        assertEquals("draft", added.requestPage("draft").targetPageID)
+        val locked = AppUiState.Paired(isLocked = true)
+        assertSame(locked, locked.withPages(listOf(page), 2).requestPage(page.id))
+    }
+
     @Test fun manualAddressesStayOnTheLocalNetwork() {
         for (value in listOf("10.0.2.2", "192.168.0.9", "172.16.0.1", "172.31.255.10", "169.254.3.8")) {
             val host = checkNotNull(localComputer(" $value "))
@@ -21,6 +40,17 @@ class MacDeckTest {
                              "10.0.1", "10.0.1.256", "10.0.1.1:80", "https://10.0.1.1")) {
             assertNull(value, localComputer(value))
         }
+    }
+
+    @Test fun onlyRetryTheSameAdvertisedServiceAtAPrivateAddress() {
+        val host = "studio-uuid"
+        val saved = rememberedComputer("Studio", "Studio", "192.168.1.9", host)!!
+        assertFalse(saved.isManual)
+        assertEquals(host, saved.hostId)
+        assertNull(rememberedComputer("Other", "Studio", saved.host, host))
+        assertNull(rememberedComputer("Studio", "Studio", "8.8.8.8", host))
+        assertNull(rememberedComputer("Studio", "Studio", null, host))
+        assertNull(rememberedComputer("Studio", "Studio", saved.host, ""))
     }
 
     @Test fun commandsIdentifyTheVisibleKeyAndOptIntoIconReuse() {

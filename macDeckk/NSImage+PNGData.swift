@@ -10,6 +10,18 @@ import AppKit
 
 extension NSImage {
 
+    /// A tinted Dock can turn every app key gray. Prefer the app's original artwork.
+    nonisolated static func deckIcon(at url: URL) -> NSImage {
+        if let bundle = Bundle(url: url),
+           let name = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+           !name.isEmpty, !name.contains("/"),
+           let file = bundle.url(forResource: (name as NSString).deletingPathExtension, withExtension: "icns"),
+           let image = NSImage(contentsOf: file) {
+            return image
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
     /// Renders the image into a 128×128 bitmap and returns PNG-encoded `Data`.
     ///
     /// This is the conversion step between `NSWorkspace.shared.icon(forFile:)`

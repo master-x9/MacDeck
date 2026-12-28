@@ -2,12 +2,19 @@ package com.example.macdeck
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import com.example.macdeck.ui.theme.Ice
+import com.example.macdeck.ui.theme.Panel
+import com.example.macdeck.ui.theme.SecondaryText
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,8 +52,9 @@ internal fun DeckPager(
     var lastUserPage by rememberSaveable { mutableStateOf(pages[firstUser].id) }
     var lastPage by rememberSaveable { mutableStateOf(pages[firstUser].id) }
 
-    // Observe the latest page IDs, even if a switch arrived before the pager was mounted.
-    LaunchedEffect(ids, state.targetPageID) {
+    // Resolve by ID before reporting visibility. An insertion can change the page at the old index.
+    val reportPage by rememberUpdatedState(onVisible)
+    LaunchedEffect(ids, state.targetPageID, state.isDisconnected) {
         val requested = state.targetPageID
         val index = when {
             requested in ids -> ids.indexOf(requested)
@@ -54,17 +62,13 @@ internal fun DeckPager(
             lastUserPage in ids -> ids.indexOf(lastUserPage)
             else -> firstUser
         }
-        if (index != pager.currentPage) pager.scrollToPage(index)
-        if (requested == ids[index]) {
-            // Clearing the request can recompose before the pager reports its new settled page.
-            lastPage = requested
-            onPageShown(requested)
-        }
-    }
-    LaunchedEffect(pager.settledPage, ids, state.isDisconnected) {
-        pages.getOrNull(pager.settledPage)?.let { page ->
+        if (index != pager.currentPage || pager.isScrollInProgress) pager.scrollToPage(index)
+        lastPage = ids[index]
+        if (requested == lastPage) onPageShown(lastPage)
+        snapshotFlow { pager.settledPage }.collect { settled ->
+            val page = pages.getOrNull(settled) ?: return@collect
             lastPage = page.id
-            if (!state.isDisconnected) onVisible(page.id)
+            if (!state.isDisconnected) reportPage(page.id)
             if (page.pageNumber > 0) lastUserPage = page.id
         }
     }
@@ -85,7 +89,7 @@ internal fun DeckPager(
 
     Column(Modifier.fillMaxSize()) {
         HorizontalPager(
-            state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
+            state = pager, modifier = Modifier.fillMaxWidth().weight(1f).alpha(if (state.isDisconnected) 0.4f else 1f),
             key = { pages[it].id }, userScrollEnabled = !state.isDisconnected
         ) { index ->
             val page = pages[index]
@@ -98,47 +102,69 @@ internal fun DeckPager(
                 })
         }
         val colors = IconButtonDefaults.iconButtonColors(
-            contentColor = Color(0xFFE2EBF7), disabledContentColor = Color(0xFF647183)
+            contentColor = SecondaryText, disabledContentColor = Color(0xFF495263)
         )
         Row(
-            Modifier.fillMaxWidth().height(48.dp).background(Color(0xFF101216)),
+            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onSync, colors = colors, enabled = !state.isDisconnected) {
-                Icon(Icons.Default.Refresh, "Sync deck")
+                Icon(Icons.Default.Refresh, "Sync deck", modifier = Modifier.size(22.dp))
             }
-            Row(
-                Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(colors = colors, onClick = { goTo(current - 1) }, enabled = current > 0) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous page")
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(colors = colors, onClick = { goTo(current - 1) },
+                    enabled = !state.isDisconnected && current > 0) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous page", Modifier.size(28.dp))
                 }
                 Box(Modifier.weight(1f, fill = false)) {
-                    TextButton(onClick = { menuOpen = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                        Text(pages[current].name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false))
-                        Text("  ${current + 1}/${pages.size}", fontSize = 12.sp, color = Color(0xFFA7BCD6))
-                        Icon(Icons.Default.ArrowDropDown, "Choose page", tint = Color.White)
+                    Column(Modifier.widthIn(min = 112.dp).heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp)).clickable(enabled = !state.isDisconnected,
+                            role = Role.Button, onClickLabel = "Choose page") { menuOpen = true }
+                        .semantics { stateDescription = "Page " + (current + 1) + " of " + pages.size }
+                        .padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(currentPage.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
+                                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false))
+                            Icon(Icons.Default.ExpandMore, "Choose page", Modifier.size(18.dp), tint = SecondaryText)
+                        }
+                        if (pages.size in 2..9) {
+                            Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                repeat(pages.size) { i ->
+                                    Box(Modifier.size(if (i == current) 16.dp else 5.dp, 5.dp)
+                                        .background(if (i == current) Ice else Color(0xFF465060), RoundedCornerShape(50)))
+                                }
+                            }
+                        } else if (pages.size > 9) {
+                            Text((current + 1).toString() + " of " + pages.size, color = SecondaryText,
+                                fontSize = 11.sp, lineHeight = 12.sp)
+                        }
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(expanded = menuOpen && !state.isDisconnected, onDismissRequest = { menuOpen = false },
+                        shape = RoundedCornerShape(18.dp), containerColor = Panel, modifier = Modifier.widthIn(min = 200.dp)) {
                         pages.forEachIndexed { i, page ->
                             DropdownMenuItem(
-                                text = { Text(page.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { if (page.pageNumber > 0)
+                                    Text(page.pageNumber.toString().padStart(2, '0'), color = SecondaryText, fontSize = 12.sp)
+                                    else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice) },
+                                text = { Text(page.name, color = if (i == current) Ice else Color.White,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 modifier = Modifier.semantics { selected = i == current },
-                                trailingIcon = { if (i == current) Icon(Icons.Default.Check, null) },
+                                trailingIcon = { if (i == current) Icon(Icons.Default.Check, null, tint = Ice) },
                                 onClick = { menuOpen = false; goTo(i) }
                             )
                         }
                     }
                 }
-                IconButton(colors = colors, onClick = { goTo(current + 1) }, enabled = current < pages.lastIndex) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next page")
+                IconButton(colors = colors, onClick = { goTo(current + 1) },
+                    enabled = !state.isDisconnected && current < pages.lastIndex) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next page", Modifier.size(28.dp))
                 }
             }
             IconButton(onClick = onSettings, colors = colors) {
-                Icon(Icons.Default.Settings, "Settings")
+                Icon(Icons.Default.Settings, "Settings", modifier = Modifier.size(22.dp))
             }
         }
     }

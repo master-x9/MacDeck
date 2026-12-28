@@ -153,9 +153,16 @@ final class DeckNetworkManager: ObservableObject {
     /// `PageStore.autoSwitchPageID(forFrontmostBundleID:)` by MacDeckApp.
     var autoSwitchPageResolver: ((String?) -> UUID?)?
 
-    /// Lets the Mac-side UI mirror an automatic page switch (so the sidebar
-    /// selection follows what the phone just jumped to).
-    var onAutoSwitchPage: ((UUID) -> Void)?
+    /// Run-mode folder links navigate the Mac without interrupting the phone.
+    var openLocalPage: ((UUID) -> Void)?
+    @Published private(set) var phonePageID: UUID?
+    var phoneRows: Int? { activePeer?.rows }
+    private var lastPhonePage: (client: String, id: UUID)?
+
+    func canShowOnPhone(_ page: DeckPage) -> Bool {
+        guard let peer = activePeer, !RemoteUnlockManager.shared.isLocked else { return false }
+        return page.hasKeys(rows: peer.rows)
+    }
 
     /// Where TRIGGER_SLOT commands get routed. Defaults to the shared engine.
     var actionEngine: SystemActionEngine = .shared
@@ -229,7 +236,6 @@ final class DeckNetworkManager: ObservableObject {
     private var peers: [UUID: Peer] = [:]
     private var activePeer: Peer?
     private var lastAutoSwitchedPageID: UUID?
-    private var switchingDesktop = false
     private var preferredPhone: String? {
         get { UserDefaults.standard.string(forKey: preferredPhoneKey) }
         set { UserDefaults.standard.set(newValue, forKey: preferredPhoneKey) }
@@ -251,9 +257,10 @@ final class DeckNetworkManager: ObservableObject {
             self?.objectWillChange.send()
             self?.sendLivePage()
         }
-        store.$selectedPageID.removeDuplicates().dropFirst().sink { [weak self] id in
-            guard let self, let id, !self.switchingDesktop else { return }
-            self.showOnPhone(id)
+        store.$selectedPageID.removeDuplicates().dropFirst().sink { [weak self] _ in
+            // @Published emits before the editor selection has been assigned.
+            guard self?.previewing == true else { return }
+            Task { @MainActor [weak self] in self?.refreshMonitors() }
         }.store(in: &integrationSubscriptions)
         let updates = Publishers.MergeMany([
             store.$pages.map { _ in () }.eraseToAnyPublisher(),
@@ -290,10 +297,8 @@ final class DeckNetworkManager: ObservableObject {
                 guard let self, store?.showBrowserControlPage == true else { return }
                 let appeared = !browserVisible && page != nil
                 browserVisible = page != nil
-                self.sendAllPages()
-                if appeared, let page, !RemoteUnlockManager.shared.isLocked {
-                    self.send(.switchToPage(pageID: page.id))
-                }
+                if appeared, let page { self.showOnPhone(page.id) }
+                else { self.sendAllPages() }
             }.store(in: &integrationSubscriptions)
         var hadCall = false
         DiscordCalls.shared.$page.receive(on: DispatchQueue.main).sink { [weak self, weak store] page in
@@ -303,7 +308,7 @@ final class DeckNetworkManager: ObservableObject {
             guard let self, let store, store.showDiscordPage else { return }
             self.sendAllPages()
             if appeared, !RemoteUnlockManager.shared.isLocked {
-                self.showOnPhone(DiscordCalls.pageID, updateDesktop: true)
+                self.showOnPhone(DiscordCalls.pageID)
             }
         }.store(in: &integrationSubscriptions)
     }
@@ -462,6 +467,7 @@ final class DeckNetworkManager: ObservableObject {
             for request in mixing.values where request.remote { request.task.cancel() }
             unlockTask?.cancel()
             activePeer = nil
+            phonePageID = nil
             refreshMonitors()
             lastAutoSwitchedPageID = nil
             status = listener == nil ? .disconnected : .waiting
@@ -599,9 +605,13 @@ final class DeckNetworkManager: ObservableObject {
         case .pageVisible(let id):
             guard !RemoteUnlockManager.shared.isLocked, id != peer.visiblePage else { return }
             if let id {
-                guard peer.lastPages.contains(where: { $0.id == id }) else { return }
+                guard let page = peer.lastPages.first(where: { $0.id == id }) else { return }
+                if page.pageNumber > 0, let client = peer.clientID {
+                    lastPhonePage = (client, id)
+                }
             } else if !peer.reportsPage { return }
             peer.visiblePage = id
+            phonePageID = id
             refreshMonitors()
             sendLivePage()
         case .keyInput(let pageID, let slot, let tileID, let request):
@@ -689,8 +699,10 @@ final class DeckNetworkManager: ObservableObject {
                 }
             }
         case .pageLink(let id, _):
-            guard pagesProvider?().contains(where: { $0.id == id }) == true else { return }
-            showOnPhone(id, updateDesktop: true)
+            guard let target = pagesProvider?().first(where: { $0.id == id }) else { return }
+            if !fromPhone { openLocalPage?(id) }
+            else if canShowOnPhone(target) { showOnPhone(id) }
+            else { send(.error(message: "This page has no keys in your phone layout.")) }
         case .multiAction(let first, let alternate):
             guard key.tileType.isValid else { return }
             let steps = secondSide.contains(key.id) ? alternate?.steps ?? first : first
@@ -904,31 +916,23 @@ final class DeckNetworkManager: ObservableObject {
 
     // MARK: - Sending
 
-    private func showOnPhone(_ id: UUID, updateDesktop: Bool = false) {
+    private func showOnPhone(_ id: UUID, force: Bool = false) {
         guard !RemoteUnlockManager.shared.isLocked else { return }
-        if previewing { Task { [weak self] in self?.refreshMonitors() } }
-        if updateDesktop, selectedPageID?() != id {
-            switchingDesktop = true
-            onAutoSwitchPage?(id)
-            switchingDesktop = false
-        }
-        sendAllPages()
+        sendAllPages(force: force)
         if activePeer?.lastPages.contains(where: { $0.id == id }) == true {
             send(.switchToPage(pageID: id))
         }
     }
 
     func syncToPhone() {
-        guard !RemoteUnlockManager.shared.isLocked else { return }
-        sendAllPages(force: true)
-        if let id = selectedPageID?() { send(.switchToPage(pageID: id)) }
+        if let id = selectedPageID?() { showOnPhone(id, force: true) }
     }
 
     private func sendLivePage() {
         guard let peer = activePeer, !RemoteUnlockManager.shared.isLocked else { return }
         if peer.reportsPage && peer.visiblePage == nil { return }
         guard let id = peer.visiblePage, let index = peer.lastPages.firstIndex(where: { $0.id == id }),
-              let source = pagesProvider?().first(where: { $0.id == id }) else { return sendAllPages() }
+              let source = pagesProvider?().first(where: { $0.id == id }), source.hasKeys(rows: peer.rows) else { return sendAllPages() }
         let page = source.phonePage(rows: peer.rows, active: isActive, display: display)
         let previous = peer.lastPages[index]
         guard page != previous else { return }
@@ -939,8 +943,14 @@ final class DeckNetworkManager: ObservableObject {
     private func sendAllPages(force: Bool = false) {
         guard let peer = activePeer, !RemoteUnlockManager.shared.isLocked,
               let pages = pagesProvider?() else { return }
-        if let id = peer.visiblePage, !pages.contains(where: { $0.id == id }) { peer.visiblePage = nil }
-        let visible = pages.map { $0.phonePage(rows: peer.rows, active: isActive, display: display) }
+        let visible = pages.compactMap { page in
+            page.hasKeys(rows: peer.rows) ? page.phonePage(rows: peer.rows, active: isActive, display: display) : nil
+        }
+        if let id = peer.visiblePage, !visible.contains(where: { $0.id == id }) {
+            peer.visiblePage = nil
+            phonePageID = nil
+            refreshMonitors()
+        }
         guard force || visible != peer.lastPages else { return }
         let update = ServerMessage.pageUpdate(visible, previous: force ? [] : peer.lastPages,
                                               reuseIcons: peer.supportsIconReuse, partial: peer.visiblePage != nil)
@@ -963,12 +973,16 @@ final class DeckNetworkManager: ObservableObject {
         if isLocked {
             peer.lastPages = []
             peer.visiblePage = nil
+            phonePageID = nil
             send(.switchToPage(pageID: LockedPageProvider.lockedPageID))
         } else {
-            sendAllPages()
-            let target = peer.lastPages.first { $0.id == DiscordCalls.pageID && DiscordCalls.shared.status == .active }?.id
-                ?? autoSwitchPageResolver?(AppFrontmostMonitor.shared.frontmostBundleID)
-                ?? selectedPageID?() ?? peer.lastPages.first?.id
+            sendAllPages(force: true)
+            let automatic = autoSwitchPageResolver?(AppFrontmostMonitor.shared.frontmostBundleID)
+            let remembered = lastPhonePage?.client == peer.clientID ? lastPhonePage?.id : nil
+            let candidates = [DiscordCalls.shared.status == .active ? DiscordCalls.pageID : nil,
+                              automatic, remembered, peer.lastPages.first { $0.pageNumber > 0 }?.id]
+            let target = candidates.compactMap { $0 }.first { id in peer.lastPages.contains { $0.id == id } }
+                ?? peer.lastPages.first?.id
             if let target { send(.switchToPage(pageID: target)) }
         }
     }
@@ -989,7 +1003,7 @@ final class DeckNetworkManager: ObservableObject {
         guard targetID != lastAutoSwitchedPageID else { return }
         lastAutoSwitchedPageID = targetID
         debugLog("Auto-switching to page \(targetID) for frontmost app \(bundleID ?? "nil")")
-        showOnPhone(targetID, updateDesktop: true)
+        showOnPhone(targetID)
     }
 
     func send(_ message: ServerMessage) {

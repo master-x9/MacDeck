@@ -13,6 +13,7 @@ import java.net.InetAddress
 /** One discovery session owns all of its callbacks, including late results after a rescan. */
 class DiscoveryManager(
     context: Context,
+    private val onServiceFound: (String) -> Unit,
     private val onServiceResolved: (DiscoveredMac) -> Unit,
     private val onServiceLost: (String) -> Unit,
     private val onFailure: () -> Unit
@@ -69,6 +70,7 @@ class DiscoveryManager(
         override fun onServiceFound(info: NsdServiceInfo) = dispatch {
             val name = info.serviceName
             if (name in registrations) return@dispatch
+            this@DiscoveryManager.onServiceFound(name)
             if (Build.VERSION.SDK_INT >= 34) watch(info) else enqueue(info)
         }
 

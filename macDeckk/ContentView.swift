@@ -25,12 +25,12 @@ struct ContentView: View {
     @State private var editor: KeyEditorRequest?
     @State private var editingPageID: UUID? = nil
     @State private var editingPageName: String = ""
-    @State private var isHoveringNewPage = false
-    @State private var isSyncing = false
+    @State private var showsSettings = false
     @State private var showsDevices = false
     @State private var localAddresses: [String] = []
     @State private var showsMarketplace = false
     @State private var showsReleaseNotes = false
+    @FocusState private var sidebarFocused: Bool
 
     var body: some View {
         NavigationSplitView {
@@ -40,6 +40,15 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .preferredColorScheme(.dark)
+        .tint(Color(red: 0.23, green: 0.54, blue: 0.97))
+        .defaultFocus($sidebarFocused, true, priority: .userInitiated)
+        .alert("Rename page", isPresented: Binding(get: { editingPageID != nil }, set: { if !$0 { editingPageID = nil } }),
+               presenting: editingPageID) { id in
+            TextField("Page name", text: $editingPageName)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { store.renamePage(id, to: editingPageName) }
+                .disabled(editingPageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .sheet(isPresented: $showsReleaseNotes, onDismiss: AppUpdates.shared.markReleaseNotesSeen) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("What’s new in MacDeck \(AppUpdates.version)").font(.title2.bold())
@@ -83,233 +92,144 @@ struct ContentView: View {
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
-            // Connection Device Card
-            deviceConnectionCard
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
-
-            Button(action: AppUpdates.shared.checkNow) {
-                HStack {
-                    Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
-                    Spacer()
-                    Text("v\(AppUpdates.version)").foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-            }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .padding(.horizontal, 16)
-
+        let live = store.allPages.filter { $0.pageNumber <= 0 && $0.hasKeys(rows: store.gridRows) }
+        return VStack(spacing: 0) {
             Button {
                 localAddresses = DeckNetworkManager.localAddresses()
                 showsDevices = true
             } label: {
-                HStack {
-                    Label("Devices", systemImage: "iphone.gen3")
-                    Spacer()
-                    Text("\(network.nearbyPhones.count) nearby").foregroundStyle(.secondary)
-                }
+                StatusPillView(status: network.status, nearby: network.nearbyPhones.count)
             }
-            .buttonStyle(.bordered)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .buttonStyle(.plain)
+            .help("Devices · Pair, switch or disconnect a phone")
+            .accessibilityLabel("Devices")
             .popover(isPresented: $showsDevices, arrowEdge: .trailing) { devicePicker }
+            .padding(.horizontal, 12).padding(.vertical, 14)
 
-            Button {
-                showsMarketplace = true
-            } label: {
-                Label("Marketplace", systemImage: "square.grid.2x2")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain).font(.callout)
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .sheet(isPresented: $showsMarketplace) { Marketplace() }
-
-            // Pages List
-            List(selection: $store.selectedPageID) {
-                // Section 1: User Configured Pages
-                Section {
-                    ForEach(store.pages) { page in
-                        pageRow(page)
-                            .tag(page.id)
-                    }
-                    .onMove { source, destination in
-                        store.movePage(from: source, to: destination)
-                    }
-                } header: {
-                    HStack {
-                        Text("Pages")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                            .tracking(0.6)
-
-                        Spacer()
-                        ProfileMenu()
-                        Button {
-                            withAnimation(.spring(response: 0.15, dampingFraction: 0.8)) {
-                                store.addPage()
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Add new page")
-                    }
+            HStack(spacing: 10) {
+                Text("Pages").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                ProfileMenu()
+                Button {
+                    store.addPage()
+                    runMode = false
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold)).frame(width: 20, height: 22)
                 }
+                .buttonStyle(.plain)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .help("Add a page")
+                .accessibilityLabel("Add a page")
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 5)
 
-                // Section 2: Dynamic Live Pages
-                if store.showRunningAppsPage || store.showBrowserControlPage || store.showOBSPage || store.showDiscordPage {
-                    Section {
-                        if store.showBrowserControlPage, let bp = store.browserMonitor.browserPage {
-                            browserControlRow(bp)
-                                .tag(bp.id)
+            List(selection: $store.selectedPageID) {
+                ForEach(store.pages) { page in
+                    pageRow(page).tag(page.id)
+                }
+                .onMove { store.movePage(from: $0, to: $1) }
+                if !live.isEmpty {
+                    Section("Live pages") {
+                        ForEach(live) { page in
+                            HStack(spacing: 10) {
+                                Image(systemName: liveSymbol(page.id)).foregroundStyle(.secondary).frame(width: 28)
+                                Text(page.name).lineLimit(1)
+                                Spacer()
+                                phoneIndicator(page)
+                            }
+                            .padding(.vertical, 6)
+                            .help(liveStatus(page))
+                            .tag(page.id)
                         }
-
-                        if store.showRunningAppsPage {
-                            runningAppsRow(store.runningAppsMonitor.runningAppsPage)
-                                .tag(store.runningAppsMonitor.runningAppsPage.id)
-                        }
-
-                        if store.showOBSPage, let op = store.obsMonitor.obsPage {
-                            obsRow(op)
-                                .tag(op.id)
-                        }
-
-                        if store.showDiscordPage, let call = DiscordCalls.shared.page {
-                            Label(call.name, systemImage: "phone.fill").tag(call.id)
-                        }
-                        if store.showDiscordPage, let dp = store.discordMonitor.discordPage {
-                            discordRow(dp)
-                                .tag(dp.id)
-                        }
-                    } header: {
-                        Text("Live pages")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                            .tracking(0.6)
                     }
                 }
             }
             .listStyle(.sidebar)
+            .focused($sidebarFocused)
             .scrollContentBackground(.hidden)
-            .frame(minHeight: 140)
 
-            Divider()
-
-            // Sidebar Settings & Security Drawer
-            ScrollView { SidebarBottomSection() }
-                .frame(maxHeight: 328)
-        }
-        .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 300)
-    }
-
-    // MARK: - Device Connection Card
-
-    private var deviceConnectionCard: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(statusColor.opacity(0.18))
-                    .frame(width: 32, height: 32)
-
-                Image(systemName: "iphone")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(statusColor)
+            Divider().padding(.horizontal, 14)
+            VStack(alignment: .leading, spacing: 4) {
+                Button { showsMarketplace = true } label: {
+                    Label("Marketplace", systemImage: "square.grid.2x2")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8).contentShape(Rectangle())
+                }
+                .sheet(isPresented: $showsMarketplace) { Marketplace() }
+                Button { showsSettings = true } label: {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8).contentShape(Rectangle())
+                }
+                .keyboardShortcut(",")
+                .sheet(isPresented: $showsSettings) {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Settings").font(.title2.bold())
+                            Spacer()
+                            Button("Done") { showsSettings = false }.keyboardShortcut(.defaultAction)
+                        }
+                        .padding(20)
+                        Divider()
+                        ScrollView { SidebarBottomSection() }
+                    }
+                    .frame(width: 446, height: 560)
+                }
             }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(deviceTitle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                Text(statusSubtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if case .connected = network.status {
-                Button("Disconnect") { network.disconnectDevice() }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .help("Disconnect the phone. Select the phone from Devices to connect again.")
-            }
-
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-                .shadow(color: statusColor.opacity(0.8), radius: 3)
+            .buttonStyle(.plain).font(.body).padding(12)
         }
-        .padding(10)
-        .proCard(cornerRadius: 12, shadowRadius: 4, shadowY: 2)
+        .navigationSplitViewColumnWidth(min: 198, ideal: 218, max: 280)
     }
 
-    private var statusColor: Color {
-        switch network.status {
-        case .disconnected: return .red
-        case .waiting: return .orange
-        case .connected: return .green
+    @ViewBuilder
+    private func phoneIndicator(_ page: DeckPage) -> some View {
+        if network.phonePageID == page.id {
+            Image(systemName: "iphone.gen3")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.mint)
+                .help("Showing on phone")
+                .accessibilityLabel("Showing on phone")
         }
     }
 
-    private var deviceTitle: String {
-        switch network.status {
-        case .connected(let deviceName): return deviceName
-        default: return "Phone connection"
+    private func liveSymbol(_ id: UUID) -> String {
+        switch id {
+        case BrowserMonitor.browserPageID: "safari"
+        case RunningAppsMonitor.runningAppsPageID: "app.badge.checkmark"
+        case OBSControlManager.obsPageID: "record.circle"
+        case DiscordCalls.pageID: "phone.fill"
+        default: "bubble.left.and.bubble.right"
         }
     }
 
-    private var statusSubtitle: String {
-        switch network.status {
-        case .disconnected: return "Service offline"
-        case .waiting: return "Waiting for connection…"
-        case .connected: return "Connected"
+    private func liveStatus(_ page: DeckPage) -> String {
+        switch page.id {
+        case RunningAppsMonitor.runningAppsPageID: "\(page.tiles.compactMap { $0 }.count) apps active"
+        case OBSControlManager.obsPageID: store.obsMonitor.isRecording ? "Recording" : (store.obsMonitor.isStreaming ? "Streaming" : "Connected")
+        case DiscordControlManager.discordPageID: "\(store.discordMonitor.pinnedChannels.count) pinned"
+        default: page.name
         }
     }
-
-    // MARK: - Page Row
 
     private func pageRow(_ page: DeckPage) -> some View {
-        HStack(spacing: 8) {
-            if editingPageID == page.id {
-                TextField("Page name", text: $editingPageName, onCommit: {
-                    store.renamePage(page.id, to: editingPageName)
-                    editingPageID = nil
-                })
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+        let rows = network.phoneRows ?? store.gridRows
+        return HStack(spacing: 10) {
+            miniDotMatrix(for: page)
+            Text(page.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            if !page.triggerBundleIDs.isEmpty {
+                Image(systemName: "bolt.fill").font(.caption).foregroundStyle(.secondary)
+                    .help("Auto-opens when a linked app launches")
+            }
+            Spacer(minLength: 0)
+            if !page.hasKeys(rows: rows) {
+                Text("Draft").font(.caption).foregroundStyle(.secondary)
+                    .help("Add a key in the first \(rows * 5) slots to show this page on the phone.")
             } else {
-                // 2×5 Mini Dot Matrix Preview
-                miniDotMatrix(for: page)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(page.name)
-                        .foregroundStyle(Color.white)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                        if !page.triggerBundleIDs.isEmpty {
-                            Image(systemName: "bolt.badge.app.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(Color.accentColor)
-                                .help("Auto-opens when a linked app launches")
-                        }
-                    }
-
-                    Text(keyCount(page))
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                }
-
-                Spacer()
+                phoneIndicator(page)
             }
         }
-        .padding(.vertical, 2)
+        .help(keyCount(page))
+        .padding(.vertical, 7)
         .contextMenu {
             Button("Rename Page") {
                 editingPageName = page.name
@@ -354,108 +274,6 @@ struct ContentView: View {
         store.setTriggerBundleIDs([bundleID], forPage: pageID)
     }
 
-    private func runningAppsRow(_ page: DeckPage) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(Color.green.opacity(0.18))
-                    .frame(width: 24, height: 24)
-
-                Image(systemName: "app.badge.checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.green)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Running Apps")
-                    .font(.system(size: 12, weight: .medium))
-                let appCount = page.tiles.compactMap({ $0 }).count
-                Text("\(appCount) apps active")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.68))
-            }
-
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func browserControlRow(_ page: DeckPage) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(Color.blue.opacity(0.18))
-                    .frame(width: 24, height: 24)
-
-                Image(systemName: "safari")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.blue)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(page.name)
-                    .font(.system(size: 12, weight: .medium))
-                Text("Browser stream")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.68))
-            }
-
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func obsRow(_ page: DeckPage) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(Color.red.opacity(0.18))
-                    .frame(width: 24, height: 24)
-
-                Image(systemName: "record.circle")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.red)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("OBS")
-                    .font(.system(size: 12, weight: .medium))
-                Text(store.obsMonitor.isRecording ? "Recording" : (store.obsMonitor.isStreaming ? "Streaming" : "Connected"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.68))
-            }
-
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func discordRow(_ page: DeckPage) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(Color.indigo.opacity(0.18))
-                    .frame(width: 24, height: 24)
-
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.indigo)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Discord")
-                    .font(.system(size: 12, weight: .medium))
-                let pinnedCount = store.discordMonitor.pinnedChannels.count
-                Text("\(pinnedCount) pinned")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.68))
-            }
-
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-
     private func keyCount(_ page: DeckPage) -> String {
         let visible = store.gridRows * 5
         let count = page.tiles.prefix(visible).compactMap { $0 }.count
@@ -469,8 +287,8 @@ struct ContentView: View {
         let empty = Set(page.cells(rows: store.gridRows).filter { page.tiles[$0.id] == nil }.map(\.id))
         return LazyVGrid(columns: columns, spacing: 2) {
             ForEach(0..<(store.gridRows * 5), id: \.self) { i in
-                Circle()
-                    .fill(empty.contains(i) ? Color.white.opacity(0.18) : Color.accentColor)
+                RoundedRectangle(cornerRadius: 0.8)
+                    .fill(empty.contains(i) ? Color.white.opacity(0.17) : Color(red: 0.53, green: 0.75, blue: 1))
                     .frame(width: 3, height: 3)
             }
         }
@@ -493,10 +311,15 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Devices").font(.headline)
             if case let .connected(deviceName) = network.status {
-                Label("Connected to \(deviceName)", systemImage: "checkmark.circle.fill")
+                HStack {
+                    Label(deviceName, systemImage: "checkmark.circle.fill").foregroundStyle(.mint).lineLimit(1)
+                    Spacer()
+                    Button("Disconnect") { network.disconnectDevice() }
+                        .help("Select your phone again in Devices to reconnect.")
+                }
                 Divider()
             }
-            if network.nearbyPhones.isEmpty {
+            if network.nearbyPhones.isEmpty && !network.isConnected {
                 Text("Open MacDeck on a phone on the same Wi-Fi and choose this computer.")
                     .foregroundStyle(.secondary)
                 if !localAddresses.isEmpty {
@@ -505,7 +328,7 @@ struct ContentView: View {
                         Text(localAddresses.joined(separator: " · ")).monospacedDigit().textSelection(.enabled)
                     }
                 }
-            } else {
+            } else if !network.nearbyPhones.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(network.nearbyPhones) { phone in
@@ -557,148 +380,97 @@ struct ContentView: View {
     // MARK: - Detail Canvas View
 
     private var detail: some View {
-        ZStack {
-            // Subtle dark titanium canvas gradient
-            LinearGradient(
-                colors: [Color(white: 0.11), Color(white: 0.07)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // Top Toolbar Bar
-                topToolbarBar
-
-                // Accessibility Alert Banner
-                if showAccessibilityBanner {
-                    accessibilityBanner
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                if let message = store.saveError ?? network.actionError {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange).font(.callout).padding(.top, 8)
-                }
-                if let page = store.activePage {
-                    GeometryReader { geometry in
-                        let editing = !isLivePage && !runMode
-                        let idealHeight = CGFloat(store.gridRows * 106 + 66)
-                        let deckHeight = editing ? min(idealHeight, max(210, geometry.size.height - 224)) : geometry.size.height - 28
-                        VStack(spacing: 12) {
-                            PhoneFrameGridView(selectedSlot: $selectedSlot, runMode: !editing, editor: $editor)
-                                .frame(height: deckHeight)
-                            if editing {
-                                let firstEmpty = page.firstOpenSlot(rows: store.gridRows)
-                                TileLibraryView(selectedSlot: Binding(
-                                    get: { selectedSlot ?? firstEmpty },
-                                    set: { selectedSlot = $0 }
-                                ), editor: $editor)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.horizontal, 18)
-                                .padding(.bottom, 12)
-                            }
+        VStack(spacing: 0) {
+            if showAccessibilityBanner {
+                accessibilityBanner.padding(.horizontal, 20).padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if let message = store.saveError ?? network.actionError {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.callout).padding(.horizontal, 16).padding(.top, 8)
+            }
+            if let page = store.activePage {
+                let editing = !isLivePage && !runMode
+                header(page)
+                GeometryReader { geometry in
+                    let height = geometry.size.height
+                    let library = editing ? min(326, max(180, height * (store.gridRows == 2 ? 0.44 : 0.36))) : 0
+                    VStack(spacing: 0) {
+                        PhoneFrameGridView(selectedSlot: $selectedSlot, runMode: !editing, editor: $editor)
+                            .frame(maxHeight: .infinity)
+                            .padding(.vertical, 14)
+                        if editing {
+                            let first = page.firstOpenSlot(rows: store.gridRows)
+                            TileLibraryView(selectedSlot: Binding(
+                                get: { selectedSlot ?? first },
+                                set: { selectedSlot = $0 }
+                            ), editor: $editor)
+                            .frame(height: library)
                         }
-                        .padding(.top, 12)
                     }
-                } else {
-                    ContentUnavailableView(
-                        "No Page Selected",
-                        systemImage: "square.grid.2x2",
-                        description: Text("Select a page from the sidebar or click + to create one.")
-                    )
+                    .frame(width: geometry.size.width, height: height)
                 }
-                Text("Made With ❤️ in India")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 10)
+            } else {
+                ContentUnavailableView("Choose a page", systemImage: "square.grid.2x2",
+                    description: Text("Select a page in the sidebar or click + to create one."))
             }
         }
+        .background(Color(red: 0.065, green: 0.073, blue: 0.09))
     }
 
-    private var isLivePage: Bool {
-        store.activePageIndex == nil
-    }
+    private var isLivePage: Bool { store.activePageIndex == nil }
 
-    // MARK: - Top Toolbar Bar
-
-    private var topToolbarBar: some View {
-        HStack(spacing: 12) {
-            if let activePage = store.activePage {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(activePage.name)
-                            .font(.system(size: 16, weight: .bold))
-                            .lineLimit(1)
-                            .foregroundStyle(.primary)
-
-                        if !isLivePage {
-                            Button {
-                                editingPageName = activePage.name
-                                editingPageID = activePage.id
-                            } label: {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
+    private func header(_ page: DeckPage) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Menu {
+                        ForEach(store.allPages) { item in
+                            Button(item.name) { store.selectedPageID = item.id }
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(page.name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
                         }
                     }
-
-                    Text(isLivePage ? "Live controls" : runMode ? "Click a key to run it" :
-                        selectedSlot.map { "Choose an action for key \($0 + 1)" } ??
-                        (activePage.firstOpenSlot(rows: store.gridRows) != nil
-                            ? keyCount(activePage) : "Layout full · Drag to replace a key"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .help("Choose a page to edit")
+                    if !isLivePage {
+                        Button {
+                            editingPageName = page.name
+                            editingPageID = page.id
+                        } label: {
+                            Image(systemName: "pencil").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Rename page").help("Rename page")
+                    }
                 }
+                Text(isLivePage ? liveStatus(page) : keyCount(page))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !isLivePage {
+                Picker("Mode", selection: $runMode) {
+                    Text("Edit").tag(false)
+                    Text("Run").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 120)
             }
 
-            Spacer()
-
-            Picker("Mode", selection: isLivePage ? .constant(true) : $runMode) {
-                Text("Edit").tag(false)
-                Text("Run").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 116)
-            .disabled(isLivePage)
-
-            StatusPillView(status: network.status).frame(maxWidth: 145)
-
-            // Sync to Phone Button
-            Button {
-                isSyncing = true
-                network.syncToPhone()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    isSyncing = false
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .rotationEffect(isSyncing ? .degrees(360) : .degrees(0))
-                        .animation(isSyncing ? .linear(duration: 0.6).repeatCount(1, autoreverses: false) : .default, value: isSyncing)
-
-                    Text("Sync to Phone")
-                        .font(.system(size: 12, weight: .medium))
-                }
+            Button(action: network.syncToPhone) {
+                Label("Show on Phone", systemImage: "iphone.gen3")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.vertical, 3).padding(.horizontal, 4)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!network.isConnected)
-            .tint(Color.accentColor)
+            .disabled(!network.canShowOnPhone(page))
+            .help(!network.isConnected ? "Connect a phone in Devices." :
+                network.canShowOnPhone(page) ? "Switch the phone to this page." : "Add a key that fits the phone layout.")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(
-            Color.black.opacity(0.2)
-                .background(.ultraThinMaterial)
-        )
-        .overlay(
-            Divider(),
-            alignment: .bottom
-        )
+        .padding(.horizontal, 26)
+        .padding(.top, 16).padding(.bottom, 6)
     }
 
     // MARK: - Accessibility Banner

@@ -39,9 +39,12 @@ final class AppUpdates {
                              userDriver: UpdatePrompt(hostBundle: .main, delegate: nil), delegate: nil)
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
     static let releaseNotes = """
+    • Edit any page without moving the phone. Choose Show on Phone to switch pages.
+    • Add the first visible key to put a draft in the phone’s page menu.
+    • Use Settings for live pages, trusted devices and updates.
+    • Drag MacDeck into System Settings from MacDeck → Permissions. The tray closes when access is granted.
     • Open Edit → Tools to add an app mixer, soundboard, text snippet or live reading.
-    • Choose Multi Action and enable Alternate on success to switch between two sets of steps.
-    • Click a key to change its size and assign phone gestures. Choose Run to try it on your Mac.
+    • Click a key to change its size or assign gestures. Choose Run to try it on your Mac.
     • Install an editable page from Marketplace. Use the menu beside Pages to back up or import your deck.
 
     Pair in Devices to use dials and the trackpad on Android.

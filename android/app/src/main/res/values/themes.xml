@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.MacDeck" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.MacDeck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#090B0F</item>
+        <item name="android:colorAccent">#86BEFF</item>
+    </style>
 </resources>

@@ -35,6 +35,32 @@ private let keyColors: [String: Color] = [
 ]
 private let selectionRing = Color(red: 0.39, green: 0.66, blue: 1)
 
+extension SystemControlAction {
+    var glyphColor: Color {
+        switch self {
+        case .brightnessUp, .brightnessDown, .kbBrightnessDown, .kbBrightnessUp, .keepAwake:
+            Color(red: 1, green: 0.78, blue: 0.42)
+        case .volumeUp, .volumeDown, .mute, .unlockMac:
+            Color(red: 0.38, green: 0.9, blue: 0.76)
+        case .quitFrontmostApp, .screenRecord, .emptyTrash:
+            Color(red: 1, green: 0.52, blue: 0.52)
+        case .dnd, .sleepMac:
+            Color(red: 0.78, green: 0.67, blue: 1)
+        default:
+            Color(red: 0.53, green: 0.75, blue: 1)
+        }
+    }
+
+    var keySymbol: String {
+        switch self {
+        case .brightnessUp, .brightnessDown, .playPause, .previousTrack, .nextTrack, .volumeUp,
+             .volumeDown, .mute, .keepAwake, .emptyTrash, .sleepMac:
+            defaultSystemImageName + ".fill"
+        default: defaultSystemImageName
+        }
+    }
+}
+
 struct KeyEditorRequest: Identifiable {
     let id = UUID()
     let slot: Int
@@ -61,10 +87,10 @@ struct PhoneFrameGridView: View {
             let target = selectedSlot ?? page.firstOpenSlot(rows: rows)
             VStack(spacing: 10) {
                 GeometryReader { geometry in
-                    let gap = rows == 4 ? 9.0 : 12.0
+                    let gap = rows == 4 ? 8.0 : 11.0
                     let width = (geometry.size.width - 40 - 4 * gap) / 5
                     let height = (geometry.size.height - 32 - CGFloat(rows - 1) * gap) / CGFloat(rows)
-                    let size = max(40, min(runMode ? 146 : 102, width, height).rounded(.down))
+                    let size = max(40, min(runMode ? 168 : 142, width, height).rounded(.down))
                     ZStack(alignment: .topLeading) {
                         ForEach(page.cells(rows: rows)) { cell in
                             gridKey(page: page, slot: cell.id, size: size, editable: editable, target: target,
@@ -78,37 +104,40 @@ struct PhoneFrameGridView: View {
                     .padding(.vertical, 16)
                     .background(
                         RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(Color(white: 0.043))
+                            .fill(Color(red: 0.032, green: 0.039, blue: 0.052))
                             .strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
                     )
                     .shadow(color: .black.opacity(0.32), radius: 12, y: 7)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                HStack {
+                HStack(spacing: 12) {
                     Picker("Preview", selection: $store.gridRows) {
                         ForEach(2...4, id: \.self) { Text("5 × \($0)").tag($0) }
                     }
-                    .labelsHidden().frame(width: 90)
-                    .help("Preview size. Set the phone layout in Android Settings.")
-                    Spacer()
-                    pageControls(page: page)
-                    Spacer()
+                    .labelsHidden().frame(width: 84)
+                    .help("Preview layout. Change the phone’s layout in Android Settings.")
+
+                    Spacer(minLength: 0)
                     if editable {
+                        Text(editingHint(page, target: target)).lineLimit(2).multilineTextAlignment(.center)
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if editable, let target {
                         Menu {
-                            if let target { keyMenu(slot: target, page: page) }
+                            keyMenu(slot: target, page: page)
                         } label: {
-                            Label(target.map { "Key \($0 + 1)" } ?? "Grid full", systemImage: "plus")
+                            Label("Key \(target + 1)", systemImage: "plus")
                         }
-                        .disabled(target == nil)
-                        .frame(width: 106)
-                        .help("Make a folder, link to another page, or build a Multi Action.")
+                        .frame(width: 98)
+                        .help("Create a folder, link to another page or build a Multi Action.")
                     } else {
-                        Label("Run", systemImage: "play.fill").foregroundStyle(.mint).frame(width: 90)
+                        pageControls(page: page)
                     }
                 }
                 .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: 570)
+                .frame(maxWidth: 700)
             }
             .padding(.horizontal, 18)
             .onChange(of: store.selectedPageID) { _, _ in clearSelection() }
@@ -204,27 +233,28 @@ struct PhoneFrameGridView: View {
         folderSlot = nil
     }
 
+    private func editingHint(_ page: DeckPage, target: Int?) -> String {
+        let rows = network.phoneRows ?? store.gridRows
+        if !page.hasKeys(rows: rows) {
+            return page.hasKeys(rows: 4) ? "Draft · Add a key in the first \(rows * 5) slots to show it on the phone."
+                : "Draft · Add a key to include this page on the phone."
+        }
+        if let target { return "Choose an action for key \(target + 1) or drag it onto the deck." }
+        return "Drag an action onto a key to replace it."
+    }
+
     private func pageControls(page: DeckPage) -> some View {
         let pages = store.allPages
         let index = pages.firstIndex { $0.id == page.id } ?? 0
-        return HStack(spacing: 12) {
+        return HStack {
             Button("Previous Page", systemImage: "chevron.left") {
                 if index > 0 { store.selectedPageID = pages[index - 1].id }
-            }.disabled(index == 0).labelStyle(.iconOnly)
-            Menu {
-                ForEach(pages) { other in
-                    Button(other.name) { store.selectedPageID = other.id }
-                }
-            } label: {
-                Text("\(page.name)  ·  \(index + 1) / \(pages.count)")
-                    .lineLimit(1).monospacedDigit()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 186)
+            }.disabled(index == 0)
             Button("Next Page", systemImage: "chevron.right") {
                 if index + 1 < pages.count { store.selectedPageID = pages[index + 1].id }
-            }.disabled(index + 1 >= pages.count).labelStyle(.iconOnly)
+            }.disabled(index + 1 >= pages.count)
         }
+        .labelStyle(.iconOnly)
     }
 
     @ViewBuilder
@@ -287,8 +317,8 @@ struct PhoneFrameGridView: View {
         case .app:
             guard let bundleID = payload.bundleID, let name = payload.appName else { return }
             let appIcon: NSImage = AppsCache.shared.apps.first(where: { $0.bundleID == bundleID })?.icon ?? {
-                let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? ""
-                return path.isEmpty ? NSImage() : NSWorkspace.shared.icon(forFile: path)
+                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return NSImage() }
+                return NSImage.deckIcon(at: url)
             }()
             store.assignAppTile(bundleID: bundleID, name: name, icon: appIcon, toSlot: slot)
         case .control:
@@ -377,18 +407,29 @@ private struct DeckKeyView: View {
     }
 
     private var face: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.17, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: min(size * 0.17, 24), style: .continuous)
         let tint = tile?.keyColor.flatMap { keyColors[$0] }
         let outline: Color = selected || targeted ? selectionRing : active ? .mint : .white.opacity(hovered ? 0.42 : 0.15)
         return ZStack {
-            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.13, green: 0.145, blue: 0.17))
-            if let tint { shape.fill(tint.opacity(0.34)) }
-            shape.fill(LinearGradient(colors: [.white.opacity(hovered ? 0.13 : 0.055), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom))
+            shape.fill(tile == nil ? Color(white: 0.067) : Color(red: 0.098, green: 0.114, blue: 0.142))
+            if let tint { shape.fill(tint.opacity(0.37)) }
+            shape.fill(LinearGradient(colors: [highlight.opacity(hovered ? 0.18 : 0.105), .clear, .black.opacity(0.22)], startPoint: .top, endPoint: .bottom))
             if let tile {
                 VStack(spacing: size * 0.055) {
                     if let level = dragLevel ?? tile.level, let style = tile.control {
                         LevelGauge(level: level, style: style, size: size, muted: active && dragLevel == nil)
                             .frame(height: size * 0.55)
+                    } else if case .systemControl(let action) = tile.tileType, tile.hasCustomIcon != true {
+                        VStack(spacing: 2) {
+                            Image(systemName: action.keySymbol)
+                                .font(.system(size: size * (tile.detail == nil ? 0.35 : 0.26), weight: .medium))
+                            if let detail = tile.detail {
+                                Text(detail).font(.system(size: size * 0.12, weight: .semibold)).monospacedDigit()
+                                    .lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                        }
+                        .foregroundStyle(tint == nil ? action.glyphColor : .white)
+                        .frame(height: size * 0.55)
                     } else if tile.progress == nil, let detail = tile.detail {
                         Text(detail).font(.system(size: size * 0.20, weight: .semibold, design: .rounded))
                             .monospacedDigit().minimumScaleFactor(0.54).lineLimit(2)
@@ -407,7 +448,7 @@ private struct DeckKeyView: View {
                             .tint(.mint).frame(width: size * 0.8, height: 2)
                     }
                     Text(tile.progress != nil ? tile.detail ?? tile.label : tile.label)
-                        .font(.system(size: min(14, max(10, size * 0.13)), weight: .semibold))
+                        .font(.system(size: min(17, max(10, size * 0.135)), weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.82)
                         .frame(width: width * 0.88)
                 }.foregroundStyle(.white)
@@ -417,14 +458,20 @@ private struct DeckKeyView: View {
                     .foregroundStyle(selected || targeted ? selectionRing : .white.opacity(0.33))
             }
             if active {
-                Capsule().fill(.mint).frame(width: size * 0.27, height: 3)
-                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 5)
+                Circle().fill(.mint).frame(width: size * 0.065, height: size * 0.065)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(size * 0.1)
             }
             shape.strokeBorder(outline, lineWidth: active || selected || targeted ? 2 : 1)
         }
         .frame(width: width, height: height)
         .background(shape.fill(.black).offset(y: 3))
         .contentShape(shape)
+    }
+
+    private var highlight: Color {
+        if active { return .mint }
+        if tile?.keyColor == nil, case .systemControl(let action) = tile?.tileType { return action.glyphColor }
+        return tile == nil && !hovered ? .clear : .white
     }
 }
 

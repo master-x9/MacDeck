@@ -47,6 +47,42 @@ struct MacDeckChecks {
             return
         }
 
+        let trayIcon = PermissionAppIcon(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+        trayIcon.image = NSApp.applicationIconImage
+        let dragged = trayIcon.draggingItem()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        precondition(pasteboard.writeObjects([dragged.item as! NSURL]))
+        precondition(pasteboard.string(forType: .fileURL) == Bundle.main.bundleURL.absoluteString)
+        precondition(PermissionTray.Pane.accessibility.settingsURL.query == "Privacy_Accessibility")
+        precondition(PermissionTray.Pane.screenRecording.settingsURL.query == "Privacy_ScreenCapture")
+        if CommandLine.arguments.contains("--tray") {
+            var granted: PermissionTray.Pane?
+            let panel = PermissionTray.present(.accessibility) { $0 == granted }
+            try await Task.sleep(for: .milliseconds(600))
+            precondition(panel.isVisible)
+            PermissionTray.present(.screenRecording) { $0 == granted }
+            granted = .accessibility
+            try await Task.sleep(for: .milliseconds(650))
+            precondition(panel.isVisible, "An old grant closed the new tray")
+            granted = .screenRecording
+            try await Task.sleep(for: .milliseconds(650))
+            precondition(!panel.isVisible)
+            granted = nil
+            PermissionTray.present(.accessibility) { $0 == granted }
+            await Task.yield()
+            granted = .accessibility
+            try await Task.sleep(for: .milliseconds(650))
+            precondition(!panel.isVisible)
+            var checks = 0
+            PermissionTray.present(.screenRecording) { _ in checks += 1; return false }
+            try await Task.sleep(for: .milliseconds(150))
+            panel.close()
+            let before = checks
+            try await Task.sleep(for: .milliseconds(650))
+            precondition(checks == before && !panel.isVisible)
+            print("Permission tray grant, switching and manual dismissal checks passed")
+        }
         if CommandLine.arguments.contains("--silent-audio") { try await checkSoundboard(in: home) }
         let directory = support.appendingPathComponent("PhoneDeck", isDirectory: true)
         let file = directory.appendingPathComponent("pages.json")
@@ -124,6 +160,18 @@ struct MacDeckChecks {
         precondition(reloaded.pages == store.pages)
         let page = store.activePage!
         let phone = page.phonePage(rows: 2, active: { $0.id == sequence.id })
+        var draft = DeckPage(name: "Draft", pageNumber: 7)
+        precondition(!draft.hasKeys(rows: 4))
+        draft.tiles[15] = DeckTile(slotIndex: 15, tileType: .systemControl(action: .mute))
+        precondition(!draft.hasKeys(rows: 3) && draft.hasKeys(rows: 4))
+        for control in SystemControlAction.allCases {
+            precondition(NSImage(systemSymbolName: control.keySymbol, accessibilityDescription: nil) != nil, control.keySymbol)
+        }
+        draft.tiles[0] = DeckTile(slotIndex: 0, tileType: .systemControl(action: .mute), hasCustomIcon: true,
+                                  iconData: Data([3, 2, 1]))
+        let custom = draft.phonePage(rows: 4, active: { _ in false })
+        precondition(custom.tiles[15]?.hasCustomIcon == false)
+        precondition(custom.tiles[0]?.hasCustomIcon == true && custom.tiles[0]?.iconData == Data([3, 2, 1]))
         precondition(phone.tiles.count == 10 && phone.tiles[2]?.isActive == true)
         precondition(phone.tiles[2]?.tileType == .shortcut(name: "Cue") && page.tiles[19] != nil)
         let wire = try JSONEncoder().encode(ServerMessage.pageSync([phone]))
@@ -137,7 +185,7 @@ struct MacDeckChecks {
         let network = DeckNetworkManager()
         network.pagesProvider = { store.pages }
         network.selectedPageID = { store.selectedPageID }
-        network.onAutoSwitchPage = { store.selectedPageID = $0 }
+        network.openLocalPage = { store.selectedPageID = $0 }
         network.trigger(pageID: page.id, slot: 19, tileID: UUID())
         precondition(store.selectedPageID == page.id)
         network.trigger(pageID: LockedPageProvider.lockedPageID, slot: 0, tileID: nil)
@@ -531,7 +579,7 @@ struct MacDeckChecks {
         store.assignTile(DeckTile(slotIndex: 1, tileType: sequence), toSlot: 1)
         network.pagesProvider = { store.pages }
         network.selectedPageID = { store.selectedPageID }
-        network.onAutoSwitchPage = { store.selectedPageID = $0 }
+        network.openLocalPage = { store.selectedPageID = $0 }
         network.observeIntegrations(in: store)
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -557,6 +605,40 @@ struct MacDeckChecks {
                 if let code = network.pairingCode {
                     try code.write(to: home.appendingPathComponent("code"), atomically: true, encoding: .utf8)
                 }
+            }
+            let edit = home.appendingPathComponent("edit-pages")
+            if FileManager.default.fileExists(atPath: edit.path) {
+                try FileManager.default.removeItem(at: edit)
+                store.selectedPageID = store.pages[1].id
+                store.addPage()
+                precondition(!network.canShowOnPhone(store.activePage!))
+                store.assignTile(DeckTile(slotIndex: 19, tileType: .systemControl(action: .mute)), toSlot: 19)
+                precondition(!network.canShowOnPhone(store.activePage!))
+                network.syncToPhone()
+            }
+            let show = home.appendingPathComponent("show-page")
+            let firstKey = home.appendingPathComponent("first-key")
+            if FileManager.default.fileExists(atPath: firstKey.path) {
+                try FileManager.default.removeItem(at: firstKey)
+                store.moveTile(from: 19, to: 0)
+                precondition(network.canShowOnPhone(store.activePage!))
+            }
+            let lastKey = home.appendingPathComponent("last-key")
+            if FileManager.default.fileExists(atPath: lastKey.path) {
+                try FileManager.default.removeItem(at: lastKey)
+                store.removeTile(atSlot: 0)
+                precondition(!network.canShowOnPhone(store.activePage!))
+            }
+            let empty = home.appendingPathComponent("empty-deck")
+            if FileManager.default.fileExists(atPath: empty.path) {
+                try FileManager.default.removeItem(at: empty)
+                store.pages = [DeckPage(name: "Empty", pageNumber: 1)]
+                store.selectedPageID = store.pages.first?.id
+            }
+            if FileManager.default.fileExists(atPath: show.path) {
+                try FileManager.default.removeItem(at: show)
+                store.selectedPageID = store.pages[1].id
+                network.syncToPhone()
             }
             if FileManager.default.fileExists(atPath: rename.path) {
                 try FileManager.default.removeItem(at: rename)

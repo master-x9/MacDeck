@@ -28,15 +28,7 @@ struct SidebarBottomSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Header
-            Text("Host settings")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.secondary.opacity(0.8))
-                .tracking(0.6)
-                .padding(.horizontal, 4)
-
-            // Dynamic Stream Switches
-            VStack(spacing: 6) {
+            VStack(spacing: 12) {
                 HStack {
                     Image(systemName: "arrow.clockwise.circle")
                         .font(.system(size: 12))
@@ -50,7 +42,8 @@ struct SidebarBottomSection: View {
                         set: { newValue in launchAtLogin.setEnabled(newValue) }
                     ))
                     .toggleStyle(.switch)
-                    .controlSize(.mini)
+                    .controlSize(.small)
+                    .accessibilityLabel("Start at Login")
                 }
 
                 HStack {
@@ -63,7 +56,8 @@ struct SidebarBottomSection: View {
                     Spacer()
                     Toggle("", isOn: $store.showRunningAppsPage)
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .accessibilityLabel("Running Apps Page")
                 }
 
                 HStack {
@@ -76,7 +70,8 @@ struct SidebarBottomSection: View {
                     Spacer()
                     Toggle("", isOn: $store.showBrowserControlPage)
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .accessibilityLabel("Browser Control")
                 }
 
                 HStack {
@@ -92,7 +87,8 @@ struct SidebarBottomSection: View {
                         set: { newValue in authenticateForToggle(newValue) }
                     ))
                     .toggleStyle(.switch)
-                    .controlSize(.mini)
+                    .controlSize(.small)
+                    .accessibilityLabel("Unlock from Phone")
                 }
 
                 HStack {
@@ -108,7 +104,8 @@ struct SidebarBottomSection: View {
                     }
                     Toggle("", isOn: $store.showOBSPage)
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .accessibilityLabel("OBS Page")
                 }
 
                 HStack {
@@ -124,13 +121,14 @@ struct SidebarBottomSection: View {
                     }
                     Toggle("", isOn: $store.showDiscordPage)
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .accessibilityLabel("Discord Page")
                 }
                 if store.showDiscordPage {
                     if calls.needsPhotoPermission {
                         Button("Allow Discord profile pictures…") {
-                            if !CGRequestScreenCaptureAccess(), let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
+                            if !CGRequestScreenCaptureAccess() {
+                                PermissionTray.open(.screenRecording)
                             }
                         }.font(.caption).buttonStyle(.link)
                         .help("Allow Screen Recording to read the avatar area of visible Discord DM rows.")
@@ -144,7 +142,7 @@ struct SidebarBottomSection: View {
                     }
                 }
             }
-            .padding(10)
+            .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.white.opacity(0.04))
@@ -214,7 +212,8 @@ struct SidebarBottomSection: View {
             Divider()
                 .padding(.vertical, 2)
 
-            // Footer Developer Credits
+            Button("Check for Updates…", action: AppUpdates.shared.checkNow)
+                .padding(.horizontal, 4)
             HStack(spacing: 4) {
                 Text("Built by")
                     .font(.system(size: 10))
@@ -231,6 +230,8 @@ struct SidebarBottomSection: View {
                 .buttonStyle(.plain)
 
                 Spacer()
+                Text("Made in India").font(.caption).foregroundStyle(.secondary)
+                Spacer()
 
                 Text("v\(AppUpdates.version)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -238,7 +239,7 @@ struct SidebarBottomSection: View {
             }
             .padding(.horizontal, 4)
         }
-        .padding(12)
+        .padding(18)
         .sheet(isPresented: $showPasswordSheet) {
             remoteUnlockPasswordSheet
         }
