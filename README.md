@@ -34,7 +34,7 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 The 1.4.0 candidate adds these controls. Published builds may have fewer tools. Use a matching desktop host and Android app.
 
-If a computer does not appear on the same Wi-Fi, open **Devices** on the desktop. Tap **Connect by IP** on the phone and enter a local IPv4 address shown there. Select your phone on the desktop and scan or type the pairing code. The phone remembers a working address. Use **Cancel** or **Settings → Choose a computer** to return to discovery. Guest Wi-Fi that isolates devices still blocks connections.
+If a computer does not appear on the same Wi-Fi, open **Devices** on the desktop. Tap **Connect by IP** on the phone and enter a local IPv4 address shown there. Select your phone on the desktop and scan or type the pairing code. If the keyboard covers **Connect** or **Pair** in landscape, press **Go** or **Enter** to submit the field. The phone remembers a working address. Use **Cancel** or **Settings → Choose a computer** to return to discovery. Guest Wi-Fi that isolates devices still blocks connections.
 
 New decks start with nine controls and an empty space at key 9. Existing decks keep their saved positions.
 
