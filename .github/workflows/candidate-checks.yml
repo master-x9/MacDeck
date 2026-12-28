@@ -114,22 +114,26 @@ jobs:
           python -B release/test-android-host.py
           adb uninstall com.example.macdeck.test
           adb uninstall com.example.macdeck
-      - name: Launch optimized APKs and exercise in-place preview upgrade
+      - name: Launch optimized APKs and exercise both in-place upgrades
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
           curl -fsSL --retry 3 https://github.com/master-x9/MacDeck/releases/download/1.3.1/MacDeck-Preview-1.3.1.apk -o previous.apk
           echo 'cb6c6dd15b86465805e7a83dc956ee9f8b94a7b30f3f9d447741584248e18839  previous.apk' | sha256sum -c -
           apksigner verify previous.apk
+          curl -fsSL --retry 3 https://github.com/master-x9/MacDeck/releases/download/2026.11.27.2/MacDeck.apk -o original.apk
+          echo '506fa70b37b88742cba8667db56fb02daa350643f05a8be8f40be7592fa88232  original.apk' | sha256sum -c -
+          apksigner verify original.apk
           # Only sign test copies. The existing release and its signing key stay untouched.
           key="$RUNNER_TEMP/fixture.p12"
           keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -keypass android -alias fixture \
             -dname "CN=MacDeck CI fixture" -validity 2 -keyalg RSA -keysize 2048
           apksigner sign --ks "$key" --ks-pass pass:android --out baseline.apk previous.apk
+          apksigner sign --ks "$key" --ks-pass pass:android --out legacy.apk original.apk
           for variant in preview release; do
             apksigner sign --ks "$key" --ks-pass pass:android --out "$variant.apk" "apks/$variant/app-$variant-unsigned.apk"
           done
           bash release/check-android.sh preview.apk baseline.apk
-          bash release/check-android.sh release.apk
+          bash release/check-android.sh release.apk legacy.apk
       - name: Pair the optimized APK, rotate and reconnect
         run: '"$RUNNER_TEMP/host/bin/python" -B release/test-android-host.py --installed'

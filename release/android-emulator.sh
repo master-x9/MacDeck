@@ -27,6 +27,8 @@ done
 adb shell input keyevent KEYCODE_WAKEUP
 if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 adb shell settings put system screen_off_timeout 1800000
+# Dismiss the one-time full-screen tutorial on the disposable device.
+adb shell settings put secure immersive_mode_confirmations confirmed
 for field in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$field" 0
 done

@@ -24,17 +24,32 @@ def shell(*args):
 
 
 def tap(label):
-    for _ in range(5):
+    visible = []
+    for _ in range(8):
         result = shell("uiautomator", "dump", "/sdcard/macdeck-ui.xml")
         if "dumped" not in result.lower():
             time.sleep(0.5)
             continue
+        visible = []
         for item in ET.fromstring(shell("cat", "/sdcard/macdeck-ui.xml")).iter("node"):
-            if label in (item.get("text"), item.get("content-desc"), item.get("class")) and item.get("enabled") == "true":
-                x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
-                shell("input", "tap", str((x + right) // 2), str((y + bottom) // 2))
-                return
-    raise AssertionError(f"Missing accessible control {label}")
+            package, text = item.get("package"), item.get("text", "")
+            if text and item.get("class") != "android.widget.EditText":
+                visible.append((package, re.sub(r"[0-9a-f]{8,}", "…", text[:50], flags=re.I)))
+            if item.get("enabled") != "true":
+                continue
+            notes = label == "Connect by IP" and package == "com.example.macdeck" and text.lower() == "done"
+            if not notes and label not in (text, item.get("content-desc"), item.get("class")):
+                continue
+            x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
+            if x >= right or y >= bottom:
+                continue
+            print("Tapping", "release notes" if notes else label, x, y, right, bottom, flush=True)
+            shell("input", "tap", str((x + right) // 2), str((y + bottom) // 2))
+            if notes:
+                break
+            return
+        time.sleep(0.3)
+    raise AssertionError(f"Missing accessible control {label}. Visible labels {visible[:15]}")
 
 
 def enter(text):
@@ -93,12 +108,17 @@ async def run(directory):
             if shell("getprop", "ro.kernel.qemu") != "1" and shell("getprop", "ro.boot.qemu") != "1":
                 raise SystemExit("The installed app test requires a disposable emulator")
             async with serve(host._handle_client, "127.0.0.1", 62233, origins=[None]):
-                await exercise_release(host, main, folder)
+                try:
+                    await exercise_release(host, main, folder)
+                except Exception:
+                    print("Host status", host.status, "folder selected", store.selected_page_id == folder.id,
+                          "folder visible", host.visible_page == folder.id)
+                    raise
             return
         async with serve(host._handle_client, "127.0.0.1", 0, origins=[None]) as server:
             port = server.sockets[0].getsockname()[1]
             process = await asyncio.create_subprocess_exec(
-                "adb", "shell", "am", "instrument", "-w", "-e", "testHost", f"{port},{client},{code.hex()}",
+                "adb", "shell", "am", "instrument", "-w", "-e", "testHost", f"{port},{client},{host.host_id},{code.hex()}",
                 "com.example.macdeck.test/androidx.test.runner.AndroidJUnitRunner", stdout=asyncio.subprocess.PIPE)
             output, _ = await process.communicate()
             print(output.decode(errors="replace"))

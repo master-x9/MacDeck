@@ -27,6 +27,21 @@ notes = args.notes.read_text().strip()
 if not notes:
     parser.error("Provide release notes for the update prompt")
 base = f"https://github.com/master-x9/MacDeck/releases/download/{args.tag}/"
+if args.apk:
+    # The original com.example.macdeck distribution has a different signer from Preview.
+    expected = "c1ff25da98e1818f0c0976a4d446cdfd72bb8615e5bfcd333bb344403d0faea0"
+    verified = subprocess.run(["apksigner", "verify", "--print-certs", args.apk], capture_output=True,
+                              text=True, check=True)
+    signers = re.findall(r" certificate SHA-256 digest: ([0-9a-f]{64})$", verified.stdout, re.M)
+    if signers != [expected]:
+        raise SystemExit("APK signer differs from the published MacDeck.apk. Check the release keystore.")
+    subprocess.run(["zipalign", "-c", "-P", "16", "4", args.apk], check=True)
+    badging = subprocess.check_output(["aapt", "dump", "badging", args.apk], text=True)
+    package = re.search(r"^package: name='com\.example\.macdeck' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
+    if not package or int(package[1]) <= 1 or "application-debuggable" in badging:
+        raise SystemExit("Expected a non-debug MacDeck.apk newer than the original release")
+    android_version = int(package[1]), package[2]
+
 if args.app:
     project = Path(__file__).resolve().parents[1]
     bins = project / "Vendor/Sparkle/bin"
@@ -91,20 +106,15 @@ if args.app:
 end
 ''')
 if args.apk:
-    subprocess.run(["apksigner", "verify", args.apk], check=True)
-    badging = subprocess.check_output(["aapt", "dump", "badging", args.apk], text=True)
-    package = re.search(r"^package: name='com.example.macdeck' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
-    if not package:
-        raise SystemExit("Unexpected Android package metadata")
     apk = args.out / "MacDeck.apk"
     if apk.resolve() != args.apk.resolve():
         shutil.copy2(args.apk, apk)
-    manifest = dict(tag=args.tag, versionCode=int(package[1]), versionName=package[2], notes=notes,
+    manifest = dict(tag=args.tag, versionCode=android_version[0], versionName=android_version[1], notes=notes,
                     sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
     (args.out / "android-update.json").write_text(json.dumps(manifest, indent=2))
 if args.windows_zip:
     with zipfile.ZipFile(args.windows_zip) as archive:
-        if "WinDeck.exe" not in archive.namelist() or ".portable" not in archive.namelist():
+        if not {"WinDeck.exe", ".portable", "current/WinDeck.exe", "current/sq.version"}.issubset(archive.namelist()):
             raise SystemExit("Expected a Velopack WinDeck portable ZIP")
         metadata = ET.fromstring(archive.read("current/sq.version"))
         if metadata.findtext("{*}metadata/{*}id") != "WinDeck":

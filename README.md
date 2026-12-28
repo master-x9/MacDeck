@@ -32,6 +32,10 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 ## Build a deck in the current source
 
+The 1.4.0 candidate adds these controls. Published builds may have fewer tools. Use a matching desktop host and Android app.
+
+If a computer does not appear on the same Wi-Fi, open **Devices** on the desktop. Tap **Connect by IP** on the phone and enter a local IPv4 address shown there. Select your phone on the desktop and scan or type the pairing code. The phone remembers a working address. Use **Cancel** or **Settings → Choose a computer** to return to discovery. Guest Wi-Fi that isolates devices still blocks connections.
+
 New decks start with nine controls and an empty space at key 9. Existing decks keep their saved positions.
 
 1. In **Edit**, select an empty key. Click an action in the library or drag it onto a key. Drag one configured key onto another to swap them. Click a configured key on Mac or double-click on Windows to edit its label, icon and color.
@@ -105,8 +109,8 @@ The Mac host runs **unsandboxed** by design — sandboxing silently blocks `CGEv
 | Platform | Package | Direct link |
 | --- | --- | --- |
 | macOS (Apple silicon) | `MacDeck.dmg` — 2.4 MB | [**Download for Mac**](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) |
-| Windows x64 | `WinDeck-Setup.exe` — 37 MB | [**Download for Windows**](https://github.com/master-x9/MacDeck/releases/latest/download/WinDeck-Setup.exe) |
-| Android | `MacDeck.apk` — 13 MB | [**Download for Android**](https://github.com/master-x9/MacDeck/releases/download/2026.11.27.2/MacDeck.apk) |
+| Windows x64 | Setup installer or portable ZIP | [**Windows downloads**](https://github.com/master-x9/MacDeck/releases/latest) |
+| Android | MacDeck Preview APK | [**Android downloads**](https://github.com/master-x9/MacDeck/releases/latest) |
 
 Every build, plus per-file SHA-256 checksums, lives on the [releases page](https://github.com/master-x9/MacDeck/releases/latest). Mirror: [macdeck.fun](https://macdeck.fun/#download).
 
@@ -116,7 +120,7 @@ Every build, plus per-file SHA-256 checksums, lives on the [releases page](https
 # macOS
 shasum -a 256 ~/Downloads/MacDeck.dmg
 # Windows PowerShell
-Get-FileHash .\WinDeck-Setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck*Setup.exe -Algorithm SHA256
 ```
 
 Compare against the hash on the release entry before opening anything.
@@ -132,7 +136,7 @@ Compare against the hash on the release entry before opening anything.
 
 ### Windows
 
-1. Run `WinDeck-Setup.exe` once. If you're coming from an old portable ZIP, quit that copy first.
+1. Run the WinDeck Setup EXE once. If you're coming from an old portable ZIP, quit that copy first.
 2. Allow WinDeck on **private networks** if Windows Firewall asks.
 3. Keep the Discord desktop client installed and open if you want the Discord page.
 
@@ -146,7 +150,7 @@ Compare against the hash on the release entry before opening anything.
 
 1. Start the host on your computer and leave it running.
 2. Open the Android app and pick your computer by name from discovery.
-3. Open **Devices** on the computer, select your phone, and enter the displayed pairing code in the Android app.
+3. Open **Devices** on the computer, select your phone, and scan the QR code or type the displayed pairing code in the Android app.
 4. In the desktop editor, create a page — name it **Everyday**.
 5. Drag **Volume Up** from the tile library onto an empty slot, then **Sync to Phone**.
 6. Tap the tile on your phone. The volume moves. Add your most-used app to the next slot.
@@ -262,7 +266,7 @@ Full procedure in [`release/README.md`](release/README.md): bump the Mac build n
 | Symptom | Check |
 | --- | --- |
 | Phone can't find the computer | Host running? Same subnet? Guest Wi-Fi isolates clients. Discovery is Bonjour `_macdeck._tcp` on `62233` — confirm the firewall allows it. |
-| Pairing request never resolves | Open **Devices** on the desktop and select your phone. MacDeck 1.3.0 requires the matching Android app. |
+| Pairing request never resolves | Open **Devices** on the desktop and select your phone. Use the matching Android app and desktop host. |
 | Media, brightness or shortcut tiles do nothing | Grant Accessibility (macOS) and retry. On Windows, check the process isn't running unelevated against an elevated app. |
 | Discord tiles stay empty | Discord desktop open and in English, not tray-only. macOS also needs Accessibility. |
 | OBS page blank | WebSocket server enabled in OBS, matching port and password, `Save & Reconnect` pressed. |
@@ -298,7 +302,7 @@ Built by [@master-x9](https://github.com/master-x9). Thanks to the OBS WebSocket
 
 <div align="center">
 
-**[Download for Mac](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) · [Download for Windows](https://github.com/master-x9/MacDeck/releases/latest/download/WinDeck-Setup.exe) · [Download for Android](https://github.com/master-x9/MacDeck/releases/download/2026.11.27.2/MacDeck.apk)**
+**[Download for Mac](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) · [Download for Windows](https://github.com/master-x9/MacDeck/releases/latest) · [Download for Android](https://github.com/master-x9/MacDeck/releases/latest)**
 
 [macdeck.fun](https://macdeck.fun/) · [Support the project](https://macdeck.fun/)
 

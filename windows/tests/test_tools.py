@@ -423,13 +423,14 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
         clipboard, gui, proc = Mock(), Mock(), Mock()
         gui.GetForegroundWindow.return_value = 10
         proc.GetWindowThreadProcessId.return_value = (20, -1)
-        clipboard.GetClipboardSequenceNumber.side_effect = [4, 5, 6, 6, 7, 7]
+        clipboard.GetClipboardData.return_value = "My secret\r\nline two"
+        clipboard.GetClipboardSequenceNumber.side_effect = [4, 5, 6, 6, 7]
         with patch.dict(sys.modules, dict(win32clipboard=clipboard, win32gui=gui, win32process=proc,
                                           win32con=Mock(CF_UNICODETEXT=13, VK_CONTROL=17))), patch("time.sleep"):
             with self.assertRaises(deck_tools.ActionError):
                 deck_tools.insert_text(self.text.action, self.engine)
             self.engine.tap_combo.assert_not_called()
-            clipboard.CloseClipboard.assert_called_once()
+            self.assertEqual(clipboard.CloseClipboard.call_count, 2)
             deck_tools.insert_text(self.text.action, self.engine)
             self.engine.tap_combo.assert_called_once_with([17], ord("V"))
             clipboard.SetClipboardText.assert_called_with("My secret\r\nline two", 13)
@@ -437,7 +438,12 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(deck_tools.ActionError):
                 deck_tools.insert_text(self.text.action, self.engine)
             self.engine.tap_combo.assert_called_once()
-            self.assertEqual(clipboard.CloseClipboard.call_count, 3)
+            gui.GetForegroundWindow.side_effect = None
+            clipboard.GetClipboardData.return_value = "a different clipboard"
+            with self.assertRaisesRegex(deck_tools.ActionError, "clipboard changed"):
+                deck_tools.insert_text(self.text.action, self.engine)
+            self.engine.tap_combo.assert_called_once()
+            self.assertEqual(clipboard.CloseClipboard.call_count, 8)
 
     def test_mixer_lists_available_audio_sessions(self):
         api, pythoncom = Mock(), Mock()

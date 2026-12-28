@@ -5,6 +5,7 @@ import androidx.biometric.BiometricManager.Authenticators
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.*
 import org.junit.Rule
@@ -169,6 +170,21 @@ class DeckPagerTest {
             state.value = AppUiState.Paired(listOf(second))
         }
         compose.onNodeWithText("Go back").assertIsDisplayed()
+    }
+
+    @Test fun hostSwitchStaysOnAnExistingFolderAfterRecreation() {
+        val restore = StateRestorationTester(compose)
+        val folder = page.copy(id = "folder", name = "Studio", tiles = emptyList())
+        state.value = AppUiState.Paired(listOf(page, folder))
+        restore.setContent {
+            DeckPager(state.value, rows.value, rememberDeckImages(), { _, _, _ -> },
+                { state.value = state.value.copy(targetPageID = null) }, {}, {}, onVisible = { seen.add(it) })
+        }
+        compose.runOnIdle { state.value = state.value.copy(targetPageID = folder.id) }
+        compose.onNodeWithText("Studio").assertIsDisplayed()
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Studio").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(folder.id, seen.last()) }
     }
 
     @Test fun holdingVolumeRepeatsButHoldingPlayRunsOnce() {

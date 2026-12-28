@@ -24,7 +24,9 @@ The key faces carry the color. Use graphite recesses (#101216), slate caps (#252
 
 The interactions draw on Elgato’s guides to [page keys](https://help.elgato.com/hc/en-us/articles/4410312027277-Elgato-Stream-Deck-Pages), [folders](https://help.elgato.com/hc/en-us/articles/360027957912-Elgato-Stream-Deck-Using-Folders), [Multi Actions](https://help.elgato.com/hc/en-us/articles/360027960912-Elgato-Stream-Deck-Multi-Actions) and [mobile layouts](https://help.elgato.com/hc/en-us/articles/16549072466445-Elgato-Stream-Deck-Mobile-2-0-How-to-change-Keypad-Layout). MacDeck keeps its own files, protocol and visual identity.
 
-## Results from the local build
+## Initial editor results
+
+For 1.4.0 builds and release checks, see the [current verification record](DECK-ROADMAP.md#verification-record).
 
 The five implementation steps above are complete in source. Start with the [editor walkthrough](README.md#build-a-deck-in-the-current-source). The 100× target applies to a specific edit with unchanged artwork. A first connection, changed artwork and manual sync still transfer the necessary image data.
 
@@ -37,7 +39,7 @@ The five implementation steps above are complete in source. Start with the [edit
 
 The phone checks use 20 keys with 16 KiB of artwork each. Both tests require the update to be smaller than 1% of the full JSON and reconstruct the complete page to check equality. The editor check uses 100 sample app icons at 16 KiB each. These are serialized bytes before transport overhead. They measure transfer size only. Android was built twice with the same preview settings except for release optimization.
 
-### What passed
+### Initial editor checks
 
 - **Mac** — Apple silicon release build, signature verification after extraction, saved deck migration and backup, key identity, delayed steps, cancellation and encrypted loopback. An isolated AppKit window opened Studio, returned via Back and opened the key inspector.
 - **OBS simulation** — An acknowledged scene change continued to the next action. A rejected command, second press, missing response or disconnected server stopped the remaining steps. A late reply after cancellation was ignored.
@@ -56,7 +58,7 @@ tests/check-mac.sh --transport
 python3 -B -m unittest discover -s release -p 'test_*.py'
 ```
 
-With the Android SDK and JDK configured, run the following in `android/`. This machine used installed SDK Build Tools 37.0.0 via a local Gradle override. The project defaults are unchanged. Connected tests need an Android device or emulator.
+Use Android SDK Platform 35, Build Tools 37.0.0 and a compatible JDK. CI uses JDK 25. Run the following in `android/`. Connected tests need a disposable device or emulator. The optional host test uses the CI loopback fixture.
 
 ```sh
 ./gradlew :app:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assemblePreview :app:assembleRelease :app:lintDebug :app:lintPreview :app:lintRelease

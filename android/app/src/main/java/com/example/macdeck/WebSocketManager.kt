@@ -12,10 +12,10 @@ class WebSocketManager(
     private val clientID: String,
     private val deviceName: String,
     private val gridRows: Int,
-    private val savedCode: String?,
+    private val savedCode: (String?) -> String?,
     private val onMessage: (ServerMessage) -> Unit,
     private val onCodeRequested: () -> Unit,
-    private val onPaired: (String) -> Unit,
+    private val onPaired: (String?, String) -> Unit,
     private val onDisconnected: () -> Unit
 ) {
     companion object {
@@ -25,6 +25,7 @@ class WebSocketManager(
 
     private val clientNonce = ByteArray(32).also(random::nextBytes)
     private var hostNonce: ByteArray? = null
+    private var hostId: String? = null
     private var webSocket: WebSocket? = null
     private var session: SecureDeckSession? = null
     private var code: String? = null
@@ -57,8 +58,11 @@ class WebSocketManager(
                             hostNonce = Base64.decode(message.getString("nonce"), Base64.NO_WRAP).also {
                                 require(it.size == 32)
                             }
-                            if (message.getBoolean("needsCode") || savedCode == null) onCodeRequested()
-                            else submitCode(savedCode)
+                            hostId = message.optString("hostId").takeIf {
+                                it.length == 36 && runCatching { java.util.UUID.fromString(it) }.isSuccess
+                            }
+                            val known = if (message.getBoolean("needsCode")) null else savedCode(hostId)
+                            if (known == null || !submitCode(known)) onCodeRequested()
                             Unit
                         }
                         "versionMismatch", "pairingPending" -> onMessage(json.decodeFromString<ServerMessage>(text))
@@ -84,7 +88,7 @@ class WebSocketManager(
                         if (!paired) {
                             require(message is PairingApproved)
                             paired = true
-                            onPaired(requireNotNull(code))
+                            onPaired(hostId, requireNotNull(code))
                         }
                     }
                     if (message is PageSync) {

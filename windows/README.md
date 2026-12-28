@@ -4,9 +4,9 @@ WinDeck pairs with the MacDeck Android app over Wi-Fi. The desktop editor has a 
 
 ## Run and pair
 
-1. Run **WinDeck-Setup.exe** once. If you used the old portable ZIP, quit that copy before starting the installed app. WinDeck checks for updates on launch and every four hours. Choose **Yes** in the version-and-release-notes prompt to download, install and restart. The desktop window uses Edge WebView2. If it is unavailable, WinDeck opens the dashboard in the default browser.
+1. Run the WinDeck Setup EXE. Quit any portable copy before starting the installed app. You can also extract the complete portable ZIP and run WinDeck.exe.
 2. Connect the phone and PC to the same local network. If Windows Firewall asks, allow WinDeck on the private network.
-3. Open MacDeck on Android and choose the PC if prompted. On the PC, open **Devices** and select the phone. Scan the QR code or enter the displayed code on the phone. Click **Disconnect** to end the session, or select the phone again from **Devices** to reconnect. To remove the pairing, choose **Forget** under **Devices → Trusted phones**. Both apps need the secure-pairing update.
+3. Open MacDeck on Android and choose the PC if prompted. If discovery stalls, open **Devices** on the PC and enter a displayed local address under **Connect by IP** on Android. Select your phone on the PC. Scan the QR code or enter the displayed code on Android.
 
 The phone uses Bonjour/mDNS service `_macdeck._tcp` and WebSocket port 62233. The desktop dashboard listens on loopback port 62234. Pages and trusted devices are stored in the current Windows user's AppData/Roaming/WinDeck directory.
 

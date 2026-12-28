@@ -175,21 +175,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeMac = mac
         _uiState.value = AppUiState.Connecting(mac.name)
         discoveryManager.stopDiscovery()
-        val codeKey = "pairing_code." + mac.hostId
+        // Discovery and manual IP connections should share one authenticated pairing.
+        fun codeKey(hostId: String?): String? {
+            val id = if (mac.isManual || mac.hostId.isEmpty()) hostId ?: mac.hostId else mac.hostId
+            return id.takeIf { it.isNotEmpty() }?.let { "pairing_code.$it" }
+        }
         webSocketManager = WebSocketManager(
             clientID = clientID,
             deviceName = deviceName.trim().take(64).ifEmpty { "Android" },
             gridRows = gridRows,
-            savedCode = mac.hostId.takeIf { it.isNotEmpty() }?.let { pairing.getString(codeKey, null) },
+            savedCode = { hostId -> codeKey(hostId)?.let { pairing.getString(it, null) } },
             onMessage = { message -> viewModelScope.launch {
                 if (generation == connectionGeneration) handleServerMessage(message, mac.name)
             } },
             onCodeRequested = { viewModelScope.launch {
                 if (generation == connectionGeneration) _uiState.value = AppUiState.EnterPairingCode(mac.name)
             } },
-            onPaired = { code -> viewModelScope.launch {
-                if (generation == connectionGeneration && mac.hostId.isNotEmpty()) {
-                    pairing.edit { putString(codeKey, code) }
+            onPaired = { hostId, code -> viewModelScope.launch {
+                if (generation == connectionGeneration) {
+                    codeKey(hostId)?.let { key -> pairing.edit { putString(key, code) } }
                 }
             } },
             onDisconnected = { viewModelScope.launch {

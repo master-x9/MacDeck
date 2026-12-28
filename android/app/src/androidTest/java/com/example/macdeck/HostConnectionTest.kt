@@ -13,16 +13,16 @@ class HostConnectionTest {
     @Test fun connectAndOpenFolderOnWinDeck() {
         val fixture = InstrumentationRegistry.getArguments().getString("testHost")
         assumeNotNull(fixture)
-        val (port, id, code) = fixture!!.split(",")
+        val (port, id, hostId, code) = fixture!!.split(",")
         val events = LinkedBlockingQueue<Any>()
         fun read() = events.poll(10, TimeUnit.SECONDS) ?: error("Timed out waiting for WinDeck")
-        val connection = WebSocketManager(id, "Emulator", 4, code,
+        val connection = WebSocketManager(id, "Emulator", 4, { host -> if (host == hostId) code else null },
             { events.add(it) }, { events.add("challenge") },
-            { events.add("paired") }, { events.add("disconnected") })
+            { host, _ -> events.add(host ?: "missing ID") }, { events.add("disconnected") })
         try {
             connection.connect("10.0.2.2", port.toInt())
             check(read() is PairingPending)
-            check(read() == "paired")
+            check(read() == hostId)
             check(read() is PairingApproved)
             val (main, folder) = (read() as PageSync).page
             val key = checkNotNull(main.tiles.first())

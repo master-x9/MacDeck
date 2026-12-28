@@ -175,13 +175,22 @@ def insert_text(action, engine):
         win32clipboard.EmptyClipboard()
         text = action["target"].replace("\r\n", "\n").replace("\n", "\r\n")
         win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
-        revision = win32clipboard.GetClipboardSequenceNumber()
     finally:
         win32clipboard.CloseClipboard()
     if paste:
-        if (target != win32gui.GetForegroundWindow() or not interactive_desktop()
-                or win32clipboard.GetClipboardSequenceNumber() != revision):
-            raise ActionError("The foreground app or clipboard changed before pasting.")
+        # Windows can finish creating companion text formats on the first close.
+        win32clipboard.OpenClipboard()
+        try:
+            if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT) or \
+                    win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT) != text:
+                raise ActionError("The clipboard changed before pasting.")
+            revision = win32clipboard.GetClipboardSequenceNumber()
+        finally:
+            win32clipboard.CloseClipboard()
+        if not interactive_desktop() or target != win32gui.GetForegroundWindow():
+            raise ActionError("The foreground app changed before pasting.")
+        if win32clipboard.GetClipboardSequenceNumber() != revision:
+            raise ActionError("The clipboard changed before pasting.")
         engine.tap_combo([win32con.VK_CONTROL], ord("V"))
         time.sleep(0.10)
 

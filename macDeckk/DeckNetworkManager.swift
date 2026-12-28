@@ -212,6 +212,7 @@ final class DeckNetworkManager: ObservableObject {
 
     private struct PairingChallenge: Encodable {
         var type = "secureChallenge"
+        let hostId = DeckNetworkManager.hostID
         let nonce: Data
         let needsCode: Bool
     }

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,8 +42,8 @@ internal fun DeckPager(
     val pager = rememberPagerState(initialPage = firstUser, pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
-    var lastUserPage by remember { mutableStateOf(pages[firstUser].id) }
-    var lastPage by remember { mutableStateOf(pages[firstUser].id) }
+    var lastUserPage by rememberSaveable { mutableStateOf(pages[firstUser].id) }
+    var lastPage by rememberSaveable { mutableStateOf(pages[firstUser].id) }
 
     // Observe the latest page IDs, even if a switch arrived before the pager was mounted.
     LaunchedEffect(ids, state.targetPageID) {
@@ -54,7 +55,11 @@ internal fun DeckPager(
             else -> firstUser
         }
         if (index != pager.currentPage) pager.scrollToPage(index)
-        if (requested == ids[index]) onPageShown(requested)
+        if (requested == ids[index]) {
+            // Clearing the request can recompose before the pager reports its new settled page.
+            lastPage = requested
+            onPageShown(requested)
+        }
     }
     LaunchedEffect(pager.settledPage, ids, state.isDisconnected) {
         pages.getOrNull(pager.settledPage)?.let { page ->

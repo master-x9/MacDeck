@@ -32,6 +32,7 @@ class ReleaseTests(unittest.TestCase):
         path = self.root / "portable.zip"
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("WinDeck.exe", "launcher")
+            archive.writestr("current/WinDeck.exe", "application")
             archive.writestr(".portable", "")
             archive.writestr("current/sq.version", f'<package xmlns="urn:nuspec"><metadata>'
                              f'<id>{identity}</id><version>1.2.2</version></metadata></package>')
@@ -100,6 +101,28 @@ class ReleaseTests(unittest.TestCase):
                 self.run_release("--app", self.mac_app())
         self.assertFalse((self.out / "MacDeck-update.zip").exists())
         self.assertFalse((self.out / "homebrew-macdeck").exists())
+
+    def test_only_original_channel_signer_can_create_a_feed(self):
+        apk = self.root / "candidate.apk"
+        apk.write_bytes(b"signed")
+        signer = "c1ff25da98e1818f0c0976a4d446cdfd72bb8615e5bfcd333bb344403d0faea0"
+        with patch("subprocess.run") as run, patch("subprocess.check_output") as badging:
+            run.return_value.stdout = "Signer #1 certificate SHA-256 digest: " + "0" * 64
+            with self.assertRaisesRegex(SystemExit, "signer"):
+                self.run_release("--apk", apk)
+            run.return_value.stdout = "V2 Signer: certificate SHA-256 digest: " + signer + "\n"
+            good = "package: name='com.example.macdeck' versionCode='5' versionName='1.4.0'"
+            for metadata in (good.replace("macdeck", "macdeck.preview"), good.replace("5", "1"),
+                             good.replace("com.", "comX"), good + "\napplication-debuggable"):
+                badging.return_value = metadata
+                with self.assertRaises(SystemExit):
+                    self.run_release("--apk", apk)
+            self.assertFalse((self.out / "android-update.json").exists())
+            badging.return_value = good
+            self.run_release("--apk", apk)
+        manifest = json.loads((self.out / "android-update.json").read_text())
+        self.assertEqual((manifest["versionCode"], manifest["versionName"]), (5, "1.4.0"))
+        self.assertEqual(manifest["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest())
 
     def test_invalid_apk_signature_stops_release(self):
         apk = self.root / "unsigned.apk"

@@ -417,7 +417,7 @@ class NetworkManager:
         )
         await phone.socket.send(json.dumps({
             "type": "secureChallenge", "nonce": base64.b64encode(host_nonce).decode(),
-            "needsCode": remembered is None,
+            "needsCode": remembered is None, "hostId": self.host_id,
         }))
         return True
 

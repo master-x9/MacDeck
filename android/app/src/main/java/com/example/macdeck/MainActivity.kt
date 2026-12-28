@@ -267,17 +267,19 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        if (uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
-                            uiState is AppUiState.SelectingMac) {
+                        val searching = uiState is AppUiState.Searching || uiState is AppUiState.DiscoveryFailed ||
+                            uiState is AppUiState.SelectingMac
+                        if (searching || uiState is AppUiState.Connecting || uiState is AppUiState.PairingPending) {
                             TextButton(
-                                onClick = viewModel::enterAddress,
+                                onClick = if (searching) viewModel::enterAddress else viewModel::chooseAnotherComputer,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
-                            ) { Text("Connect by IP", color = Color.White) }
+                            ) { Text(if (searching) "Connect by IP" else "Cancel", color = Color.White) }
                         }
                         val paired = uiState as? AppUiState.Paired
                         val locked = paired?.isLocked == true
                         LaunchedEffect(locked) { if (locked) showSettings = false }
-                        if (paired == null || (!locked && paired.pages.isEmpty())) {
+                        if (uiState !is AppUiState.EnterAddress && uiState !is AppUiState.EnterPairingCode &&
+                            (paired == null || (!locked && paired.pages.isEmpty()))) {
                             IconButton(
                                 onClick = { showSettings = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
@@ -287,7 +289,7 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        if (showSettings && !locked) {
+                        if (showSettings && !locked && uiState !is AppUiState.EnterPairingCode && uiState !is AppUiState.EnterAddress) {
                             SettingsDialog(
                                 currentName = viewModel.deviceName,
                                 currentGridRows = viewModel.gridRows,

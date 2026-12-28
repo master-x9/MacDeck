@@ -1,12 +1,26 @@
 # Publishing in-app updates
 
+## Check a 1.4.0 candidate
+
+The [candidate workflow](../.github/workflows/candidate-checks.yml) runs on the separate test branch. It has read-only repository permissions and creates temporary Actions artifacts. The Windows job builds unsigned x64 packages and runs both the installed and portable hosts in isolated profiles. The Android build job supplies the same APKs to all three emulator jobs. A local test host accepts connections only from the runner’s loopback interface.
+
+CI signs disposable copies of the original 1.0 and Preview 1.3.1 APKs and both candidates with one temporary key to test Android upgrade behavior. Check the actual release signatures separately. For Preview, use the key that signed the [1.3.1 APK](https://github.com/master-x9/MacDeck/releases/tag/1.3.1). Run this command with `ANDROID_HOME` pointing at the Android SDK to check the package name, signer continuity, version increase and alignment without installing anything.
+
+```sh
+VERIFY_ONLY=1 bash release/check-android.sh MacDeck-Preview-1.4.0.apk MacDeck-Preview-1.3.1.apk
+```
+
+The original Android app uses `com.example.macdeck` and its own update feed. The `--apk` option checks the SHA-256 signer fingerprint from the [original distribution](https://github.com/master-x9/MacDeck/releases/tag/2026.11.27.2) before preparing that feed. Preview uses `com.example.macdeck.preview` and updates by installing the next matching preview APK. Never put a Preview APK or a CI test APK in the original channel.
+
+## Prepare a release
+
 For Windows beta releases, pass a prerelease version such as `1.2.3-beta.1` to `windows.ps1` or the **Build Windows Beta** workflow. Publish the resulting Windows assets under a dedicated GitHub tag (for example `windows-1.2.3-beta.1`) with **Set as a pre-release** enabled. Keep the stable Mac/Android release and feeds unchanged. Include `releases.win.json`, the full `.nupkg`, and `WinDeck-Setup.exe`; beta installations opt into prereleases based on their installed version.
 
 Install the first updater-enabled build manually on each device. For the secure-pairing release, publish the matching desktop and Android assets and feeds together. Existing desktop pairings must be set up again from Devices. Use `release/notes-1.3.0.txt` when packaging version 1.3.0. Keep each platform's version independent. Increase the Mac build number and marketing version, the Windows semantic version, or the Android versionCode and versionName when that platform changes.
 
 1. On macOS, run `release/setup-sparkle.sh` once before building in Xcode. Build and sign MacDeck, including its embedded Sparkle framework. Use the MacDeck update-signing identity in the release machine's login Keychain. The public key is in Info.plist. Preserve the private key for future updates.
 2. Put the release notes in a plain text file. Run `python3 release/prepare-updates.py TAG NOTES.txt --app /path/to/MacDeck.app --out release/out`. This copies the app into staging, ad-hoc signs it (including nested code), strictly verifies its signature, creates both MacDeck.dmg and MacDeck-update.zip from that signed copy, signs the ZIP with Sparkle, verifies the update signature, and writes appcast.xml and the Homebrew cask. The source app is preserved. Use `--identity 'Developer ID Application: …'` if moving to a paid signing identity; notarization remains a separate step.
-3. On Windows, install the .NET SDK and the matching CLI with `dotnet tool install --global vpk --version 1.2.161`. Run `release/windows.ps1 -Version 1.3.0 -Notes release/notes-1.3.0.txt -RequireSigning` with a configured Windows signer. Distribute the generated Setup.exe to first-time users and upload the generated Windows release index and packages alongside it. Existing portable ZIP users migrate by installing Setup.exe once.
+3. On Windows, install the .NET SDK and the matching CLI with `dotnet tool install --global vpk --version 1.2.161`. Run `release/windows.ps1 -Version 1.4.0 -Notes release/notes-1.4.0.txt -RequireSigning` with a configured Windows signer. Distribute the generated Setup.exe to first-time users and upload the generated Windows release index and packages alongside it. Existing portable ZIP users migrate by installing Setup.exe once.
 4. For Android, sign the APK with the same key as the installed release. With Android SDK build-tools on PATH run `python3 release/prepare-updates.py TAG NOTES.txt --apk /path/to/signed.apk --out release/out`. The Android installer asks for installation approval and offers Open after updating.
 5. Tag the exact source revision for the build. Provide its corresponding source and build scripts alongside the packages and feeds in the GitHub release. Verify the files and source links before publishing as latest. Carry forward current feeds and assets for platforms you did not rebuild. Mac and Android feeds link to immutable tagged download URLs. WinDeck reads the latest release through Velopack's GitHub source.
 6. Test on a previous updater-enabled installation with a saved deck and paired phone. Confirm the version and notes, accept the update, and verify that What’s New appears once and the restarted host retains pages and custom icons. Pair using the updated Android app and verify that commands work only after entering the desktop’s pairing code. Test Later and an interrupted download before promoting a release.
