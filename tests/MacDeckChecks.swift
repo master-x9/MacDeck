@@ -212,7 +212,7 @@ struct MacDeckChecks {
             let decoded = try DeckPlugin.read(json)
             try await store.installPlugin(decoded)
             precondition(store.activePage?.tiles.compactMap { $0 }.count == pack.keys.count)
-            precondition(store.activePage?.tiles.compactMap { $0 }.allSatisfy { $0.iconData != nil } == true)
+            precondition(store.activePage?.tiles.compactMap { $0 }.allSatisfy { $0.iconData != nil && $0.keyColor == nil } == true)
         }
         var untrusted = packs[0]
         untrusted.keys[0].kind = "developer"

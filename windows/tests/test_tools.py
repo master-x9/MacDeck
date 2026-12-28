@@ -285,6 +285,7 @@ class KeyTests(unittest.IsolatedAsyncioTestCase):
         for pack in packs:
             page = plugin_page(pack)
             self.assertTrue(all(supported(key.tileType) for key in page.tiles if key))
+            self.assertTrue(all(key.keyColor is None for key in page.tiles if key))
         for field in [dict(kind="developer"), dict(kind="website", value="file:///tmp/bad"),
                       dict(kind="system", value="emptyTrash"), dict(script="no")]:
             with self.assertRaises(ValueError):
