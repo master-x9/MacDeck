@@ -73,7 +73,7 @@ On Mac, enable **Privacy & Security → Accessibility** for simulated input and 
 
 ### Mac shortcuts and Desktop
 
-In **Edit → Shortcuts**, click the recorder and press the full key combination, then choose **Assign to Slot**. Re-record older keys if a modifier was missing. Grant MacDeck Accessibility access for shortcuts. A phone tap sends the shortcut to the active app, or to the app you last used if MacDeck is in front. **Desktop** toggles macOS Show Desktop.
+In **Edit → Shortcuts**, click the recorder and press the full key combination, then choose **Assign to Slot**. Re-record older keys if a modifier was missing. Grant MacDeck Accessibility access for shortcuts. A phone tap sends the shortcut to the active app, or to the app you last used if MacDeck is in front. **Desktop** toggles macOS Show Desktop. When working in another full-screen app, keep MacDeck in a regular window with Accessibility access. Tap **Desktop** once to reveal the desktop and again to return to the full-screen app. Switching to a different app cancels that return.
 
 ### Use Elgato actions on Mac
 

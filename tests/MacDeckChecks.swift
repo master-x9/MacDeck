@@ -199,6 +199,8 @@ struct MacDeckChecks {
         precondition(capped.samples?.last == 100 && capped.detail.hasSuffix("0.0 GB left"))
         let windowIcons = WindowPosition.allCases.compactMap(\.icon)
         precondition(Set(windowIcons).count == WindowPosition.allCases.count)
+        precondition(!WindowLayout.isFullScreen(-1))
+        precondition(SFSymbolIconGenerator.generate(symbolName: SystemControlAction.desktop.defaultSystemImageName) != nil)
         var shortcutIcons = Set<Data>()
         for name in ["Undo", "Redo", "Find", "Select all", "Save", "Copy", "Paste", "Bold", "Italic", "Underline"] {
             let preset = DeckPlugin.Key.shortcut(name)!

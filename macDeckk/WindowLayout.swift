@@ -104,15 +104,27 @@ nonisolated struct WindowLayout: Sendable {
         }
     }
 
-    private func element(_ app: Application) -> (AXUIElement, CGRect, Int)? {
-        let owner = AXUIElementCreateApplication(app.pid)
+    private static func focusedWindow(_ pid: pid_t) -> AXUIElement? {
+        let owner = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(owner, 0.25)
         var item: CFTypeRef?
         if AXUIElementCopyAttributeValue(owner, kAXFocusedWindowAttribute as CFString, &item) != .success {
             AXUIElementCopyAttributeValue(owner, kAXMainWindowAttribute as CFString, &item)
         }
-        guard let item, CFGetTypeID(item) == AXUIElementGetTypeID(), !screens.isEmpty else { return nil }
-        let window = item as! AXUIElement
+        guard let item, CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+        return (item as! AXUIElement)
+    }
+
+    static func isFullScreen(_ pid: pid_t) -> Bool {
+        guard let window = focusedWindow(pid) else { return false }
+        AXUIElementSetMessagingTimeout(window, 0.25)
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success
+            && value as? Bool == true
+    }
+
+    private func element(_ app: Application) -> (AXUIElement, CGRect, Int)? {
+        guard !screens.isEmpty, let window = Self.focusedWindow(app.pid) else { return nil }
         var position: CFTypeRef?, dimensions: CFTypeRef?
         var point = CGPoint.zero, size = CGSize.zero
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,

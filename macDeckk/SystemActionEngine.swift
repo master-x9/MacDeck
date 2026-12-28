@@ -38,11 +38,17 @@ final class SystemActionEngine {
     private let inputQueue = DispatchQueue(label: "com.macdeck.key-events", qos: .userInitiated)
     private var screenRecordTask: Process?
     private var stoppingRecording = false
+    private var switchingSpaces = false
+    private var desktopOrigin: NSRunningApplication?
     var isRecording: Bool { screenRecordTask?.isRunning == true }
 
     private init() {
         refreshAccessibilityPermission(prompt: false)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearDesktopOrigin),
+            name: NSApplication.didResignActiveNotification, object: nil)
     }
+
+    @objc private func clearDesktopOrigin() { desktopOrigin = nil }
 
     // MARK: - Permissions
 
@@ -81,16 +87,13 @@ final class SystemActionEngine {
         case .systemControl(.screenshot):
             return capture(video: false, onFinish: onFinish)
         case .systemControl(let action) where action == .desktop || action == .missionControl:
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-n", "-a", "/System/Applications/Mission Control.app"]
-                + (action == .desktop ? ["--args", "1"] : [])
-            process.terminationHandler = { task in
-                let success = task.terminationStatus == 0
-                Task { @MainActor in onFinish?(success ? nil : "Couldn’t open Mission Control.") }
+            guard !switchingSpaces else { return "Wait for the screen to finish switching." }
+            switchingSpaces = true
+            Task {
+                let error = await missionControl(desktop: action == .desktop)
+                switchingSpaces = false
+                onFinish?(error)
             }
-            do { try process.run() }
-            catch { return "Couldn’t start Mission Control." }
             return nil
         case .systemControl(.screenRecord):
             if screenRecordTask != nil {
@@ -286,6 +289,48 @@ final class SystemActionEngine {
     }
 
     // MARK: - System controls
+
+    private func missionControl(desktop: Bool) async -> String? {
+        guard !RemoteUnlockManager.shared.isLocked else { return "Unlock the Mac first." }
+        if desktop, let front = NSWorkspace.shared.frontmostApplication {
+            if let prior = desktopOrigin, !prior.isTerminated, front.processIdentifier == getpid() {
+                desktopOrigin = nil
+                return prior.activate() ? nil : "Couldn’t return to the full-screen app."
+            }
+            // Reopening our window moves to its Space. Activating Finder alone leaves full-screen apps visible.
+            let pid = front.processIdentifier
+            let fullScreen = await Task.detached(priority: .userInitiated) { WindowLayout.isFullScreen(pid) }.value
+            guard front.isActive, !RemoteUnlockManager.shared.isLocked else { return "The active app changed." }
+            if fullScreen {
+                guard pid != getpid(), !NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) }) else {
+                    return "Keep MacDeck in a window to show the desktop from a full-screen app."
+                }
+                let config = NSWorkspace.OpenConfiguration()
+                config.createsNewApplicationInstance = false
+                guard let host = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config),
+                      host.processIdentifier == getpid() else { return "Couldn’t reach the MacDeck window." }
+                func onDesktop() -> Bool {
+                    NSApp.isActive && NSApp.windows.contains { $0.canBecomeMain && $0.isOnActiveSpace && $0.isVisible }
+                }
+                for _ in 0..<50 where !onDesktop() { try? await Task.sleep(for: .milliseconds(30)) }
+                guard onDesktop(), !RemoteUnlockManager.shared.isLocked else { return "Couldn’t reach the desktop." }
+                desktopOrigin = front
+            }
+        }
+        let error: String? = await withCheckedContinuation { finish in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = ["-n", "-a", "/System/Applications/Mission Control.app"]
+                + (desktop ? ["--args", "1"] : [])
+            process.terminationHandler = { task in
+                finish.resume(returning: task.terminationStatus == 0 ? nil : "Couldn’t open Mission Control.")
+            }
+            do { try process.run() }
+            catch { finish.resume(returning: "Couldn’t start Mission Control.") }
+        }
+        if error != nil { desktopOrigin = nil }
+        return error
+    }
 
     private func performSystemControl(_ action: SystemControlAction) {
         switch action {
