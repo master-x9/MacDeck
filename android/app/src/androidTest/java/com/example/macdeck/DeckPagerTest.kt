@@ -45,7 +45,7 @@ class DeckPagerTest {
     private fun bottomControls(keys: Int) {
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val controls = listOf("Stream Deck", "Switch to MacDeck").map { label ->
-            compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithContentDescription(label, useUnmergedTree = true).assertIsDisplayed().assertHasClickAction()
                 .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
         }
         assertTrue(controls.first().center.x < root.width * .25f)

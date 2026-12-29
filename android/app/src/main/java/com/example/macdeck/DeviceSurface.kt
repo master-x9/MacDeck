@@ -45,11 +45,11 @@ internal fun DeviceSurface(
         val neo = rows == 2
         val bar = if (neo) 48.dp else 0.dp
         val gap = (minOf(maxWidth, maxHeight) * if (neo) .015f else .021f).coerceIn(5.dp, 11.dp)
-        // Android can clip accessibility bounds at the hidden gesture bar on immersive displays.
+        // Android clips accessibility targets at the gesture bar even when it is hidden.
         val bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
         val footer = when {
-            neo -> 0.dp
-            portrait || maxWidth - maxHeight * columns / lines < 96.dp -> 48.dp
+            neo -> bottom
+            portrait || maxWidth - maxHeight * columns / lines < 96.dp -> 48.dp + bottom
             else -> (bottom - gap).coerceIn(0.dp, 12.dp)
         }
         val side = minOf((maxWidth - gap * (columns + 1)) / columns,
@@ -79,16 +79,17 @@ internal fun DeviceSurface(
                 }
             }
         }
+        val control = Modifier.offset(y = -bottom).size(48.dp)
         IconButton(onClick = { picker = true }, enabled = active,
-            modifier = Modifier.align(Alignment.BottomStart).size(48.dp).semantics {
+            modifier = control.align(Alignment.BottomStart).semantics {
                 contentDescription = "Stream Deck"
                 stateDescription = if (neo) "Neo, 4 by 2" else "Classic, 5 by 3"
             }) {
             LayoutGlyph(rows, Modifier.size(22.dp, 14.dp))
         }
         if (canSwitch) IconButton(onClick = onBack, enabled = active,
-            modifier = Modifier.align(Alignment.BottomEnd).size(48.dp)) {
-            Icon(Icons.Default.SwapHoriz, "Switch to MacDeck", Modifier.size(23.dp), tint = Color.White)
+            modifier = control.align(Alignment.BottomEnd).semantics { contentDescription = "Switch to MacDeck" }) {
+            Icon(Icons.Default.SwapHoriz, null, Modifier.size(23.dp), tint = Color.White)
         }
     }
     if (picker) Dialog(onDismissRequest = { picker = false }) {
