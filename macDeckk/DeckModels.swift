@@ -524,7 +524,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
     case pageSync([DeckPage], partial: Bool = false)
     case keyArtwork(Int64, [StreamDeckArtwork])
     case switchToPage(pageID: UUID)
-    case gridLayout(Int)
+    case gridLayout(Int, dockSuffix: String? = nil)
     case pong
     case error(message: String)
     case pairingPending
@@ -533,7 +533,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
     case versionMismatch(requiredVersion: Int)
     case lockStateChanged(isLocked: Bool)
 
-    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, gridRows, message, requiredVersion, isLocked, partial, reportsPage, revision, keys }
+    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, gridRows, dockSuffix, message, requiredVersion, isLocked, partial, reportsPage, revision, keys }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -548,7 +548,9 @@ nonisolated enum ServerMessage: Codable, Sendable {
             self = .pageSync(pages, partial: try c.decodeIfPresent(Bool.self, forKey: .partial) ?? false)
         case "SWITCH_TO_PAGE", "SWITCHTOPAGE":
             self = .switchToPage(pageID: try c.decode(UUID.self, forKey: .pageID))
-        case "GRIDLAYOUT": self = .gridLayout(try c.decode(Int.self, forKey: .gridRows))
+        case "GRIDLAYOUT":
+            self = .gridLayout(try c.decode(Int.self, forKey: .gridRows),
+                               dockSuffix: try c.decodeIfPresent(String.self, forKey: .dockSuffix))
         case "PONG":
             self = .pong
         case "ERROR":
@@ -599,7 +601,8 @@ nonisolated enum ServerMessage: Codable, Sendable {
         case .switchToPage(let pageID):
             try c.encode("switchToPage", forKey: .type)
             try c.encode(pageID, forKey: .pageID)
-        case .gridLayout(let rows):
+        case .gridLayout(let rows, let suffix):
+            try c.encodeIfPresent(suffix, forKey: .dockSuffix)
             try c.encode("gridLayout", forKey: .type)
             try c.encode(rows, forKey: .gridRows)
         case .pong:
@@ -633,9 +636,9 @@ nonisolated enum ClientCommand: Codable {
     case requestSync
     case ping
     case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?,
-               supportsIconReuse: Bool = false, reportsPage: Bool = false, pairingCommitment: Data? = nil)
+               supportsIconReuse: Bool = false, reportsPage: Bool = false, pairingCommitment: Data? = nil, supportsSharedDock: Bool = false)
 
-    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, pairingCommitment, artwork, slots, samples, dockOnline }
+    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, pairingCommitment, supportsSharedDock, artwork, slots, samples, dockOnline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -677,7 +680,8 @@ nonisolated enum ClientCommand: Codable {
                 nonce: try c.decodeIfPresent(Data.self, forKey: .nonce),
                 supportsIconReuse: try c.decodeIfPresent(Bool.self, forKey: .supportsIconReuse) ?? false,
                 reportsPage: try c.decodeIfPresent(Bool.self, forKey: .reportsPage) ?? false,
-                pairingCommitment: try c.decodeIfPresent(Data.self, forKey: .pairingCommitment)
+                pairingCommitment: try c.decodeIfPresent(Data.self, forKey: .pairingCommitment),
+                supportsSharedDock: try c.decodeIfPresent(Bool.self, forKey: .supportsSharedDock) ?? false
             )
         default:
             throw DecodingError.dataCorruptedError(
@@ -720,7 +724,8 @@ nonisolated enum ClientCommand: Codable {
             try c.encode("REQUEST_SYNC", forKey: .command)
         case .ping:
             try c.encode("PING", forKey: .command)
-        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, commitment):
+        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, commitment, shared):
+            if shared { try c.encode(true, forKey: .supportsSharedDock) }
             try c.encodeIfPresent(commitment, forKey: .pairingCommitment)
             try c.encode("HELLO", forKey: .command)
             try c.encode(clientID, forKey: .clientID)

@@ -21,6 +21,7 @@ class PhoneClient:
         extra = {}
         if compare:
             self.exchange = PairingExchange()
+            extra["supportsSharedDock"] = True
             extra["pairingCommitment"] = base64.b64encode(hashlib.sha256(self.exchange.public).digest()).decode()
         await self.websocket.send(json.dumps({
             "command": "HELLO", "protocolVersion": 2, "clientID": self.client_id,

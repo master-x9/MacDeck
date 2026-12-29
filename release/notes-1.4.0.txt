@@ -1,3 +1,5 @@
+A paired phone and tablet can now use the same Stream Deck Classic and Neo profiles on a Mac. Switch devices from MacDeck’s Devices menu. If Stream Deck needs setup, Android shows the device name and local address.
+
 Compare six digits on both screens and tap Codes match on each device to pair once. Trusted devices reconnect as before. Update both apps to use this flow. Older versions can still pair by QR code.
 
 Change the MacDeck grid on either device to update both screens. The Elgato switch is available after pairing, including on a new tablet. Elgato keeps its own layout.

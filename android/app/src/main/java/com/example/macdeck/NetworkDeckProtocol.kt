@@ -47,7 +47,7 @@ internal class DockFrame(val data: ByteArray, val flags: Int = 0, val op: Int = 
     }
 }
 
-internal class NetworkDeckProtocol(val model: DeckModel, installId: String) {
+internal class NetworkDeckProtocol(val model: DeckModel, installId: String, sharedSuffix: String? = null) {
     companion object {
         const val PORT = 5343
         const val CHILD_PORT = PORT + 1
@@ -56,9 +56,10 @@ internal class NetworkDeckProtocol(val model: DeckModel, installId: String) {
         private const val VERSION = "1.01.000"
     }
 
-    // One dock per install. The editor can keep a separate profile for each keypad.
-    private val suffix = java.util.UUID.nameUUIDFromBytes(installId.toByteArray()).toString()
-        .replace("-", "").take(10).uppercase()
+    // Recent hosts share a dock across paired clients. Older hosts keep the original per-install identity.
+    private val suffix = sharedSuffix?.takeIf { it.matches(Regex("[A-F0-9]{10}")) }
+        ?: java.util.UUID.nameUUIDFromBytes(installId.toByteArray()).toString()
+            .replace("-", "").take(10).uppercase()
     val serial = "MD" + suffix
     val keypad = (if (model == DeckModel.NEO) "MN" else "MC") + suffix
     // Stream Deck 8 silently excludes services missing the dock firmware field from discovery.

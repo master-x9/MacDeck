@@ -1,5 +1,6 @@
 """Use the protocol-2 test phone from the Windows suite against the native Mac host."""
 import asyncio
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
@@ -160,7 +161,10 @@ async def run(home):
                     raise AssertionError("Phone confirmation alone must not pair")
                 (home / "confirm").touch()
                 assert (await tablet.recv())["type"] == "pairingApproved"
-                assert (await tablet.recv())["type"] == "gridLayout"
+                layout = await tablet.recv()
+                assert layout["type"] == "gridLayout"
+                assert layout["dockSuffix"] == hashlib.md5(phone.client_id.encode()).hexdigest()[:10].upper()
+                assert tablet.client_id != phone.client_id
                 assert (await tablet.recv())["type"] == "lockStateChanged"
                 assert (await tablet.recv())["page"] == []
                 (home / "resize").touch()

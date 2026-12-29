@@ -130,7 +130,8 @@ data class HelloCommand(
     val nonce: String = "",
     val supportsIconReuse: Boolean = false,
     val reportsPage: Boolean = false,
-    val pairingCommitment: String? = null
+    val pairingCommitment: String? = null,
+    val supportsSharedDock: Boolean = false
 ) : ClientCommand()
 
 @Serializable
@@ -189,7 +190,7 @@ class PairingPending : ServerMessage()
 
 @Serializable
 @SerialName("gridLayout")
-data class GridLayout(val gridRows: Int) : ServerMessage()
+data class GridLayout(val gridRows: Int, val dockSuffix: String? = null) : ServerMessage()
 
 @Serializable
 @SerialName("pairingApproved")

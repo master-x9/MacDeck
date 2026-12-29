@@ -8,6 +8,18 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class NetworkDeckProtocolTest {
+    @Test fun bothClientsUseTheSameDockButKeepSeparateModels() {
+        val suffix = neo.serial.drop(2)
+        val tablet = NetworkDeckProtocol(DeckModel.NEO, "tablet", suffix)
+        val classic = NetworkDeckProtocol(DeckModel.CLASSIC, "tablet", suffix)
+        assertEquals(neo.discovery, tablet.discovery)
+        assertEquals(neo.keypad, tablet.keypad)
+        assertEquals(module.keypad, classic.keypad)
+        assertEquals(tablet.serial, classic.serial)
+        assertNotEquals(tablet.keypad, classic.keypad)
+        assertEquals(neo.serial, NetworkDeckProtocol(DeckModel.NEO, "sample", "invalid").serial)
+    }
+
     private val neo = NetworkDeckProtocol(DeckModel.NEO, "sample")
     private val module = NetworkDeckProtocol(DeckModel.CLASSIC, "sample")
 

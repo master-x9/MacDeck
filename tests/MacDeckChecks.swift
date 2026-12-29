@@ -555,7 +555,7 @@ struct MacDeckChecks {
     static func checkWire(page: DeckPage) throws {
         let decoder = JSONDecoder()
         let old = Data(#"{"command":"HELLO","clientID":"client","deviceName":"Old","protocolVersion":2}"#.utf8)
-        guard case .hello(_, _, 2, 2, nil, false, false, nil) = try decoder.decode(ClientCommand.self, from: old) else {
+        guard case .hello(_, _, 2, 2, nil, false, false, nil, false) = try decoder.decode(ClientCommand.self, from: old) else {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))

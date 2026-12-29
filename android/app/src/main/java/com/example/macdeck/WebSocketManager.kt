@@ -55,7 +55,7 @@ class WebSocketManager(
                     }
                     val hello = HelloCommand(clientID, deviceName, 2, gridRows,
                         Base64.encodeToString(clientNonce, Base64.NO_WRAP), supportsIconReuse = true, reportsPage = true,
-                        pairingCommitment = Base64.encodeToString(commitment, Base64.NO_WRAP))
+                        supportsSharedDock = true, pairingCommitment = Base64.encodeToString(commitment, Base64.NO_WRAP))
                     webSocket.send(clientJson.encodeToString(ClientCommand.serializer(), hello))
                 }
             }

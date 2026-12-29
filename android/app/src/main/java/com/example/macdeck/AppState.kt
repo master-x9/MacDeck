@@ -77,6 +77,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var showKeyNames: Boolean = prefs.getBoolean("show_key_names", true)
         private set
     private var syncLayout = false
+    private var dockSuffix: String? = null
     var streamDeckEnabled by mutableStateOf(prefs.getBoolean("network_deck", false))
         private set
     var streamDeckRows by mutableIntStateOf(prefs.getInt("elgato_rows", gridRows).coerceIn(2, 3))
@@ -204,6 +205,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         stopNetworkDeck()
         connectionGeneration++
         syncLayout = false
+        dockSuffix = null
         cancelAddressRetry()
         discoverySettle?.cancel()
         discoverySettle = null
@@ -229,7 +231,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             state.isDisconnected || mac == null || localComputer(mac.host) == null) {
             stopNetworkDeck()
         } else if (networkDeck == null) {
-            networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID)).apply {
+            networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID, dockSuffix)).apply {
                 start(mac.host) { webSocketManager?.pageVisible(visiblePage, dockOnline = true) }
             }
         }
@@ -430,6 +432,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 webSocketManager?.disconnect()
             }
             is GridLayout -> if (message.gridRows in 2..4) {
+                if (!syncLayout) dockSuffix = message.dockSuffix
                 syncLayout = true
                 if (gridRows != message.gridRows) {
                     gridRows = message.gridRows

@@ -221,6 +221,8 @@ final class DeckNetworkManager: ObservableObject {
         var coverRequest: Task<Void, Never>?
         var nextArtwork = ContinuousClock.now
         var nonce: Data?
+        var supportsSharedDock = false
+        var dockSuffix: String?
         var commitment: Data?
         var exchange: PairingExchange?
         var phoneConfirmed = false
@@ -238,10 +240,10 @@ final class DeckNetworkManager: ObservableObject {
                 dockRecords = nil
                 return
             }
-            guard dockRecords == nil, let clientID, case .hostPort(let host, _) = connection.endpoint,
+            guard dockRecords == nil, let dockSuffix, case .hostPort(let host, _) = connection.endpoint,
                   let ip = DeckNetworkManager.dockAddress(host),
                   let mapped = IPv6Address("::ffff:\(ip)") else { return }
-            let name = "macdeck-md\(StreamDeckBridge.deviceSuffix(clientID).lowercased()).local."
+            let name = "macdeck-md\(dockSuffix.lowercased()).local."
             var service: DNSServiceRef?
             guard DNSServiceCreateConnection(&service) == 0, let service else { return }
             func register(_ type: Int, _ address: Data) -> Bool {
@@ -615,6 +617,12 @@ final class DeckNetworkManager: ObservableObject {
               let clientID = peer.clientID, let secret = peer.secret else { return }
         if let activePeer { close(activePeer) }
         TrustedDeviceStore.shared.trust(clientID: clientID, deviceName: peer.name, secret: secret)
+        // The dock belongs to the host. Authentication and navigation stay per client.
+        let defaults = UserDefaults.standard
+        let key = "MacDeckSharedDockSuffix"
+        let local = StreamDeckBridge.deviceSuffix(clientID)
+        if defaults.string(forKey: key) == nil { defaults.set(local, forKey: key) }
+        peer.dockSuffix = peer.supportsSharedDock ? defaults.string(forKey: key) : local
         preferredPhone = clientID
         clearPairing()
         activePeer = peer
@@ -624,7 +632,7 @@ final class DeckNetworkManager: ObservableObject {
         if peer.commitment != nil, (2...4).contains(saved) { peer.rows = saved }
         onGridRowsChanged?(peer.rows)
         send(.pairingApproved)
-        if peer.commitment != nil { send(.gridLayout(peer.rows)) }
+        if peer.commitment != nil { send(.gridLayout(peer.rows, dockSuffix: peer.supportsSharedDock ? peer.dockSuffix : nil)) }
         handleLockStateChange(RemoteUnlockManager.shared.isLocked)
     }
 
@@ -661,7 +669,7 @@ final class DeckNetworkManager: ObservableObject {
     private func handleIncoming(_ data: Data, isBinary: Bool, from peer: Peer) {
         if peer.clientID == nil {
             guard !isBinary, let command = try? JSONDecoder().decode(ClientCommand.self, from: data),
-                  case .hello(let id, let name, let version, let rows, let nonce, let supportsIconReuse, let reportsPage, let commitment) = command else {
+                  case .hello(let id, let name, let version, let rows, let nonce, let supportsIconReuse, let reportsPage, let commitment, let shared) = command else {
                 close(peer)
                 return
             }
@@ -677,6 +685,7 @@ final class DeckNetworkManager: ObservableObject {
             peer.rows = (2...4).contains(rows) ? rows : 2
             if let commitment, commitment.count != 32 { close(peer); return }
             peer.commitment = commitment
+            peer.supportsSharedDock = shared && commitment != nil
             peer.nonce = nonce
             peer.supportsIconReuse = supportsIconReuse
             peer.reportsPage = reportsPage
@@ -732,13 +741,13 @@ final class DeckNetworkManager: ObservableObject {
                 peer.setDockOnline(dockOnline)
                 return
             }
-            if id == nil, let revision, peer.reportsPage, let client = peer.clientID, let streamDeck,
+            if id == nil, let revision, peer.reportsPage, let suffix = peer.dockSuffix, let streamDeck,
                peer.nextArtwork <= .now, let rows = StreamDeckPanel.rows(for: samples, fallback: peer.rows) {
                 peer.nextArtwork = .now + .milliseconds(140)
                 peer.artworkRequest?.cancel()
                 peer.artworkRequest = Task { [weak self, weak peer] in
                     guard let peer else { return }
-                    let keys = await streamDeck.artwork(clientID: client, rows: rows, slots: slots ?? 0x7fff, samples: samples)
+                    let keys = await streamDeck.artwork(suffix: suffix, rows: rows, slots: slots ?? 0x7fff, samples: samples)
                     guard !keys.isEmpty, !Task.isCancelled, self?.activePeer === peer,
                           peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
                     self?.send(.keyArtwork(revision, keys))
