@@ -4,6 +4,8 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,13 +17,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -31,14 +36,31 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
-import kotlinx.coroutines.delay
 
 @Composable
 private fun Modifier.deviceInput(panel: DeckDisplay, slot: Int, label: String, enabled: Boolean = true): Modifier {
     if (!enabled) return this
     var pressed by remember(panel, slot) { mutableStateOf(false) }
     val view = LocalView.current
-    return scale(if (pressed) 0.94f else 1f).semantics {
+    val travel = animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 45 else 135), label = "Key travel")
+    return graphicsLayer {
+        scaleX = 1f - .046f * travel.value
+        scaleY = scaleX
+        translationY = 1.5.dp.toPx() * travel.value
+    }.drawWithCache {
+        val radius = CornerRadius(size.minDimension * .16f)
+        val edge = 1.dp.toPx()
+        val outline = Stroke(1.4.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            val depth = travel.value
+            if (depth > 0f) {
+                drawRoundRect(Color.White.copy(alpha = .1f * depth), cornerRadius = radius)
+                drawRoundRect(Color.White.copy(alpha = .8f * depth), Offset(edge, edge),
+                    Size(size.width - 2 * edge, size.height - 2 * edge), radius, style = outline)
+            }
+        }
+    }.semantics {
         role = Role.Button
         contentDescription = label
         onClick {
@@ -72,12 +94,6 @@ private fun Modifier.deviceInput(panel: DeckDisplay, slot: Int, label: String, e
 private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = false) {
     val face = panel.faces.getOrNull(slot)?.value
     val bitmap = face?.bitmap ?: panel.tiles[slot].value ?: return
-    // Give a new static key one round trip to arrive at full resolution. Never stall live animations.
-    if (face == null && slot < panel.model.keys) {
-        var ready by remember(panel, slot) { mutableStateOf(false) }
-        LaunchedEffect(panel, slot) { delay(135); ready = true }
-        if (!ready) return
-    }
     val title = face?.title?.takeIf { it.isNotBlank() }
     Spacer(Modifier.fillMaxSize().semantics { if (title != null) stateDescription = title }.drawWithCache {
         val factor = minOf(size.width / bitmap.width, size.height / bitmap.height)
@@ -117,7 +133,8 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
         onDrawBehind {
             drawIntoCanvas { canvas ->
                 val composite = if (cover != null && coverTransform != null) {
-                    val saved = canvas.nativeCanvas.saveLayerAlpha(0f, 0f, size.width, size.height, (255 * panel.brightness).toInt())
+                    val saved = if (panel.brightness < 1f) canvas.nativeCanvas.saveLayerAlpha(
+                        0f, 0f, size.width, size.height, (255 * panel.brightness).toInt()) else null
                     canvas.nativeCanvas.drawBitmap(cover, coverTransform, paint)
                     // Cover the low-resolution glyph and keep the white vector legible on light artwork.
                     if (face?.background != null) drawCircle(Color(0xC0080808), radius = size.minDimension * .205f)
@@ -144,13 +161,18 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
 
 @Composable
 internal fun DeviceKey(panel: DeckDisplay, slot: Int, enabled: Boolean, showNames: Boolean, modifier: Modifier) {
-    val corner = RoundedCornerShape(15)
-    val rim = remember { Brush.verticalGradient(listOf(Color(0xff5d6065), Color(0xff25262a), Color(0xff111215))) }
-    Box(modifier.deviceInput(panel, slot, "Stream Deck key " + (slot + 1), enabled)
-        .background(Color.Black, corner).padding(1.dp)
-        .clip(corner).border(1.dp, rim, corner).padding(1.dp), Alignment.Center) {
-        Box(Modifier.fillMaxSize().clip(corner).background(Color.Black)) {
+    val rim = remember { RoundedCornerShape(17) }
+    val lens = remember { RoundedCornerShape(15) }
+    val bevel = remember { Brush.verticalGradient(listOf(
+        Color(0xff73767a), Color(0xff37393d), Color(0xff27282b), Color(0xff151619))) }
+    val reflection = remember { Brush.verticalGradient(listOf(Color(0x14ffffff), Color.Transparent, Color.Transparent)) }
+    Box(modifier.background(Color(0xff050506), rim).padding(1.dp)
+        .deviceInput(panel, slot, "Stream Deck key " + (slot + 1), enabled)
+        .background(bevel, rim).padding(start = 1.5.dp, end = 1.5.dp, top = 1.5.dp, bottom = 3.dp)) {
+        Box(Modifier.fillMaxSize().clip(lens).background(Color(0xff0e0f11))) {
             DeviceImage(panel, slot, showNames)
+            Spacer(Modifier.matchParentSize().background(reflection)
+                .border(1.dp, Color(0x19ffffff), lens))
         }
     }
 }
@@ -162,10 +184,12 @@ internal fun DeviceBar(panel: DeckDisplay, enabled: Boolean, onLayout: () -> Uni
         Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 8, "Previous Stream Deck page", enabled), Alignment.Center) {
             Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
         }
-        Box(Modifier.weight(1f, fill = false).width(204.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+        val strip = RoundedCornerShape(9.dp)
+        Box(Modifier.weight(1f, fill = false).width(172.dp).fillMaxHeight().clip(strip)
             .clickable(enabled, onClickLabel = "Choose key layout", role = Role.Button, onClick = onLayout)
-            .background(Color.Black), Alignment.Center) {
-            if (panel.tiles.last().value == null) Text("Stream Deck", color = Color.White)
+            .padding(vertical = 4.dp).background(Color(0xff08090a), strip)
+            .border(1.dp, Color(0xff333538), strip), Alignment.Center) {
+            if (panel.tiles.last().value == null) LayoutGlyph(2, Modifier.size(24.dp, 14.dp))
             else DeviceImage(panel, panel.model.keys)
         }
         Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 9, "Next Stream Deck page", enabled), Alignment.Center) {

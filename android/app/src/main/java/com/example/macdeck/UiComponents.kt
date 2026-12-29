@@ -95,7 +95,8 @@ internal fun FullScreenGrid(
     modifier: Modifier = Modifier,
     onLevel: (Int, DeckTile, Int) -> Unit = { _, _, _ -> },
     onInput: (Int, DeckTile, KeyInput) -> Unit = { _, _, _ -> },
-    showNames: Boolean = true
+    showNames: Boolean = true,
+    arrival: State<Float>? = null
 ) {
     val cutout = WindowInsets.displayCutout.asPaddingValues()
     val direction = LocalLayoutDirection.current
@@ -120,6 +121,7 @@ internal fun FullScreenGrid(
                 val column = cell.position % columns
                 val size = Modifier.offset(stepX * column, stepY * (cell.position / columns))
                     .size((stepX * cell.width - gap).coerceAtLeast(1.dp), (stepY * cell.height - gap).coerceAtLeast(1.dp))
+                    .deckArrival(arrival, column, columns, fromRight = false)
                 if (tile == null) {
                     Box(size.background(Color(0xFF101113), RoundedCornerShape(side * 0.145f)))
                 } else key(slot, tile.id, tile.tileType, tile.gestureLabels, tile.control) {

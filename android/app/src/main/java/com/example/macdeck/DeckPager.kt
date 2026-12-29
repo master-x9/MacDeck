@@ -1,13 +1,14 @@
 package com.example.macdeck
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +45,22 @@ import coil.ImageLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+// One frame clock for both surfaces. Only the arriving deck needs per-key layers.
+internal fun Modifier.deckArrival(progress: State<Float>?, column: Int, columns: Int, fromRight: Boolean): Modifier {
+    if (progress == null) return this
+    val order = if (fromRight) columns - 1 - column else column
+    val direction = if (fromRight) 1f else -1f
+    return graphicsLayer {
+        val fraction = ((progress.value - order * .065f) / .74f).coerceIn(0f, 1f)
+        val remaining = 1f - LinearOutSlowInEasing.transform(fraction)
+        translationX = direction * size.width * .19f * remaining
+        rotationY = direction * 24f * remaining
+        scaleX = 1f - remaining * .16f
+        scaleY = scaleX
+        alpha = 1f - remaining
+    }
+}
 
 @Composable
 internal fun DeckPager(
@@ -91,8 +109,10 @@ internal fun DeckPager(
             val revision = device.revision
             val changed = device.changedSince(last)
             last = revision
-            pending = pending or changed
-            if (changed != 0) onArtwork(revision, changed)
+            // Retry missed keys with the next batch even if a live meter never goes idle.
+            val requested = changed or (pending and device.changedSince(0))
+            pending = changed
+            if (requested != 0) onArtwork(revision, requested)
             delay(158)
             // The editor may publish the layer after a burst of LCD frames. Retry only
             // unresolved slots once it settles, including the last batch of a page change.
@@ -132,19 +152,18 @@ internal fun DeckPager(
         targetState = elgato,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val direction = if (targetState) 1 else -1
-            val enter = slideInHorizontally(tween(240, easing = LinearOutSlowInEasing)) { direction * it / 18 } +
-                fadeIn(tween(180, delayMillis = 40))
-            val exit = slideOutHorizontally(tween(140, easing = FastOutLinearInEasing)) { -direction * it / 28 } +
-                fadeOut(tween(120))
-            enter togetherWith exit
+            fadeIn(tween(100)) togetherWith (fadeOut(tween(94)) + scaleOut(tween(114), targetScale = .945f))
         },
         label = "Switch decks"
     ) { showDevice ->
+        val reveal = transition.animateFloat({ tween(224, easing = LinearEasing) }, label = "Key cascade") {
+            if (it == EnterExitState.PreEnter) 0f else 1f
+        }
+        val arrival = reveal.takeIf { transition.currentState == EnterExitState.PreEnter && transition.targetState == EnterExitState.Visible }
         // Both surfaces are drawn briefly. Only the selected deck may send key events.
         if (showDevice) {
             DeviceSurface(device, deviceRows, showNames, deviceStatus.orEmpty(), pages.isNotEmpty(),
-                onLayoutChange, onSettings, onBack = { onDeckChange?.invoke(false) }, active = elgato)
+                onLayoutChange, onSettings, onBack = { onDeckChange?.invoke(false) }, active = elgato, arrival = arrival)
             return@AnimatedContent
         }
         if (pages.isEmpty()) return@AnimatedContent
@@ -170,7 +189,7 @@ internal fun DeckPager(
             ) { index ->
                 val item = pages[index]
                 val pageID = item.id
-                FullScreenGrid(item, rows, images, showNames = showNames, enabled = !elgato && !state.isDisconnected && !pager.isScrollInProgress,
+                FullScreenGrid(item, rows, images, arrival = arrival, showNames = showNames, enabled = !elgato && !state.isDisconnected && !pager.isScrollInProgress,
                     onLevel = { slot, tile, value -> onLevel(pageID, slot, tile, value) },
                     onInput = { slot, tile, input -> onInput(pageID, slot, tile, input) },
                     onTileClick = { slot, tile ->

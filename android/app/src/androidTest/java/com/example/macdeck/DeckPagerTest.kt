@@ -576,6 +576,35 @@ class DeckPagerTest {
         compose.mainClock.autoAdvance = true
     }
 
+    @Test fun staticArtworkGetsARetryWhileAnotherKeyIsAnimating() {
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        fun frame(slot: Int, color: Int) {
+            val image = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            panel.draw(DeckImages.Region(slot, 72, 72), ByteArrayOutputStream().apply {
+                image.compress(Bitmap.CompressFormat.JPEG, 100, this)
+            }.toByteArray())
+        }
+        frame(0, Color.RED)
+        val requests = mutableListOf<Int>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
+                display = panel, preferElgato = true, onArtwork = { _, slots -> requests.add(slots) })
+        }
+        compose.mainClock.advanceTimeBy(90)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val pixels = compose.onNodeWithContentDescription("Stream Deck key 1").captureToImage().toPixelMap()
+            assertTrue(pixels[pixels.width / 2, pixels.height / 2].red > .95f)
+        }
+        frame(1, Color.BLUE)
+        compose.mainClock.advanceTimeBy(210)
+        assertEquals(listOf(1, 3), requests)
+        frame(1, Color.GREEN)
+        compose.mainClock.advanceTimeBy(220)
+        assertEquals(listOf(1, 3, 2), requests)
+        compose.mainClock.autoAdvance = true
+    }
+
     @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
         val panel = DeckDisplay(DeckModel.CLASSIC)
         val region = DeckImages.Region(0, 72, 72)
@@ -654,7 +683,9 @@ class DeckPagerTest {
         upgrade(144, true)
         assertNotNull(display.faces[0].value)
         assertNull(display.faces[0].value?.background)
+        assertEquals(1, display.changedSince(0))
         upgrade(144)
+        assertEquals(0, display.changedSince(0))
         assertEquals(144, display.faces[0].value?.background?.width)
         upgrade(640)
         upgrade(144)
@@ -707,6 +738,13 @@ class DeckPagerTest {
         assertEquals(288, output.width)
         assertEquals(Color.GREEN, output.getPixel(126, 51))
         assertEquals(Color.BLACK, output.getPixel(126, 70))
+        // Saturated blue and white have identical max channel values.
+        gauge.eraseColor(Color.BLUE)
+        for (x in 10..61) for (y in 24..47) gauge.setPixel(x, y, Color.WHITE)
+        val colored = KeyScaler(72).scale(gauge)
+        assertEquals(288, colored.width)
+        assertEquals(Color.BLUE, colored.getPixel(80, 35))
+        assertEquals(Color.WHITE, colored.getPixel(80, 142))
     }
 
     @Test fun nativeMeterRequiresDistinctTextAndACorroboratingGraph() {

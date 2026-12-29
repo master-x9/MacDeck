@@ -112,6 +112,8 @@ private fun matchesBlocks(raw: Bitmap, art: Bitmap, cover: Boolean, centerOnly: 
 }
 
 internal class DeckDisplay(val model: DeckModel) {
+    // Compare at LCD resolution. The display copy has deliberately enhanced edges.
+    private val nativeFrames = arrayOfNulls<Bitmap>(model.keys)
     val tiles = List(model.keys + 1) { mutableStateOf<Bitmap?>(null) }
     private val frames = arrayOfNulls<ByteArray>(model.keys)
     private val scaler = KeyScaler(model.pixels)
@@ -127,6 +129,7 @@ internal class DeckDisplay(val model: DeckModel) {
             key.jpeg.size + value.bitmap.byteCount + (if (value.overlay) value.background?.byteCount ?: 0 else 0)
     }
     private val previews = ByteArray(model.keys * 64)
+    private val samplePixels = IntArray(model.pixels * model.pixels)
     val faces = List(model.keys) { mutableStateOf<Face?>(null) }
     val changes = Channel<Unit>(Channel.CONFLATED)
     private val changed = LongArray(model.keys)
@@ -139,7 +142,7 @@ internal class DeckDisplay(val model: DeckModel) {
     // An upright 8x8 block average lets the paired Mac check covers without sending a screenshot.
     private fun sample(slot: Int, image: Bitmap) {
         val n = image.width
-        val pixels = IntArray(n * n)
+        val pixels = samplePixels
         image.getPixels(pixels, 0, n, 0, 0, n, n)
         val block = n / 8
         val sums = IntArray(64)
@@ -158,7 +161,12 @@ internal class DeckDisplay(val model: DeckModel) {
 
     @Synchronized fun changedSince(last: Long): Int {
         var mask = 0
-        for (i in changed.indices) if (changed[i] > last && faces[i].value == null) mask = mask or (1 shl i)
+        for (i in changed.indices) {
+            if (changed[i] <= last) continue
+            val face = faces[i].value
+            // An early playback glyph may arrive before its album cover.
+            if (face == null || face.overlay && face.background == null) mask = mask or (1 shl i)
+        }
         return mask
     }
 
@@ -171,7 +179,8 @@ internal class DeckDisplay(val model: DeckModel) {
         if (!events.trySend(held).isSuccess) events.close(IOException("Key queue full"))
     }
 
-    @Synchronized fun draw(region: DeckImages.Region, jpeg: ByteArray) {
+    // The socket reader is the sole writer of incoming JPEGs. Keep scaling off the UI lock.
+    fun draw(region: DeckImages.Region, jpeg: ByteArray) {
         val key = region.index < model.keys
         if (key && frames[region.index].contentEquals(jpeg)) return
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -187,19 +196,22 @@ internal class DeckDisplay(val model: DeckModel) {
             else -> null
         }
         // The HID images already come rotated 180°. Keep them in that orientation until display.
-        tile.value = if (key) {
+        val rendered = if (key) {
             if (restored == null || (restored.overlay && restored.background == null)) scaler.scale(image) else image
         } else if (region.width != 248 || region.height != 58) {
             val bar = tile.value?.copy(Bitmap.Config.ARGB_8888, true) ?: createBitmap(248, 58)
             Canvas(bar).drawBitmap(image, (248 - region.x - region.width).toFloat(), (58 - region.y - region.height).toFloat(), null)
             bar
         } else image
-        if (key) {
+        synchronized(this) {
+            tile.value = rendered
+            if (!key) return
+            nativeFrames[region.index] = image
             frames[region.index] = jpeg
             revision = SystemClock.elapsedRealtimeNanos()
             changed[region.index] = revision
             faces[region.index].value = restored
-            if (restored == null) {
+            if (restored == null || restored.overlay && restored.background == null) {
                 sample(region.index, image)
                 changes.trySend(Unit)
             }
@@ -231,16 +243,14 @@ internal class DeckDisplay(val model: DeckModel) {
             if ((key.alternate != null || key.background != null) && !key.overlay) continue
             if (key.queue && (key.meter || key.overlay || key.title != null)) continue
             val raw = synchronized(this) {
-                if (changed[i] > message.revision || (faces[i].value != null && key.background == null)) null else tiles[i].value
+                if (changed[i] > message.revision || (faces[i].value != null && key.background == null)) null else nativeFrames[i]
             } ?: continue
             val art = decodeArtwork(key.image, key.meter) ?: continue
             val monitor = if (key.meter) MonitorKey(model.pixels, art) else null
             val cover = key.background?.let { decodeArtwork(it, false, cover = true) }
                 ?.takeIf { matchesBlocks(raw, it, true) }
             val bitmap = if (monitor != null) {
-                val jpeg = synchronized(this) { frames[i] } ?: continue
-                val frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: continue
-                monitor.render(frame) ?: continue
+                monitor.render(raw) ?: continue
             } else if (key.queue) {
                 if (!matchesBlocks(raw, art, false)) continue
                 art
@@ -256,7 +266,7 @@ internal class DeckDisplay(val model: DeckModel) {
             }
             synchronized(this) {
                 val prior = faces[i].value
-                if (tiles[i].value !== raw || changed[i] > message.revision ||
+                if (nativeFrames[i] !== raw || changed[i] > message.revision ||
                     (prior != null && (prior.background?.width ?: 0) >= (cover?.width ?: 0))) return@synchronized
                 val face = Face(bitmap, key.title, key.fontSize, key.alignment, key.color,
                     key.overlay && bitmap !== cover, monitor, cover)

@@ -15,16 +15,19 @@ internal class KeyScaler(private val side: Int) {
         image.getPixels(pixels, 0, side, 0, 0, side, side)
         var dark = 0
         var bright = 0
-        for (i in 0 until side * side step 3) {
-            val level = peak(pixels[i])
+        var edges = 0
+        // A white label on a saturated background can have identical peak brightness.
+        for (i in side until side * side step 3) {
+            val level = luma(pixels[i])
             if (level <= 45) dark++
             if (level >= 140) bright++
+            if (kotlin.math.abs(level - luma(pixels[i - side])) > 80) edges++
         }
         var width = side
         expandAndTranspose(pixels, rows, width, width)
         expandAndTranspose(rows, pixels, width, width * 2)
         width *= 2
-        if (dark * 5 > side * side && bright > side / 3) {
+        if (edges > side / 2 || dark * 5 > side * side && bright > side / 3) {
             expandAndTranspose(pixels, rows, width, width)
             expandAndTranspose(rows, pixels, width, width * 2)
             width *= 2
@@ -33,10 +36,10 @@ internal class KeyScaler(private val side: Int) {
         return Bitmap.createBitmap(pixels, width, width, Bitmap.Config.ARGB_8888)
     }
 
-    private fun peak(c: Int) = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+    private fun luma(c: Int) = (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) shr 8
 
     private fun sharpen(width: Int) {
-        for (i in pixels.indices) levels[i] = peak(pixels[i]).toByte()
+        for (i in pixels.indices) levels[i] = luma(pixels[i]).toByte()
         fun level(index: Int) = levels[index].toInt() and 255
         for (y in 3 until width - 3) {
             val row = y * width
@@ -49,9 +52,10 @@ internal class KeyScaler(private val side: Int) {
                 val low = minOf(minOf(l, r), minOf(t, b))
                 val high = maxOf(maxOf(l, r), maxOf(t, b))
                 if (high - low < 72 || v <= low || v >= high) continue
-                val gain = ((2 * v - (l + r + t + b) / 4).coerceIn(low, high) shl 8) / v
+                val delta = (2 * v - (l + r + t + b) / 4).coerceIn(low, high) - v
                 val c = pixels[i]
-                pixels[i] = Color.rgb(Color.red(c) * gain shr 8, Color.green(c) * gain shr 8, Color.blue(c) * gain shr 8)
+                pixels[i] = Color.rgb((Color.red(c) + delta).coerceIn(0, 255),
+                    (Color.green(c) + delta).coerceIn(0, 255), (Color.blue(c) + delta).coerceIn(0, 255))
             }
         }
     }
