@@ -42,7 +42,12 @@ if (( api >= 29 )); then
         sleep 1
     done
 fi
-adb shell input keyevent KEYCODE_WAKEUP
+# System services can still be starting when sys.boot_completed first changes.
+for attempt in {1..20}; do
+    if adb shell input keyevent KEYCODE_WAKEUP; then break; fi
+    if (( attempt == 20 )); then exit 1; fi
+    sleep 1
+done
 if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 adb shell settings put system screen_off_timeout 1800000
 adb shell settings put secure show_ime_with_hard_keyboard 0

@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.BindException
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -289,6 +290,23 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
         scope.launch(Dispatchers.Default) { panel.applyArtwork(message) }
     }
 
+    // Android can retain the previous layout's listening port briefly after close().
+    private suspend fun bind(address: InetSocketAddress): ServerSocket {
+        var retries = 10
+        while (true) {
+            val server = ServerSocket()
+            try {
+                server.reuseAddress = true
+                server.bind(address, 4)
+                return server
+            } catch (error: IOException) {
+                server.close()
+                if (error !is BindException || retries-- == 0) throw error
+                delay(100)
+            }
+        }
+    }
+
     fun start(host: String, onReady: () -> Unit) {
         scope.launch {
             try {
@@ -299,11 +317,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
                 }
                 if (local.isAnyLocalAddress || local.isLoopbackAddress) throw IOException()
                 val servers = listOf(NetworkDeckProtocol.PORT, NetworkDeckProtocol.CHILD_PORT).map { port ->
-                    ServerSocket().also {
-                        if (!track(it)) return@launch
-                        it.reuseAddress = true
-                        it.bind(InetSocketAddress(local, port), 4)
-                    }
+                    bind(InetSocketAddress(local, port)).also { if (!track(it)) return@launch }
                 }
                 servers.forEachIndexed { index, server -> launch { listen(server, peer, index == 1) } }
                 launch(Dispatchers.Main) { onReady() }

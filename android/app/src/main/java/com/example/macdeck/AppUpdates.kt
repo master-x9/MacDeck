@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
@@ -95,25 +96,12 @@ internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.co
 }
 
 
-internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
+internal fun MainActivity.showReleaseNotes() {
     val info = packageManager.getPackageInfo(packageName, 0)
     val prefs = getSharedPreferences("updates", android.content.Context.MODE_PRIVATE)
-    if (info.firstInstallTime == info.lastUpdateTime || prefs.getString("notesSeen", null) == info.versionName) {
-        after()
-        return
-    }
-    AlertDialog.Builder(this)
-        .setTitle("What’s new in MacDeck ${info.versionName}")
-        .setMessage(
-            "MacDeck now has the same name on phones and tablets. Your settings and pairing stay in place.\n\n" +
-                "You can check for updates in Settings. Windows now shares Classic and Neo layouts across paired devices."
-        )
-        .setPositiveButton("Done") { _, _ ->
-            prefs.edit { putString("notesSeen", info.versionName) }
-            after()
-        }
-        .setCancelable(false)
-        .show()
+    if (info.firstInstallTime == info.lastUpdateTime || prefs.getString("notesSeen", null) == info.versionName) return
+    prefs.edit { putString("notesSeen", info.versionName) }
+    Toast.makeText(this, "MacDeck updated. Check for future updates in Settings.", Toast.LENGTH_SHORT).show()
 }
 
 private fun MainActivity.updateMessage(message: String) {

@@ -146,7 +146,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (viewModel.allowPortrait) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        showReleaseNotes { checkForAppUpdate() }
+        showReleaseNotes()
+        checkForAppUpdate()
 
         enableEdgeToEdge()
 

@@ -25,7 +25,7 @@ class HostConnectionTest {
             NetworkDeck(context, protocol).use { deck ->
                 val ready = LinkedBlockingQueue<Boolean>()
                 deck.start(address.hostAddress!!) { ready.add(true) }
-                check(ready.poll(10, TimeUnit.SECONDS) == true)
+                check(ready.poll(10, TimeUnit.SECONDS) == true) { "$model failed to start on $address. ${deck.status}" }
                 for (port in listOf(NetworkDeckProtocol.PORT, NetworkDeckProtocol.CHILD_PORT)) {
                     Socket(address, port).use { socket ->
                         socket.soTimeout = 5000
