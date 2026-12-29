@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.util.Base64
@@ -13,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
@@ -76,8 +79,29 @@ private fun matchesKey(raw: Bitmap, art: Bitmap, key: StreamDeckArtwork): Boolea
             if (diff > 150) different++
         }
     }
-    val minimum = if (key.overlay) n * n / 40 else n * n / 100
+    val minimum = when {
+        key.appIcon -> n * n / 8
+        key.overlay -> n * n / 40
+        else -> n * n / 100
+    }
     return samples >= minimum && error < 45 * samples && different * 12 < samples
+}
+
+// The Open Application action adds padding around the OS icon. Compare only
+// opaque pixels at plausible insets and require a substantial matched foreground.
+private fun matchesApp(raw: Bitmap, art: Bitmap, key: StreamDeckArtwork): Boolean {
+    val preview = createBitmap(raw.width, raw.height)
+    val canvas = Canvas(preview)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    val mask = key.copy(overlay = true)
+    val n = raw.width.toFloat()
+    for (p in 0..8) {
+        val pad = n * p / 40f
+        preview.eraseColor(Color.TRANSPARENT)
+        canvas.drawBitmap(art, null, RectF(pad, pad, n - pad, n - pad), paint)
+        if (matchesKey(raw, preview, mask)) return true
+    }
+    return false
 }
 
 // Compare color in blocks so JPEG ringing and small font differences don't reject a match.
@@ -130,6 +154,11 @@ internal class DeckDisplay(val model: DeckModel) {
         override fun sizeOf(key: Frame, value: Face) =
             key.jpeg.size + value.bitmap.byteCount + (if (value.overlay) value.background?.byteCount ?: 0 else 0)
     }
+    // Revisited pages often repeat the exact same JPEG, even in a different slot.
+    private class Raster(val raw: Bitmap, val scaled: Bitmap)
+    private val rasters = object : LruCache<Frame, Raster>(6 * 1024 * 1024) {
+        override fun sizeOf(key: Frame, value: Raster) = key.jpeg.size + value.raw.byteCount + value.scaled.byteCount
+    }
     private val previews = ByteArray(model.keys * 64)
     private val samplePixels = IntArray(model.pixels * model.pixels)
     val faces = List(model.keys) { mutableStateOf<Face?>(null) }
@@ -181,42 +210,78 @@ internal class DeckDisplay(val model: DeckModel) {
         if (!events.trySend(held).isSuccess) events.close(IOException("Key queue full"))
     }
 
-    // The socket reader is the sole writer of incoming JPEGs. Keep scaling off the UI lock.
-    fun draw(region: DeckImages.Region, jpeg: ByteArray) {
-        val key = region.index < model.keys
-        if (key && frames[region.index].contentEquals(jpeg)) return
+    private fun decode(region: DeckImages.Region, jpeg: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
-        if (bounds.outMimeType != "image/jpeg" || bounds.outWidth != region.width || bounds.outHeight != region.height) return
-        val image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
-        val tile = tiles[region.index]
-        val face = faces.getOrNull(region.index)?.value
-        val meter = face?.monitor?.render(image)
-        val restored = when {
-            meter != null -> face.copy(bitmap = meter)
-            key -> originals.get(Frame(region.index, jpeg))
-            else -> null
-        }
-        // The HID images already come rotated 180°. Keep them in that orientation until display.
-        val rendered = if (key) {
-            if (restored == null || (restored.overlay && restored.background == null)) scaler.scale(image) else image
-        } else if (region.width != 248 || region.height != 58) {
-            val bar = tile.value?.copy(Bitmap.Config.ARGB_8888, true) ?: createBitmap(248, 58)
-            Canvas(bar).drawBitmap(image, (248 - region.x - region.width).toFloat(), (58 - region.y - region.height).toFloat(), null)
-            bar
-        } else image
-        synchronized(this) {
-            tile.value = rendered
-            if (!key) return
-            nativeFrames[region.index] = image
-            frames[region.index] = jpeg
-            revision = SystemClock.elapsedRealtimeNanos()
-            changed[region.index] = revision
-            faces[region.index].value = restored
-            if (restored == null || restored.overlay && restored.background == null) {
-                sample(region.index, image)
-                changes.trySend(Unit)
+        if (bounds.outMimeType != "image/jpeg" || bounds.outWidth != region.width || bounds.outHeight != region.height) return null
+        return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+    }
+
+    fun draw(region: DeckImages.Region, jpeg: ByteArray) = drawBatch(listOf(region to jpeg))
+
+    private class Rendered(val slot: Int, val jpeg: ByteArray, val raw: Bitmap, val tile: Bitmap, val face: Face?)
+
+    // A single worker decodes the newest frame per key. The Neo strip's partial writes stay ordered.
+    fun drawBatch(batch: List<Pair<DeckImages.Region, ByteArray>>) {
+        val keys = arrayOfNulls<Rendered>(model.keys)
+        val seen = BooleanArray(model.keys)
+        var bar: Bitmap? = null
+        for ((region, jpeg) in batch.asReversed()) {
+            val i = region.index
+            if (i >= model.keys || seen[i]) continue
+            seen[i] = true
+            if (frames[i].contentEquals(jpeg)) continue
+            val cached = originals.get(Frame(i, jpeg))
+            val id = Frame(-1, jpeg)
+            val raster = rasters.get(id)
+            val raw = raster?.raw ?: decode(region, jpeg) ?: continue
+            if (cached != null && (!cached.overlay || cached.background != null)) {
+                keys[i] = Rendered(i, jpeg, raw, raw, cached)
+                continue
             }
+            val prior = faces[i].value
+            val meter = prior?.monitor?.render(raw)
+            val face = if (meter != null) prior.copy(bitmap = meter) else cached
+            val tile = when {
+                meter != null -> raw
+                raster != null -> raster.scaled
+                else -> scaler.scale(raw).also { rasters.put(id, Raster(raw, it)) }
+            }
+            keys[i] = Rendered(i, jpeg, raw, tile, face)
+        }
+        for ((region, jpeg) in batch) {
+            if (region.index != model.keys) continue
+            val image = decode(region, jpeg) ?: continue
+            if (region.width == 248 && region.height == 58) bar = image
+            else {
+                val next = (bar ?: tiles.last().value)?.copy(Bitmap.Config.ARGB_8888, true) ?: createBitmap(248, 58)
+                Canvas(next).drawBitmap(image, (248 - region.x - region.width).toFloat(),
+                    (58 - region.y - region.height).toFloat(), null)
+                bar = next
+            }
+        }
+        if (bar == null && keys.all { it == null }) return
+        synchronized(this) {
+            val now = SystemClock.elapsedRealtimeNanos()
+            var needsArtwork = false
+            Snapshot.withMutableSnapshot {
+                if (bar != null) tiles.last().value = bar
+                for (key in keys) {
+                    if (key == null) continue
+                    val i = key.slot
+                    frames[i] = key.jpeg
+                    nativeFrames[i] = key.raw
+                    changed[i] = now
+                    revision = now
+                    tiles[i].value = key.tile
+                    faces[i].value = key.face
+                    if (key.face == null || key.face.overlay && key.face.background == null) {
+                        sample(i, key.raw)
+                        needsArtwork = true
+                    }
+                }
+            }
+            if (needsArtwork) changes.trySend(Unit)
         }
     }
 
@@ -238,9 +303,11 @@ internal class DeckDisplay(val model: DeckModel) {
 
     fun applyArtwork(message: KeyArtwork) {
         if (message.keys.size > model.keys || message.revision > revision) return
+        val ready = mutableListOf<Pair<Int, Face>>()
         for (key in message.keys) {
             val i = key.slot
             if (i !in faces.indices || (key.title?.length ?: 0) > 256) continue
+            if (key.appIcon && (key.meter || key.queue || key.overlay)) continue
             if (key.meter && (key.overlay || key.title !in listOf("CPU", "RAM"))) continue
             if ((key.alternate != null || key.background != null) && !key.overlay) continue
             if (key.queue && (key.meter || key.overlay || key.title != null)) continue
@@ -253,6 +320,9 @@ internal class DeckDisplay(val model: DeckModel) {
                 ?.takeIf { matchesBlocks(raw, it, true) }
             val bitmap = if (monitor != null) {
                 monitor.render(raw) ?: continue
+            } else if (key.appIcon) {
+                if (!matchesApp(raw, art, key)) continue
+                art
             } else if (key.queue) {
                 if (!matchesBlocks(raw, art, false)) continue
                 art
@@ -260,7 +330,11 @@ internal class DeckDisplay(val model: DeckModel) {
                 // During playback Spotify can show only the album, without a play or pause symbol.
                 cover
             } else {
-                val first = art.takeIf { matchesKey(raw, it, key) }
+                // An imported transparent logo may sit on a custom key color.
+                val first = art.takeIf {
+                    matchesKey(raw, it, key) || (!key.overlay && it.hasAlpha() &&
+                        matchesKey(raw, it, key.copy(overlay = true, appIcon = true)))
+                }
                 val other = key.alternate?.let { decodeArtwork(it, false) }?.takeIf { matchesKey(raw, it, key) }
                 // Bright album art can match both masks. Keep the live image if ambiguous.
                 if (first != null && other != null) continue
@@ -274,14 +348,18 @@ internal class DeckDisplay(val model: DeckModel) {
                 bitmap.width == 144 && !key.overlay -> artworkScaler.scale(bitmap)
                 else -> bitmap
             }
-            synchronized(this) {
-                val prior = faces[i].value
-                if (nativeFrames[i] !== raw || changed[i] > message.revision ||
-                    (prior != null && prior.coverPixels >= (cover?.width ?: 0))) return@synchronized
-                val face = Face(foreground, key.title, key.fontSize, key.alignment, key.color,
-                    key.overlay && bitmap !== cover, monitor, background, cover?.width ?: 0)
-                faces[i].value = face
-                if (monitor == null) frames[i]?.let { originals.put(Frame(i, it), face) }
+            ready += i to Face(foreground, key.title, key.fontSize, key.alignment, key.color,
+                key.overlay && bitmap !== cover, monitor, background, cover?.width ?: 0)
+        }
+        if (ready.isEmpty()) return
+        synchronized(this) {
+            Snapshot.withMutableSnapshot {
+                for ((i, face) in ready) {
+                    val prior = faces[i].value
+                    if (changed[i] > message.revision || (prior != null && prior.coverPixels >= face.coverPixels)) continue
+                    faces[i].value = face
+                    if (face.monitor == null) frames[i]?.let { originals.put(Frame(i, it), face) }
+                }
             }
         }
     }
@@ -424,6 +502,24 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
             }
         }
         val keys = panel?.let { launch { for (states in it.events) send(protocol.input(states)) } }
+        // Keep ACKs and key presses independent of JPEG scaling. Bound the queue and
+        // collect a page burst until a quiet frame or the 48 ms deadline.
+        val queue = Channel<Pair<DeckImages.Region, ByteArray>>(protocol.model.keys * 2)
+        val painter = if (panel == null) null else launch(Dispatchers.Default) {
+            for (first in queue) {
+                val batch = arrayListOf(first)
+                for (tick in 1..4) {
+                    delay(12)
+                    val before = batch.size
+                    while (batch.size < protocol.model.keys * 2) batch.add(queue.tryReceive().getOrNull() ?: break)
+                    if (batch.size == before || batch.size >= protocol.model.keys) break
+                }
+                panel.drawBatch(batch)
+                if (display !== panel && panel.tiles.any { it.value != null }) {
+                    synchronized(this@NetworkDeck) { if (isActive && scope.isActive) display = panel }
+                }
+            }
+        }
         try {
             while (isActive) {
                 val f = DockFrame.read(input)
@@ -434,14 +530,13 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
                 if (data.size >= 3 && data[0] == 3.toByte() && data[1] == 8.toByte()) {
                     panel.brightness = (data[2].toInt() / 100f).coerceIn(0.1f, 1f)
                 }
-                images.accept(data) { region, bytes ->
-                    panel.draw(region, bytes)
-                    if (panel.tiles[region.index].value != null && display !== panel) {
-                        synchronized(this@NetworkDeck) { if (scope.isActive) display = panel }
-                    }
-                }
+                var completed: Pair<DeckImages.Region, ByteArray>? = null
+                images.accept(data) { region, bytes -> completed = region to bytes }
+                completed?.let { queue.send(it) }
             }
         } finally {
+            painter?.cancel()
+            queue.cancel()
             keys?.cancel()
             heartbeat.cancel()
         }

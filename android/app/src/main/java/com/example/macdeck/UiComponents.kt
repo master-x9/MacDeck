@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -435,7 +436,7 @@ private fun TileArtwork(tile: DeckTile, images: ImageLoader, modifier: Modifier)
         if (!ready) Icon(symbol, contentDescription = null, modifier = Modifier.fillMaxSize(0.7f), tint = Color.White)
         AsyncImage(
             model = request, imageLoader = images, contentDescription = null, contentScale = ContentScale.Fit,
-            colorFilter = if (template) ColorFilter.tint(Color.White) else null,
+            filterQuality = FilterQuality.High, colorFilter = if (template) ColorFilter.tint(Color.White) else null,
             onSuccess = { ready = true }, onError = { ready = false }, modifier = Modifier.fillMaxSize()
         )
     }

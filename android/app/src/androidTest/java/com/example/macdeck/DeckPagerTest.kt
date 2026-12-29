@@ -553,7 +553,7 @@ class DeckPagerTest {
         assertTrue(device.events.tryReceive().isFailure)
     }
 
-    @Test fun latePageFramesRetryOnceAndSkipAlreadyResolvedKeys() {
+    @Test fun latePageFramesRetryAndSkipAlreadyResolvedKeys() {
         val display = DeckDisplay(DeckModel.CLASSIC)
         val requests = mutableListOf<Int>()
         val image = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
@@ -573,6 +573,8 @@ class DeckPagerTest {
         }
         compose.mainClock.advanceTimeBy(1500)
         compose.runOnIdle { assertEquals(listOf(1, 2, 2), requests) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(listOf(1, 2, 2, 2), requests) }
         compose.mainClock.autoAdvance = true
     }
 
@@ -603,6 +605,51 @@ class DeckPagerTest {
         compose.mainClock.advanceTimeBy(220)
         assertEquals(listOf(1, 3, 2), requests)
         compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun pageBurstCommitsTogetherAndReusesReturningKeyImages() {
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        fun jpeg(color: Int) = ByteArrayOutputStream().apply {
+            Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+                .compress(Bitmap.CompressFormat.JPEG, 98, this)
+        }.toByteArray()
+        val first = jpeg(Color.GREEN)
+        val second = jpeg(Color.BLUE)
+        val batch = List(15) { DeckImages.Region(it, 72, 72) to first }
+        panel.drawBatch(batch + (batch[0].first to second))
+        assertEquals(0x7fff, panel.changedSince(0))
+        assertEquals(Unit, panel.changes.tryReceive().getOrNull())
+        assertTrue(panel.changes.tryReceive().isFailure)
+        val blue = panel.tiles.first().value
+        val green = panel.tiles[1].value
+        assertNotNull(blue)
+        assertNotSame(green, blue)
+        assertSame(green, panel.tiles[14].value)
+        panel.drawBatch(batch)
+        assertSame(green, panel.tiles[0].value)
+        panel.draw(batch[0].first, second)
+        assertSame(blue, panel.tiles[0].value)
+    }
+
+    @Test fun installedAppArtworkSupportsPaddingButRejectsDifferentIcons() {
+        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val lcd = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+        lcd.eraseColor(Color.BLACK)
+        Canvas(lcd).drawRect(12f, 12f, 60f, 60f, Paint().apply { color = Color.WHITE })
+        fun encode(image: Bitmap, format: Bitmap.CompressFormat) = ByteArrayOutputStream().apply {
+            image.compress(format, 98, this)
+        }.toByteArray()
+        panel.draw(DeckImages.Region(0,72,72), encode(lcd, Bitmap.CompressFormat.JPEG))
+        fun apply(color: Int) {
+            val image = Bitmap.createBitmap(384,384,Bitmap.Config.ARGB_8888)
+            Canvas(image).drawRect(32f, 32f, 352f, 352f, Paint().apply { this.color = color })
+            val art = Base64.encodeToString(encode(image, Bitmap.CompressFormat.PNG), Base64.NO_WRAP)
+            panel.applyArtwork(KeyArtwork(panel.revision, listOf(StreamDeckArtwork(0, art, appIcon = true))))
+        }
+        apply(Color.RED)
+        assertNull(panel.faces[0].value)
+        apply(Color.WHITE)
+        assertEquals(384, panel.faces[0].value?.bitmap?.width)
     }
 
     @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
@@ -749,7 +796,12 @@ class DeckPagerTest {
         val mask = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
         mask.eraseColor(Color.WHITE)
         mask.setPixel(32, 40, Color.TRANSPARENT)
-        assertSame(mask, KeyScaler(144).scale(mask))
+        val logo = KeyScaler(144).scale(mask)
+        assertEquals(288, logo.width)
+        val edge = logo.getPixel(64, 80)
+        assertTrue(Color.alpha(edge) in 1..254)
+        assertEquals(255, Color.red(edge))
+        assertEquals(Color.WHITE, logo.getPixel(12, 10))
     }
 
     @Test fun nativeMeterRequiresDistinctTextAndACorroboratingGraph() {

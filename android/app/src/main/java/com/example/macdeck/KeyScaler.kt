@@ -14,8 +14,13 @@ internal class KeyScaler(private val side: Int) {
     @Synchronized fun scale(image: Bitmap): Bitmap {
         require(image.width == side && image.height == side)
         image.getPixels(pixels, 0, side, 0, 0, side, side)
-        // Only opaque images can use the RGB filter. Preserve transparency on plugin masks.
-        if (image.hasAlpha() && (0 until side * side).any { Color.alpha(pixels[it]) < 254 }) return image
+        // Filter transparent logos in premultiplied space to avoid dark outlines.
+        val translucent = image.hasAlpha() && (0 until side * side).any { Color.alpha(pixels[it]) < 255 }
+        if (translucent) for (i in 0 until side * side) {
+            val c = pixels[i]
+            val alpha = Color.alpha(c)
+            pixels[i] = Color.argb(alpha, Color.red(c) * alpha / 255, Color.green(c) * alpha / 255, Color.blue(c) * alpha / 255)
+        }
         var dark = 0
         var bright = 0
         var edges = 0
@@ -33,7 +38,16 @@ internal class KeyScaler(private val side: Int) {
         expandAndTranspose(pixels, rows, width, width)
         expandAndTranspose(rows, pixels, width, width * 2)
         width *= 2
-        if (edges > side / 2 || dark * 5 > side * side && bright > side / 3) {
+        if (translucent) {
+            for (i in 0 until width * width) {
+                val c = pixels[i]
+                val alpha = Color.alpha(c)
+                if (alpha == 255) continue
+                pixels[i] = if (alpha == 0) 0 else Color.argb(alpha,
+                    minOf(255, Color.red(c) * 255 / alpha), minOf(255, Color.green(c) * 255 / alpha),
+                    minOf(255, Color.blue(c) * 255 / alpha))
+            }
+        } else if (edges > side / 2 || dark * 5 > side * side && bright > side / 3) {
             expandAndTranspose(pixels, rows, width, width)
             expandAndTranspose(rows, pixels, width, width * 2)
             width *= 2
@@ -88,6 +102,7 @@ internal class KeyScaler(private val side: Int) {
                 27 * (c ushr shift and 255) - 5 * (d ushr shift and 255)
             return ((sum + 64) shr 7).coerceIn(0, 255)
         }
-        return Color.rgb(channel(16), channel(8), channel(0))
+        val alpha = if ((a and b and c and d) ushr 24 == 255) 255 else channel(24)
+        return Color.argb(alpha, channel(16), channel(8), channel(0))
     }
 }

@@ -215,7 +215,7 @@ data class StreamDeckArtwork(
     val slot: Int, val image: String, val title: String? = null, val fontSize: Int = 11,
     val alignment: String = "bottom", val color: String = "#ffffff", val overlay: Boolean = false,
     val meter: Boolean = false, val alternate: String? = null,
-    val background: String? = null, val queue: Boolean = false
+    val background: String? = null, val queue: Boolean = false, val appIcon: Boolean = false
 )
 
 @Serializable

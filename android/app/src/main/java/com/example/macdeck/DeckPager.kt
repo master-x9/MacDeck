@@ -104,7 +104,7 @@ internal fun DeckPager(
         var last = 0L
         var pending = 0
         while (true) {
-            delay(28)
+            delay(8)
             device.changes.tryReceive()
             val revision = device.revision
             val changed = device.changedSince(last)
@@ -113,7 +113,7 @@ internal fun DeckPager(
             val requested = changed or (pending and device.changedSince(0))
             pending = changed
             if (requested != 0) onArtwork(revision, requested)
-            delay(158)
+            delay(110)
             // The editor may publish the layer after a burst of LCD frames. Retry only
             // unresolved slots once it settles, including the last batch of a page change.
             val more = withTimeoutOrNull(230) { device.changes.receiveCatching().isSuccess }
@@ -123,7 +123,13 @@ internal fun DeckPager(
             pending = 0
             if (missing != 0) {
                 onArtwork(device.revision, missing)
-                delay(158)
+                delay(110)
+                // Newly placed keys can reach the LCD before the profile is written.
+                val newer = withTimeoutOrNull(1250) { device.changes.receiveCatching().isSuccess }
+                if (newer == false) break
+                if (newer == true) continue
+                val late = missing and device.changedSince(0)
+                if (late != 0) onArtwork(device.revision, late)
             }
             if (device.changes.receiveCatching().isClosed) break
         }
