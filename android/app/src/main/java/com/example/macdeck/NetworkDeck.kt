@@ -117,8 +117,10 @@ internal class DeckDisplay(val model: DeckModel) {
     val tiles = List(model.keys + 1) { mutableStateOf<Bitmap?>(null) }
     private val frames = arrayOfNulls<ByteArray>(model.keys)
     private val scaler = KeyScaler(model.pixels)
+    private val artworkScaler by lazy { KeyScaler(144) }
     data class Face(val bitmap: Bitmap, val title: String?, val fontSize: Int, val alignment: String, val color: String,
-                    val overlay: Boolean, val monitor: MonitorKey? = null, val background: Bitmap? = null)
+                    val overlay: Boolean, val monitor: MonitorKey? = null, val background: Bitmap? = null,
+                    val coverPixels: Int = background?.width ?: 0)
     private class Frame(val slot: Int, val jpeg: ByteArray) {
         override fun equals(other: Any?) = other is Frame && slot == other.slot && jpeg.contentEquals(other.jpeg)
         override fun hashCode() = 31 * slot + jpeg.contentHashCode()
@@ -264,12 +266,20 @@ internal class DeckDisplay(val model: DeckModel) {
                 if (first != null && other != null) continue
                 first ?: other ?: continue
             }
+            // Many profile images and first-pass album covers are exactly 144 px.
+            // Filter them once per verified frame, never on the Compose draw path.
+            val background = if (cover?.width == 144) artworkScaler.scale(cover) else cover
+            val foreground = when {
+                bitmap === cover -> checkNotNull(background)
+                bitmap.width == 144 && !key.overlay -> artworkScaler.scale(bitmap)
+                else -> bitmap
+            }
             synchronized(this) {
                 val prior = faces[i].value
                 if (nativeFrames[i] !== raw || changed[i] > message.revision ||
-                    (prior != null && (prior.background?.width ?: 0) >= (cover?.width ?: 0))) return@synchronized
-                val face = Face(bitmap, key.title, key.fontSize, key.alignment, key.color,
-                    key.overlay && bitmap !== cover, monitor, cover)
+                    (prior != null && prior.coverPixels >= (cover?.width ?: 0))) return@synchronized
+                val face = Face(foreground, key.title, key.fontSize, key.alignment, key.color,
+                    key.overlay && bitmap !== cover, monitor, background, cover?.width ?: 0)
                 faces[i].value = face
                 if (monitor == null) frames[i]?.let { originals.put(Frame(i, it), face) }
             }

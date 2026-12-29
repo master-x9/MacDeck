@@ -628,7 +628,7 @@ class DeckPagerTest {
         panel.applyArtwork(original(Color.RED, 72))
         assertNull(panel.faces[0].value)
         panel.applyArtwork(red)
-        assertEquals(144, panel.faces[0].value?.bitmap?.width)
+        assertEquals(288, panel.faces[0].value?.bitmap?.width)
         assertEquals(0, panel.changedSince(0))
         draw(Color.RED)
         assertEquals(red.revision, panel.revision)
@@ -686,7 +686,8 @@ class DeckPagerTest {
         assertEquals(1, display.changedSince(0))
         upgrade(144)
         assertEquals(0, display.changedSince(0))
-        assertEquals(144, display.faces[0].value?.background?.width)
+        assertEquals(144, display.faces[0].value?.coverPixels)
+        assertEquals(288, display.faces[0].value?.background?.width)
         upgrade(640)
         upgrade(144)
         assertEquals(640, display.faces[0].value?.background?.width)
@@ -745,6 +746,10 @@ class DeckPagerTest {
         assertEquals(288, colored.width)
         assertEquals(Color.BLUE, colored.getPixel(80, 35))
         assertEquals(Color.WHITE, colored.getPixel(80, 142))
+        val mask = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        mask.eraseColor(Color.WHITE)
+        mask.setPixel(32, 40, Color.TRANSPARENT)
+        assertSame(mask, KeyScaler(144).scale(mask))
     }
 
     @Test fun nativeMeterRequiresDistinctTextAndACorroboratingGraph() {

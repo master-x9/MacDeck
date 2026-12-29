@@ -6,22 +6,28 @@ import android.graphics.Color
 // Keep photography smooth. For high-contrast gauges and glyphs, refine edges at 4×
 // without guessing a digit or substituting a different computer reading.
 internal class KeyScaler(private val side: Int) {
-    private val pixels = IntArray(16 * side * side)
-    private val rows = IntArray(8 * side * side)
+    private val maxWidth = if (side <= 96) 4 * side else 2 * side
+    private val pixels = IntArray(maxWidth * maxWidth)
+    private val rows = IntArray(pixels.size / 2)
     private val levels = ByteArray(pixels.size)
 
-    fun scale(image: Bitmap): Bitmap {
+    @Synchronized fun scale(image: Bitmap): Bitmap {
         require(image.width == side && image.height == side)
         image.getPixels(pixels, 0, side, 0, 0, side, side)
+        // Only opaque images can use the RGB filter. Preserve transparency on plugin masks.
+        if (image.hasAlpha() && (0 until side * side).any { Color.alpha(pixels[it]) < 254 }) return image
         var dark = 0
         var bright = 0
         var edges = 0
         // A white label on a saturated background can have identical peak brightness.
-        for (i in side until side * side step 3) {
-            val level = luma(pixels[i])
-            if (level <= 45) dark++
-            if (level >= 140) bright++
-            if (kotlin.math.abs(level - luma(pixels[i - side])) > 80) edges++
+        if (side <= 96) {
+            for (i in side + 1 until side * side step 3) {
+                val level = luma(pixels[i])
+                if (level <= 45) dark++
+                if (level >= 140) bright++
+                if (kotlin.math.abs(level - luma(pixels[i - side])) > 80 ||
+                    kotlin.math.abs(level - luma(pixels[i - 1])) > 80) edges++
+            }
         }
         var width = side
         expandAndTranspose(pixels, rows, width, width)
