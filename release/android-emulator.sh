@@ -26,6 +26,22 @@ done
 [[ "$booted" == 1 ]]
 api="${api%%.*}"
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]]
+if (( api >= 29 )); then
+    # Discovery skips cellular networks. Wait for the emulator's local broadcast route.
+    adb -e shell svc wifi enable
+    adb -e shell svc data disable
+    for attempt in {1..30}; do
+        if adb -e shell ip -4 route get 255.255.255.255 2>/dev/null | grep -Eq 'dev (wlan|eth)[0-9]+'; then
+            echo "Emulator LAN ready for discovery"
+            break
+        fi
+        if (( attempt == 30 )); then
+            echo "Emulator has no Wi-Fi or Ethernet broadcast route" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+fi
 adb shell input keyevent KEYCODE_WAKEUP
 if [[ "$api" -ge 26 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 adb shell settings put system screen_off_timeout 1800000
