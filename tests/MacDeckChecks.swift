@@ -266,6 +266,16 @@ struct MacDeckChecks {
         try await checkIndependentDisplays()
         precondition(["10.0.0.2", "172.31.0.1", "192.168.0.9", "169.254.2.3"].allSatisfy(DeckNetworkManager.isLocalAddress))
         precondition(!["8.8.8.8", "127.0.0.1", "172.32.0.1", "localhost"].contains(where: DeckNetworkManager.isLocalAddress))
+        let token = "f54b9841-723e-4318-b737-8ec2ce602b1a"
+        let hostID = "3A0FFADC-E87A-4688-A458-051981886540"
+        let request = Data("MACDECK/2? \(token)".padding(toLength: 192, withPad: " ", startingAt: 0).utf8)
+        let answer = DiscoveryResponder.reply(to: request, hostID: hostID, name: "Studio Mac")
+        precondition(answer == Data("MACDECK/2! \(token) \(hostID) Studio Mac".utf8))
+        for bad in [Data(request.dropLast()), request + Data([0]), Data(repeating: 65, count: 192), answer!] {
+            precondition(DiscoveryResponder.reply(to: bad, hostID: hostID, name: "Studio") == nil)
+        }
+        let longName = String(repeating: "é", count: 90)
+        precondition(DiscoveryResponder.reply(to: request, hostID: hostID, name: longName)!.count <= request.count)
         for host in ["10.0.0.2", "::ffff:10.0.0.2"] {
             precondition(DeckNetworkManager.dockAddress(.init(host)) == IPv4Address("10.0.0.2"))
         }

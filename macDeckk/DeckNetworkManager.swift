@@ -280,6 +280,7 @@ final class DeckNetworkManager: ObservableObject {
     private let queue = DispatchQueue(label: "com.macdeck.network")
     private let preferredPhoneKey = "MacDeckPreferredPhone"
     private var listener: NWListener?
+    private var discoveryResponder: DispatchSourceRead?
     private var peers: [UUID: Peer] = [:]
     private var activePeer: Peer?
     private var lastAutoSwitchedPageID: UUID?
@@ -467,6 +468,8 @@ final class DeckNetworkManager: ObservableObject {
         mixing.values.forEach { $0.task.cancel() }
         listener?.cancel()
         listener = nil
+        discoveryResponder?.cancel()
+        discoveryResponder = nil
         for peer in Array(peers.values) { close(peer) }
         status = .disconnected
     }
@@ -480,6 +483,11 @@ final class DeckNetworkManager: ObservableObject {
 
     private func handleListenerState(_ state: NWListener.State) {
         switch state {
+        case .ready:
+            if discoveryResponder == nil {
+                discoveryResponder = DiscoveryResponder.start(port: port.rawValue, hostID: Self.hostID,
+                                                               name: Self.computerName, queue: queue)
+            }
         case .failed(let error):
             NSLog("MacDeck: listener failed: \(error)")
             stop()

@@ -108,7 +108,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var chooseManually = false
 
-    /** serviceName (Bonjour instance name) → DiscoveredMac, so lost events can remove by name. */
+    // Bonjour and the local broadcast can independently discover and lose the same computer.
     private val macByServiceName = mutableMapOf<String, DiscoveredMac>()
 
     /** The Mac we are currently connected / connecting to. */
@@ -125,9 +125,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (chooseManually || addressRetry != null) return
         val known = rememberedComputer(service, pairing.getString("last_service", null),
             pairing.getString("last_address", null), preferredHostId) ?: return
+        scheduleRetry(known, 2600)
+    }
+
+    private fun scheduleRetry(known: DiscoveredMac, wait: Long) {
         val network = networkHandle
         addressRetry = viewModelScope.launch {
-            delay(2600)
+            delay(wait)
             if (visible && activeMac == null && network == networkHandle && macByServiceName.isEmpty() &&
                 _uiState.value == AppUiState.Searching) connect(known, retry = true)
         }
@@ -137,7 +141,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onServiceFound = ::retryAddress,
         onServiceResolved = { mac ->
             macByServiceName[mac.serviceName] = mac
-            if (!chooseManually && visible && activeMac == null && preferredHostId.isNotEmpty() && mac.hostId == preferredHostId) {
+            if (!chooseManually && visible && activeMac == null && mac.isLanReply && mac.hostId == preferredHostId) {
                 connectToMac(mac)
             } else if (discoverySettle?.isActive != true) {
                 discoverySettle = viewModelScope.launch {
@@ -229,7 +233,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---------------------------------------------------------------------------
 
     private fun evaluateDiscoveredMacs() {
-        val computers = macByServiceName.values.distinctBy { it.hostId.ifEmpty { "${it.host}:${it.port}" } }
+        // A Mac can advertise multiple interfaces. The replying address is directly reachable.
+        val computers = macByServiceName.values.sortedByDescending { it.isLanReply }
+            .distinctBy { it.hostId.ifEmpty { "${it.host}:${it.port}" } }
         val preferred = computers.firstOrNull { preferredHostId.isNotEmpty() && it.hostId == preferredHostId }
         when {
             computers.isEmpty() -> _uiState.value = AppUiState.Searching
@@ -246,13 +252,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reconnectOrDiscover() {
         if (chooseManually) return startDiscovery()
-        val manual = pairing.getString("direct_address", null)?.let(::localComputer)
-        if (manual != null) return connect(manual, retry = false, automatic = true)
         val service = pairing.getString("last_service", null)
         val network = networkHandle
         val saved = if (network != 0L && pairing.getLong("last_network", 0L) == network && service != null)
             rememberedComputer(service, service, pairing.getString("last_address", null), preferredHostId) else null
-        if (saved != null) connect(saved, retry = true) else startDiscovery()
+        if (saved != null) return connect(saved, retry = true)
+        startDiscovery()
+        // Older versions saved only the IP after manual pairing. Let a fresh address win.
+        pairing.getString("direct_address", null)?.let(::localComputer)?.let { scheduleRetry(it, 1500) }
     }
 
     fun enterAddress() {
@@ -279,7 +286,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connectToMac(mac: DiscoveredMac) = connect(mac, retry = false)
 
-    private fun connect(mac: DiscoveredMac, retry: Boolean, automatic: Boolean = false) {
+    private fun connect(mac: DiscoveredMac, retry: Boolean) {
         if (!visible) return
         clearConnection()
         val generation = connectionGeneration
@@ -299,15 +306,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         // Discovery and manual IP connections should share one authenticated pairing.
-        fun codeKey(hostId: String?): String? {
-            val id = if (mac.isManual || mac.hostId.isEmpty()) hostId ?: mac.hostId else mac.hostId
-            return id.takeIf { it.isNotEmpty() }?.let { "pairing_code.$it" }
-        }
+        fun codeKey(hostId: String?) = (hostId ?: mac.hostId).takeIf { it.isNotEmpty() }?.let { "pairing_code.$it" }
         webSocketManager = WebSocketManager(
             clientID = clientID,
             deviceName = deviceName.trim().take(64).ifEmpty { "Android" },
             gridRows = gridRows,
-            expectedHost = mac.hostId.takeIf { retry },
+            expectedHost = if (mac.isManual) preferredHostId.takeIf { retry && it.isNotEmpty() }
+                           else mac.hostId.takeIf { it.isNotEmpty() },
+            allowNewPairing = !retry,
             savedCode = { hostId -> codeKey(hostId)?.let { pairing.getString(it, null) } },
             onMessage = { message -> viewModelScope.launch {
                 if (generation == connectionGeneration) handleServerMessage(message, mac.name)
@@ -318,22 +324,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onPaired = { hostId, code -> viewModelScope.launch {
                 if (generation == connectionGeneration) {
                     cancelAddressRetry()
-                    val remember = !mac.isManual && hostId == mac.hostId && mac.port == 62233 &&
-                        localComputer(mac.host) != null
+                    // A successful encrypted handshake binds both discovery paths and manual IP to one host.
+                    val wasManual = mac.isManual || (preferredHostId == hostId && pairing.contains("direct_address"))
+                    preferredHostId = hostId.orEmpty()
+                    prefs.edit { putString("preferred_host_id", preferredHostId) }
+                    val remember = hostId != null && mac.port == LanDiscovery.PORT && localComputer(mac.host) != null
                     pairing.edit {
-                        putString("last_service", mac.serviceName.takeIf { remember })
+                        putString("direct_address", mac.host.takeIf { wasManual })
+                        val service = if (mac.isLanReply || mac.isManual) mac.name else mac.serviceName
+                        putString("last_service", service.takeIf { remember })
                         putString("last_address", mac.host.takeIf { remember })
                         putLong("last_network", if (remember) networkHandle else 0L)
+                        codeKey(hostId)?.let { key -> putString(key, code) }
                     }
-                    codeKey(hostId)?.let { key -> pairing.edit { putString(key, code) } }
                 }
             } },
             onDisconnected = { viewModelScope.launch {
                 if (generation == connectionGeneration) {
                     val previous = _uiState.value
                     clearConnection()
-                    if (retry && previous is AppUiState.Connecting) pairing.edit { remove("last_address") }
-                    if (!automatic && mac.isManual && (previous is AppUiState.Connecting || previous is AppUiState.PairingPending)) {
+                    if (retry && previous !is AppUiState.Paired) pairing.edit { remove("last_address") }
+                    if (!retry && mac.isManual && (previous is AppUiState.Connecting || previous is AppUiState.PairingPending)) {
                         _uiState.value = AppUiState.EnterAddress(mac.host, failed = true)
                         return@launch
                     }
@@ -344,7 +355,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     delay(when {
                         previous is AppUiState.EnterPairingCode -> 3000L
-                        previous is AppUiState.Connecting && (automatic || retry) -> 100L
+                        previous is AppUiState.Connecting && retry -> 100L
                         else -> 1500L
                     })
                     if (generation + 1 == connectionGeneration) {
@@ -381,12 +392,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         when (message) {
             is PairingPending -> _uiState.value = AppUiState.PairingPending(hostName)
             is PairingApproved -> {
-                activeMac?.let { mac ->
-                    // Only remember a manual address after the host proves the pairing.
-                    pairing.edit { putString("direct_address", mac.host.takeIf { mac.isManual }) }
-                    preferredHostId = if (mac.isManual) "" else mac.hostId
-                    prefs.edit { putString("preferred_host_id", preferredHostId) }
-                }
                 // Both hosts push the first snapshot as soon as pairing succeeds.
                 _uiState.value = AppUiState.Paired()
             }

@@ -2,7 +2,7 @@
 
 ## Check a 1.4.0 candidate
 
-The [candidate workflow](../.github/workflows/candidate-checks.yml) runs on the separate test branch. It has read-only repository permissions and creates temporary Actions artifacts. The Windows job builds unsigned x64 packages and runs both the installed and portable hosts in isolated profiles. The Android build job supplies the same APKs to all four emulator jobs. A local test host accepts connections only from the runner’s loopback interface.
+The [candidate workflow](../.github/workflows/candidate-checks.yml) runs on the separate test branch. It has read-only repository permissions and creates temporary Actions artifacts. The Windows job builds unsigned x64 packages and runs both the installed and portable hosts in isolated profiles. The Android build job supplies the same APKs to all emulator jobs. The matrix includes Android 10 through 16 (API levels 29–36, including 12L), plus 24 and 37. The Android 10–16 jobs test local discovery with a temporary responder on the emulator. A local test host accepts connections only from the runner’s loopback interface.
 
 CI signs disposable copies of the original 1.0 and Preview 1.3.1 APKs and both candidates with one temporary key to test Android upgrade behavior. Check the actual release signatures separately. For Preview, use the key that signed the [1.3.1 APK](https://github.com/master-x9/MacDeck/releases/tag/1.3.1). Run this command with `ANDROID_HOME` pointing at the Android SDK to check the package name, signer continuity, version increase and alignment without installing anything.
 

@@ -185,8 +185,9 @@ class MainActivity : FragmentActivity() {
                             is AppUiState.DiscoveryFailed -> {
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center) {
-                                    Text("Couldn’t search this network.", color = Color.White)
-                                    TextButton(onClick = viewModel::startDiscovery) { Text("Try again") }
+                                    Text("Still looking for your computer", color = Color.White)
+                                    Text("Keep MacDeck or WinDeck open on the same Wi-Fi.", color = Color.LightGray)
+                                    TextButton(onClick = viewModel::startDiscovery) { Text("Search again") }
                                 }
                             }
                             is AppUiState.SelectingMac -> {

@@ -34,7 +34,9 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 The 1.4.0 candidate adds these controls. Published builds may have fewer tools. Use a matching desktop host and Android app.
 
-If a computer does not appear on the same Wi-Fi, open **Devices** on the desktop. Tap **Connect by IP** on the phone and enter a local IPv4 address shown there. Select your phone on the desktop and scan or type the pairing code. If the keyboard covers **Connect** or **Pair** in landscape, press **Go** or **Enter** to submit the field. The phone remembers a working address. Use **Cancel** or **Settings → Choose a computer** to return to discovery. Guest Wi-Fi that isolates devices still blocks connections.
+Open MacDeck on the Mac and on Android, then keep both devices on the same Wi-Fi. The phone looks for Bonjour services and sends a small local discovery request on UDP port 62233. The Mac answers with its name and host ID. The phone remembers the verified computer after pairing. It can find the same Mac again after its address changes.
+
+On first use, select your phone under **Devices** on the computer and scan or type the pairing code. **Settings → Choose a computer** starts a new search. If your network blocks discovery, **Connect by IP** still accepts a local IPv4 address shown in **Devices**. The keyboard’s **Go** or **Enter** key submits the field in landscape.
 
 New decks start with nine controls and an empty space at key 9. Choose **5 × 2** in the computer preview to edit all ten slots. Existing decks keep their saved positions.
 
@@ -241,7 +243,7 @@ Maintainers: see [`release/README.md`](release/README.md).
 
 ## Security model
 
-- **LAN only.** WebSocket on TCP `62233`, discovery via Bonjour `_macdeck._tcp`. No cloud relay, no telemetry, no account.
+- **LAN only.** WebSocket on TCP `62233`, discovery via Bonjour `_macdeck._tcp` and local UDP `62233` on Mac. No cloud relay, no telemetry, no account.
 - **Encrypted session.** MacDeck verifies the pairing code before sending pages or accepting commands. Each connection uses fresh session keys and authenticated encryption.
 - **Phone selection.** The desktop lists nearby phones waiting to connect. Choose a phone to pair or revoke a remembered phone in Devices.
 - **Local state.** Decks, trusted phones and settings stay on the host (`AppData/Roaming/WinDeck` on Windows, Application Support on macOS).
@@ -252,7 +254,7 @@ Three clients, one protocol.
 
 ```
 macDeckk/                 macOS host (SwiftUI, Swift 5)
-  DeckNetworkManager      NWListener on 62233 + Bonjour advertisement
+  DeckNetworkManager      WebSocket, Bonjour and local discovery on port 62233
   SystemActionEngine      CGEvent key injection, app/URL launching
   OBSControlManager       obs-websocket client
   DiscordControlManager   Accessibility-tree reads, call state machine
@@ -327,7 +329,7 @@ Full procedure in [`release/README.md`](release/README.md): bump the Mac build n
 
 | Symptom | Check |
 | --- | --- |
-| Phone can't find the computer | Host running? Same subnet? Guest Wi-Fi isolates clients. Discovery is Bonjour `_macdeck._tcp` on `62233` — confirm the firewall allows it. |
+| Phone can’t find the computer | Check Local Network access on Mac and use the same Wi-Fi without client isolation. MacDeck uses Bonjour and UDP 62233 for discovery and TCP 62233 for the paired connection. Choose **Search again** to retry immediately. |
 | Pairing request never resolves | Open **Devices** on the desktop and select your phone. Use the matching Android app and desktop host. |
 | Media, brightness or shortcut tiles do nothing | Grant Accessibility (macOS) and retry. On Windows, check the process isn't running unelevated against an elevated app. |
 | Discord tiles stay empty | Discord desktop open and in English, not tray-only. macOS also needs Accessibility. |

@@ -5,6 +5,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.DatagramPacket
+import java.net.InetAddress
+import java.util.UUID
 
 class MacDeckTest {
     private val key = DeckTile("one", 0, SystemControlTile("volumeUp"), iconData = "YWJj")
@@ -53,6 +56,29 @@ class MacDeckTest {
                              "10.0.1", "10.0.1.256", "10.0.1.1:80", "https://10.0.1.1")) {
             assertNull(value, localComputer(value))
         }
+    }
+
+    @Test fun discoveryUsesOnlyTheMatchingLocalReplyAndItsSourceAddress() {
+        val token = UUID.fromString("f54b9841-723e-4318-b737-8ec2ce602b1a")
+        val id = "3A0FFADC-E87A-4688-A458-051981886540"
+        val reply = "MACDECK/2! $token $id Studio Mac"
+        assertArrayEquals("MACDECK/2? $token".padEnd(192).toByteArray(), LanDiscovery.request(token))
+        fun parse(text: String, address: String = "192.168.4.2", port: Int = 62233): DiscoveredMac? {
+            val bytes = text.toByteArray()
+            return LanDiscovery.parse(DatagramPacket(bytes, bytes.size, InetAddress.getByName(address), port), token)
+        }
+        val match = checkNotNull(parse(reply))
+        assertEquals("Studio Mac", match.name)
+        assertEquals("192.168.4.2", match.host)
+        assertEquals(id, match.hostId)
+        assertFalse(match.isManual)
+        assertNull(parse(reply, port = 62234))
+        assertNull(parse(reply, address = "8.8.8.8"))
+        assertNull(parse(reply.replace(token.toString(), id)))
+        assertNull(parse(reply.replace(id, "invalid")))
+        assertNull(parse(reply.replace("!", "?")))
+        assertNull(parse(reply + "\nMac"))
+        assertNull(parse(reply.padEnd(193)))
     }
 
     @Test fun onlyRetryTheSameAdvertisedServiceAtAPrivateAddress() {

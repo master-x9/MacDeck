@@ -1,3 +1,5 @@
+Find your Mac automatically on Android 10 through 16. The phone can discover MacDeck on Wi-Fi networks that filter Bonjour, and remembers your paired computer even after you connect by IP. Update both apps to use the new discovery method.
+
 The Mac editor is back in charcoal and pink. Window keys show their positions, Desktop toggles Show Desktop, and recorded shortcuts include held modifiers. Record older keys again if they lost a modifier. System Stats now shows recent activity and memory used and left.
 
 Choose 5 × 2, 5 × 3 or 5 × 4 in MacDeck. Tiles fill the available space. Keys 9 and 10 stay on the first screen in the two-row layout. Switch layouts without changing your saved pages.

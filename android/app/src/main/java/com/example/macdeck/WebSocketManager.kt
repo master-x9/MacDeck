@@ -17,7 +17,8 @@ class WebSocketManager(
     private val onCodeRequested: () -> Unit,
     private val onPaired: (String?, String) -> Unit,
     private val onDisconnected: () -> Unit,
-    private val expectedHost: String? = null
+    private val expectedHost: String? = null,
+    private val allowNewPairing: Boolean = expectedHost == null
 ) {
     companion object {
         private val sharedClient = OkHttpClient.Builder().pingInterval(5, TimeUnit.SECONDS).build()
@@ -62,9 +63,10 @@ class WebSocketManager(
                             hostId = message.optString("hostId").takeIf {
                                 it.length == 36 && runCatching { java.util.UUID.fromString(it) }.isSuccess
                             }
+                            require(expectedHost == null || hostId == expectedHost)
                             val known = if (message.getBoolean("needsCode")) null else savedCode(hostId)
                             // Never prompt or start a new pairing at a remembered network address.
-                            if (expectedHost != null) require(hostId == expectedHost && known != null && submitCode(known))
+                            if (!allowNewPairing) require(known != null && submitCode(known))
                             else if (known == null || !submitCode(known)) onCodeRequested()
                             Unit
                         }

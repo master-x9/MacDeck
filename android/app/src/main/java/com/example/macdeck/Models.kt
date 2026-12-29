@@ -287,6 +287,7 @@ data class DiscoveredMac(
     val serviceName: String = name
 ) {
     val isManual get() = serviceName.isEmpty()
+    val isLanReply get() = serviceName == "lan:$hostId"
 }
 
 internal fun localComputer(input: String): DiscoveredMac? {
@@ -300,7 +301,7 @@ internal fun localComputer(input: String): DiscoveredMac? {
     }.toByteArray()
     val host = java.net.InetAddress.getByAddress(octets)
     if (!host.isSiteLocalAddress && !host.isLinkLocalAddress) return null
-    return DiscoveredMac(address, "ip:$address", address, 62233, serviceName = "")
+    return DiscoveredMac(address, "ip:$address", address, LanDiscovery.PORT, serviceName = "")
 }
 
 internal fun rememberedComputer(service: String, lastService: String?, address: String?, hostId: String): DiscoveredMac? {
