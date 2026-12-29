@@ -266,6 +266,12 @@ struct MacDeckChecks {
         try await checkIndependentDisplays()
         precondition(["10.0.0.2", "172.31.0.1", "192.168.0.9", "169.254.2.3"].allSatisfy(DeckNetworkManager.isLocalAddress))
         precondition(!["8.8.8.8", "127.0.0.1", "172.32.0.1", "localhost"].contains(where: DeckNetworkManager.isLocalAddress))
+        for host in ["10.0.0.2", "::ffff:10.0.0.2"] {
+            precondition(DeckNetworkManager.dockAddress(.init(host)) == IPv4Address("10.0.0.2"))
+        }
+        for host in ["127.0.0.1", "::1", "::ffff:8.8.8.8", "example.org"] {
+            precondition(DeckNetworkManager.dockAddress(.init(host)) == nil)
+        }
 
         let network = DeckNetworkManager()
         network.pagesProvider = { store.pages }
@@ -543,11 +549,17 @@ struct MacDeckChecks {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))
-        guard case .pageVisible(nil, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
+        guard case .pageVisible(nil, nil, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
             preconditionFailure("Background pause lost")
         }
+        for online in [true, false] {
+            let wire = try JSONEncoder().encode(ClientCommand.pageVisible(nil, dockOnline: online))
+            guard case .pageVisible(nil, nil, nil, nil, online) = try decoder.decode(ClientCommand.self, from: wire) else {
+                preconditionFailure("Lost device availability")
+            }
+        }
         let live = Data(#"{"command":"PAGE_VISIBLE","pageID":null,"artwork":199,"slots":5}"#.utf8)
-        guard case .pageVisible(nil, 199, 5, nil) = try decoder.decode(ClientCommand.self, from: live) else {
+        guard case .pageVisible(nil, 199, 5, nil, nil) = try decoder.decode(ClientCommand.self, from: live) else {
             preconditionFailure("Missing Stream Deck frame revision")
         }
         let samples = Data(repeating: 64, count: 64 * 15)
@@ -557,7 +569,7 @@ struct MacDeckChecks {
         precondition(StreamDeckPanel.rows(for: nil, fallback: 2) == 2)
         precondition(StreamDeckPanel.rows(for: nil, fallback: 4) == nil)
         let measured = try JSONEncoder().encode(ClientCommand.pageVisible(nil, artwork: 201, slots: 7, samples: samples))
-        guard case .pageVisible(nil, 201, 7, samples) = try decoder.decode(ClientCommand.self, from: measured) else {
+        guard case .pageVisible(nil, 201, 7, samples, nil) = try decoder.decode(ClientCommand.self, from: measured) else {
             preconditionFailure("Lost key samples")
         }
         let key = page.tiles[2]!

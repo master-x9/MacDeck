@@ -122,10 +122,14 @@ final class StreamDeckBridge: ObservableObject {
         }
     }
 
+    nonisolated static func deviceSuffix(_ clientID: String) -> String {
+        // Match Android's UUID.nameUUIDFromBytes prefix. This is only the keypad name.
+        Insecure.MD5.hash(data: Data(clientID.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
+    }
+
     func artwork(clientID: String, rows: Int, slots: Int, samples: Data?) async -> [StreamDeckArtwork] {
         guard enabled, let client = connection, (1...0x7fff).contains(slots), !RemoteUnlockManager.shared.isLocked else { return [] }
-        // Match Android's UUID.nameUUIDFromBytes prefix. This is only the keypad name.
-        let suffix = Insecure.MD5.hash(data: Data(clientID.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
+        let suffix = Self.deviceSuffix(clientID)
         let product = rows == 2 ? "154/MN" : "185/MC"
         guard let panel = try? await client.visiblePanel(ending: "[4057/\(product)\(suffix)]"),
               connection === client, !Task.isCancelled else { return [] }

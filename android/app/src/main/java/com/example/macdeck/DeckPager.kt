@@ -34,6 +34,7 @@ import androidx.compose.ui.zIndex
 import coil.ImageLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun DeckPager(
@@ -75,17 +76,29 @@ internal fun DeckPager(
         if (!elgato || device == null) return@LaunchedEffect
         // Collect a whole layout burst in one request. Animations must never delay key events.
         var last = 0L
-        var opening = true
-        do {
+        var pending = 0
+        while (true) {
             delay(28)
             device.changes.tryReceive()
             val revision = device.revision
             val changed = device.changedSince(last)
+            last = revision
+            pending = pending or changed
             if (changed != 0) onArtwork(revision, changed)
-            // The editor can publish the visible layer just after the first LCD frame.
-            if (opening) opening = false else last = revision
             delay(158)
-        } while (last == 0L || device.changes.receiveCatching().isSuccess)
+            // The editor may publish the layer after a burst of LCD frames. Retry only
+            // unresolved slots once it settles, including the last batch of a page change.
+            val more = withTimeoutOrNull(230) { device.changes.receiveCatching().isSuccess }
+            if (more == false) break
+            if (more == true) continue
+            val missing = pending and device.changedSince(0)
+            pending = 0
+            if (missing != 0) {
+                onArtwork(device.revision, missing)
+                delay(158)
+            }
+            if (device.changes.receiveCatching().isClosed) break
+        }
     }
     LaunchedEffect(ids, state.targetPageID, state.isDisconnected, elgato) {
         if (elgato) {

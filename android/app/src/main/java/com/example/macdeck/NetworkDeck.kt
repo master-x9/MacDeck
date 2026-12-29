@@ -285,7 +285,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
         scope.launch(Dispatchers.Default) { panel.applyArtwork(message) }
     }
 
-    fun start(host: String) {
+    fun start(host: String, onReady: () -> Unit) {
         scope.launch {
             try {
                 val peer = InetAddress.getByName(host)
@@ -302,6 +302,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
                     }
                 }
                 servers.forEachIndexed { index, server -> launch { listen(server, peer, index == 1) } }
+                launch(Dispatchers.Main) { onReady() }
                 launch { advertise(local) }
             } catch (_: Exception) {
                 status = "Couldn’t start the network device. Check Wi-Fi or reconnect."

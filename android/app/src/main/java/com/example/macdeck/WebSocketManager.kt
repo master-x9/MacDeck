@@ -149,8 +149,9 @@ class WebSocketManager(
         }
     }
 
-    fun pageVisible(pageID: String?, artwork: Long? = null, slots: Int? = null, samples: String? = null) {
-        if (reportsPage) send(PageVisibleCommand(pageID, artwork, slots, samples))
+    fun pageVisible(pageID: String?, artwork: Long? = null, slots: Int? = null, samples: String? = null,
+                    dockOnline: Boolean? = null) {
+        if (reportsPage) send(PageVisibleCommand(pageID, artwork, slots, samples, dockOnline))
     }
 
     fun keyInput(pageID: String, index: Int, tileID: String, input: KeyInput) =

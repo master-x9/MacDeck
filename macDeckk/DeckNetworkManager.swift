@@ -16,6 +16,7 @@ import Network
 import Combine
 import Foundation
 import SystemConfiguration
+import dnssd
 
 struct TrustedDevice: Codable, Identifiable, Hashable {
     var id: String { clientID }
@@ -195,6 +196,17 @@ final class DeckNetworkManager: ObservableObject {
         let trusted: Bool
     }
 
+    nonisolated static func dockAddress(_ host: NWEndpoint.Host) -> IPv4Address? {
+        let address: IPv4Address?
+        switch host {
+        case .ipv4(let ip): address = ip
+        case .ipv6(let ip) where ip.isIPv4Mapped: address = ip.asIPv4
+        default: return nil
+        }
+        guard let address, isLocalAddress(address.debugDescription) else { return nil }
+        return address
+    }
+
     private final class Peer {
         let connection: NWConnection
         let id = UUID()
@@ -211,8 +223,39 @@ final class DeckNetworkManager: ObservableObject {
         var nonce: Data?
         var session: SecureDeckSession?
         var secret: Data?
+        private var dockRecords: DNSServiceRef?
 
         init(_ connection: NWConnection) { self.connection = connection }
+
+        // The editor times out waiting for AAAA on an IPv4-only dock. Resolve both
+        // families on this Mac only, using the authenticated socket's own address.
+        @MainActor func setDockOnline(_ online: Bool) {
+            guard online else {
+                if let dockRecords { DNSServiceRefDeallocate(dockRecords) }
+                dockRecords = nil
+                return
+            }
+            guard dockRecords == nil, let clientID, case .hostPort(let host, _) = connection.endpoint,
+                  let ip = DeckNetworkManager.dockAddress(host),
+                  let mapped = IPv6Address("::ffff:\(ip)") else { return }
+            let name = "macdeck-md\(StreamDeckBridge.deviceSuffix(clientID).lowercased()).local."
+            var service: DNSServiceRef?
+            guard DNSServiceCreateConnection(&service) == 0, let service else { return }
+            func register(_ type: Int, _ address: Data) -> Bool {
+                var record: DNSRecordRef?
+                return address.withUnsafeBytes { bytes in
+                    DNSServiceRegisterRecord(service, &record, DNSServiceFlags(kDNSServiceFlagsUnique),
+                        kDNSServiceInterfaceIndexLocalOnly, name, UInt16(type), UInt16(kDNSServiceClass_IN),
+                        UInt16(bytes.count), bytes.baseAddress, 30, { _, _, _, _, _ in }, nil) == 0
+                }
+            }
+            guard DNSServiceSetDispatchQueue(service, .main) == 0,
+                  register(kDNSServiceType_A, ip.rawValue), register(kDNSServiceType_AAAA, mapped.rawValue) else {
+                DNSServiceRefDeallocate(service)
+                return
+            }
+            dockRecords = service
+        }
 
         func rowsWatching(_ pageID: UUID) -> Int {
             if let visiblePage { return visiblePage == pageID ? rows : 0 }
@@ -471,6 +514,7 @@ final class DeckNetworkManager: ObservableObject {
         guard peers.removeValue(forKey: peer.id) != nil else { return }
         let resume = activePeer === peer || (pairingPhoneID == peer.id && pairingCode == nil)
         if activePeer === peer {
+            peer.setDockOnline(false)
             peer.artworkRequest?.cancel()
             peer.coverRequest?.cancel()
             for id in remoteRuns { running[id]?.cancel() }
@@ -618,8 +662,12 @@ final class DeckNetworkManager: ObservableObject {
                 return
             }
             trigger(pageID: pageID, slot: slot, tileID: sent.id, fromPhone: true)
-        case .pageVisible(let id, let revision, let slots, let samples):
+        case .pageVisible(let id, let revision, let slots, let samples, let dockOnline):
             guard !RemoteUnlockManager.shared.isLocked else { return }
+            if let dockOnline, peer.reportsPage {
+                peer.setDockOnline(dockOnline)
+                return
+            }
             if id == nil, let revision, peer.reportsPage, let client = peer.clientID, let streamDeck,
                peer.nextArtwork <= .now, let rows = StreamDeckPanel.rows(for: samples, fallback: peer.rows) {
                 peer.nextArtwork = .now + .milliseconds(140)
@@ -1034,6 +1082,7 @@ final class DeckNetworkManager: ObservableObject {
         guard let peer = activePeer else { return }
         send(.lockStateChanged(isLocked: isLocked))
         if isLocked {
+            peer.setDockOnline(false)
             peer.artworkRequest?.cancel()
             peer.coverRequest?.cancel()
             peer.lastPages = []

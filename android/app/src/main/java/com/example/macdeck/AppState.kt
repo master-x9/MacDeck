@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,7 +78,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var streamDeckEnabled = prefs.getBoolean("network_deck", false)
         private set
-    var streamDeckRows by mutableStateOf(prefs.getInt("elgato_rows", gridRows).coerceIn(2, 3))
+    var streamDeckRows by mutableIntStateOf(prefs.getInt("elgato_rows", gridRows).coerceIn(2, 3))
         private set
     var preferElgato by mutableStateOf(prefs.getBoolean("elgato_view", false))
         private set
@@ -203,8 +204,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun stopNetworkDeck() {
-        networkDeck?.close()
+        val deck = networkDeck ?: return
+        deck.close()
         networkDeck = null
+        webSocketManager?.pageVisible(visiblePage, dockOnline = false)
     }
 
     private fun refreshNetworkDeck() {
@@ -215,7 +218,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             state.isDisconnected || mac == null || localComputer(mac.host) == null) {
             stopNetworkDeck()
         } else if (networkDeck == null) {
-            networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID)).apply { start(mac.host) }
+            networkDeck = NetworkDeck(getApplication(), NetworkDeckProtocol(model, clientID)).apply {
+                start(mac.host) { webSocketManager?.pageVisible(visiblePage, dockOnline = true) }
+            }
         }
     }
 

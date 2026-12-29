@@ -475,6 +475,29 @@ class DeckPagerTest {
         assertTrue(device.events.tryReceive().isFailure)
     }
 
+    @Test fun latePageFramesRetryOnceAndSkipAlreadyResolvedKeys() {
+        val display = DeckDisplay(DeckModel.CLASSIC)
+        val requests = mutableListOf<Int>()
+        val image = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.RED)
+        val jpeg = ByteArrayOutputStream().apply { image.compress(Bitmap.CompressFormat.JPEG, 98, this) }.toByteArray()
+        display.draw(DeckImages.Region(0, 72, 72), jpeg)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
+                display = display, preferElgato = true, onArtwork = { _, slots -> requests.add(slots) })
+        }
+        compose.mainClock.advanceTimeBy(120)
+        compose.runOnIdle {
+            assertEquals(listOf(1), requests)
+            display.faces[0].value = DeckDisplay.Face(image, null, 12, "bottom", "#ffffff", false)
+            display.draw(DeckImages.Region(1, 72, 72), jpeg)
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.runOnIdle { assertEquals(listOf(1, 2, 2), requests) }
+        compose.mainClock.autoAdvance = true
+    }
+
     @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
         val panel = DeckDisplay(DeckModel.CLASSIC)
         val region = DeckImages.Region(0, 72, 72)

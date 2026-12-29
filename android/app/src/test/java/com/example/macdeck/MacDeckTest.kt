@@ -78,6 +78,11 @@ class MacDeckTest {
         assertTrue(encoded.contains("\"reportsPage\":true"))
         val pause = clientJson.encodeToString(ClientCommand.serializer(), PageVisibleCommand(null))
         assertEquals(PageVisibleCommand(null), clientJson.decodeFromString<ClientCommand>(pause))
+        for (online in listOf(true, false)) {
+            val state = PageVisibleCommand(null, dockOnline = online)
+            val wire = clientJson.encodeToString(ClientCommand.serializer(), state)
+            assertEquals(state, clientJson.decodeFromString<ClientCommand>(wire))
+        }
         val request = PageVisibleCommand(null, 199, 5)
         val encodedRequest = clientJson.encodeToString(ClientCommand.serializer(), request)
         assertEquals(request, clientJson.decodeFromString<ClientCommand>(encodedRequest))

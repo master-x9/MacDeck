@@ -12,6 +12,7 @@ let appState = {
   installedApps: [],
 };
 
+const columns = 5;
 let rows = 2;
 let runMode = false;
 let libraryHidden = false;
@@ -285,12 +286,7 @@ function selectKey(index) {
   document.getElementById("multiAction").textContent = tile?.tileType.type === "multiAction" ? "Edit steps…" : "Multi Action…";
 }
 
-function gridColumns() {
-  return rows === 2 ? 4 : 5;
-}
-
 function cellsFor(page) {
-  const columns = gridColumns();
   const capacity = rows * columns;
   const used = new Set();
   return Array.from({length: capacity}, (_, i) => {
@@ -335,8 +331,8 @@ function renderPages() {
   pagesList.replaceChildren();
   const dynamic = document.getElementById("dynamicPagesList");
   dynamic.replaceChildren();
-  const capacity = rows * gridColumns();
-  document.documentElement.style.setProperty("--columns", gridColumns());
+  const capacity = rows * columns;
+  document.documentElement.style.setProperty("--columns", columns);
   appState.pages.forEach(page => {
     const count = page.tiles.slice(0, capacity).filter(Boolean).length;
     const cells = cellsFor(page);
@@ -365,7 +361,6 @@ function renderPages() {
   activePageTitle.textContent = page.name;
   const hidden = page.tiles.slice(capacity).filter(Boolean).length;
   activePageBadge.textContent = page.readOnly ? "Live controls from your computer" : running ? "Press a key to run it" :
-    rows === 2 && page.tiles.slice(8, 10).some(Boolean) ? "Neo shows keys 9–10 on the next screen. Choose Classic to edit them." :
     `${page.tiles.slice(0, capacity).filter(Boolean).length} of ${cellsFor(page).filter(Boolean).length} keys${hidden ? " · " + hidden + " hidden by layout" : " · Drag or click to assign"}`;
   document.getElementById("editMode").disabled = page.readOnly;
   document.getElementById("editMode").setAttribute("aria-pressed", !running);
@@ -426,7 +421,6 @@ function renderGrid() {
   deckGrid.dataset.rows = rows;
   deckGrid.classList.toggle("running", running);
   const cells = cellsFor(page);
-  const columns = gridColumns();
   for (let i = 0; i < cells.length; i++) {
     const base = page.tiles[i];
     const live = base && appState.keyStates?.[base.id];
@@ -443,8 +437,6 @@ function renderGrid() {
     keycap.setAttribute("role", "button");
     keycap.tabIndex = !tile && running ? -1 : 0;
     keycap.className = `keycap ${tile ? "" : "empty"}`;
-    keycap.classList.toggle("tall", cell.height === 2);
-    keycap.classList.toggle("expanded", cell.width + cell.height > 2);
     keycap.dataset.slot = i;
     keycap.setAttribute("aria-label", `Key ${i + 1}, ${tile ? tileLabel(tile) : "Empty"}${tile?.isActive ? ", active" : ""}`);
     if (!running) {

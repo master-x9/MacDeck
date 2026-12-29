@@ -6,13 +6,13 @@ The goal is a deck you can operate by muscle memory. A key should stay in the sa
 
 1. **Make taps predictable.** Route phone and desktop presses through the same host code. Reject stale keys, keep unlock on the dedicated locked layout, and stop delayed work when its source disappears. Test locked, missing, replaced and disconnected keys.
 2. **Build useful keys.** Offer a starter layout on new installations, links to named pages, a folder with a return key, and an ordered Multi Action with adjustable delays. A sequence takes a copy of each action, so moving the original cannot change its meaning. Protect existing decks, including hidden rows. Let people run keys on the desktop without entering the editor.
-3. **Make the deck readable.** Offer Neo (4 × 2), Classic (5 × 3) and 5 × 4 in landscape. Keep the last two slots of existing ten-key pages on a second Neo screen. Reflow the same slots in portrait. Keep artwork, labels and an active indicator together. Give repeated adjustments a hold gesture and show connection failures.
+3. **Make the deck readable.** Fill the MacDeck screen with 5 × 2, 5 × 3 or 5 × 4 tiles. Reflow the same slots in portrait. Reserve square keys for the separate Stream Deck Classic and Neo layouts. Keep artwork, labels and an active indicator together. Give repeated adjustments a hold gesture and show connection failures.
 4. **Reduce sync and redraw work.** Start with one host push. Reuse unchanged artwork only on clients that opt in. Force a complete transfer on reconnect or manual sync. Avoid reloading a full Windows dashboard when idle. Measure traffic on a fixed deck and check that the reconstructed result matches a full sync.
 5. **Verify the actual workflows.** Build Mac and Android, exercise the Windows dashboard and host, test old saved pages and old clients, and run a local encrypted phone session. Record device-only checks separately.
 
 ## Design
 
-The key faces carry the color. Use graphite recesses (#101216), slate caps (#252930), ice-white labels (#F4F6FA), a blue selection ring (#64A9FF) and a mint active light (#59E1BA). Preserve app artwork and the native system font. Keep the editor’s existing page sidebar and action library. Use raised square keys, crisp text and immediate press feedback. A dedicated navigation strip replaces controls that float over the bottom row.
+Use white controls on graphite keys. Preserve app artwork and the native system font. Keep the editor’s page sidebar and action library. Let each tile use its full grid cell while preserving the artwork’s proportions. Place page dots and the optional deck switch below the keys.
 
     Pages  | Page name                    Edit / Run   Sync
            |           [ 1 ][ 2 ][ 3 ][ 4 ][ 5 ]
