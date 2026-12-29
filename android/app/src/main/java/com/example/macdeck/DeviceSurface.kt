@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -74,8 +75,9 @@ internal fun DeviceSurface(
             if (panel == null) {
                 Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(18.dp)).background(Color(0xff202124))
                     .padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Text(status.ifBlank { "Connecting to Stream Deck…" }, color = Color.White, fontSize = 14.sp)
+                    if (status.isBlank()) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Text(status.ifBlank { "Connecting to Stream Deck…" }, color = Color.White, fontSize = 14.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.verticalScroll(rememberScrollState()))
                 }
             }
         }

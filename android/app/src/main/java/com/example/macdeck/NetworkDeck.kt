@@ -266,6 +266,10 @@ internal class DeckDisplay(val model: DeckModel) {
     }
 }
 
+internal fun setupInstructions(serial: String, address: String) =
+    "Open Stream Deck on your computer.\nChoose Add Network Device → MacDeck " +
+        serial.takeLast(4) + " → Pair Device.\nIf it’s missing, select Add Manually and enter " + address
+
 // Only advertise while the authenticated MacDeck session is visible and unlocked.
 // CORA has no pairing step, so accept sockets only from that session's computer.
 internal class NetworkDeck(context: Context, private val protocol: NetworkDeckProtocol) : Closeable {
@@ -275,7 +279,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
     private companion object { val registration = Mutex() }
     var display by mutableStateOf<DeckDisplay?>(null)
         private set
-    var status by mutableStateOf("Connecting to Stream Deck…")
+    var status by mutableStateOf("")
         private set
     var setup by mutableStateOf<String?>(null)
         private set
@@ -304,6 +308,8 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
                 servers.forEachIndexed { index, server -> launch { listen(server, peer, index == 1) } }
                 launch(Dispatchers.Main) { onReady() }
                 launch { advertise(local) }
+                delay(5000)
+                status = setupInstructions(protocol.serial, local.hostAddress ?: return@launch)
             } catch (_: Exception) {
                 status = "Couldn’t start the network device. Check Wi-Fi or reconnect."
                 close()
@@ -331,7 +337,7 @@ internal class NetworkDeck(context: Context, private val protocol: NetworkDeckPr
                 awaitCancellation()
             }
         } catch (error: Exception) {
-            if (scope.isActive) status = "Discovery unavailable. Open Settings for the device address."
+            if (scope.isActive) setup = "Add Manually in Stream Deck · $address"
         } finally {
             if (multicast?.isHeld == true) multicast.release()
         }

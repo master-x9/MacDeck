@@ -138,8 +138,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val network = networkHandle
         addressRetry = viewModelScope.launch {
             delay(wait)
+            val state = _uiState.value
             if (visible && activeMac == null && network == networkHandle && macByServiceName.isEmpty() &&
-                _uiState.value == AppUiState.Searching) connect(known, retry = true)
+                (state == AppUiState.Searching || state == AppUiState.DiscoveryFailed)) connect(known, retry = true)
         }
     }
 
@@ -162,7 +163,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (visible && activeMac == null) evaluateDiscoveredMacs()
         },
         onFailure = {
-            cancelAddressRetry()
             discoverySettle?.cancel()
             _uiState.value = AppUiState.DiscoveryFailed
         }
@@ -269,6 +269,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         pairing.getString("direct_address", null)?.let(::localComputer)?.let { scheduleRetry(it, 1500) }
     }
 
+    private fun retryDiscovery(mac: DiscoveredMac) {
+        startDiscovery()
+        // A cold start can race Wi-Fi. Retry the paired manual IP once, with host verification.
+        if (!mac.isManual && visible && pairing.getString("direct_address", null) == mac.host) {
+            localComputer(mac.host)?.let { scheduleRetry(it, 1500) }
+        }
+    }
+
     fun enterAddress() {
         discoveryManager.stopDiscovery()
         clearConnection()
@@ -308,7 +316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation == connectionGeneration) {
                     pairing.edit { remove("last_address") }
                     clearConnection()
-                    startDiscovery()
+                    retryDiscovery(mac)
                 }
             }
         }
@@ -369,7 +377,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         else -> 1500L
                     })
                     if (generation + 1 == connectionGeneration) {
-                        if (previous is AppUiState.Paired) reconnectOrDiscover() else startDiscovery()
+                        when {
+                            previous is AppUiState.Paired -> reconnectOrDiscover()
+                            retry -> retryDiscovery(mac)
+                            else -> startDiscovery()
+                        }
                     }
                 }
             } }

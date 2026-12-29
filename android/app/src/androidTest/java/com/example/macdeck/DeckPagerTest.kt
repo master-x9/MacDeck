@@ -434,6 +434,14 @@ class DeckPagerTest {
         compose.onNodeWithContentDescription("Switch to MacDeck").assertDoesNotExist()
     }
 
+    @Test fun newTabletShowsItsOwnPairingNameAndManualAddress() {
+        val setup = setupInstructions("MD123456ABCD", "192.0.2.5")
+        compose.setContent { DeviceSurface(null, 2, true, setup, true, {}, {}, {}, true) }
+        compose.onNodeWithText("MacDeck ABCD", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("192.0.2.5", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Switch to MacDeck").assertIsDisplayed()
+    }
+
     @Test fun firstUseOffersElgatoBeforeADeviceConnectionExists() {
         var selected = false
         compose.setContent {
