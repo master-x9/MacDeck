@@ -391,6 +391,7 @@ class ClientCommand:
     gridRows: Optional[int] = None
     value: Optional[int] = None
     input: Optional[dict] = None
+    dockOnline: Optional[bool] = None
 
     @classmethod
     def parse(cls, data_str: str) -> "ClientCommand":
@@ -406,4 +407,5 @@ class ClientCommand:
             gridRows=data.get("gridRows"),
             value=data.get("value"),
             input=data.get("input"),
+            dockOnline=data.get("dockOnline"),
         )

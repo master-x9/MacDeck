@@ -88,6 +88,7 @@ class NearbyPhone:
     nonce: bytes
     reuse_icons: bool = False
     reports_page: bool = False
+    shared_dock: bool = False
     secret: bytes | None = None
     session: SecureDeckSession | None = None
     commitment: bytes | None = None
@@ -112,6 +113,7 @@ class NetworkManager:
         self.available_phones = []
         self.pairing = None
         self.active_phone = None
+        self.dock_address = None
         self.open_sockets = set()
         self.preferred_phone = page_store.trusted_devices.preferred
 
@@ -320,6 +322,7 @@ class NetworkManager:
             phone = NearbyPhone(websocket, uuid.uuid4().hex, client_id, name,
                                 rows if type(rows) is int and 2 <= rows <= 4 else 2, nonce,
                                 reuse_icons=message.get("supportsIconReuse") is True,
+                                shared_dock=message.get("supportsSharedDock") is True,
                                 reports_page=message.get("reportsPage") is True)
             if message.get("pairingCommitment") is not None:
                 phone.commitment = base64.b64decode(message["pairingCommitment"], validate=True)
@@ -359,6 +362,9 @@ class NetworkManager:
                     elif command.command == "SET_GRID" and phone.commitment:
                         await self.set_grid_rows(command.gridRows)
                     elif command.command == "PAGE_VISIBLE":
+                        if phone.reports_page and type(command.dockOnline) is bool:
+                            self.dock_address = websocket.remote_address[0] if command.dockOnline else None
+                            continue
                         page_id = command.pageID
                         if page_id == self.visible_page:
                             continue
@@ -414,6 +420,7 @@ class NetworkManager:
             self.pairing = None
         if self.active_phone is phone:
             self.active_phone = self.active_ws = self.connected_client_id = None
+            self.dock_address = None
             self.sent_keys.clear()
             self.sent_icons.clear()
             self.sent_pages.clear()
@@ -508,7 +515,10 @@ class NetworkManager:
                 await self._send(phone.socket, ServerMessage.switch_to_page(page_id))
 
     async def _send_grid(self, phone):
-        await self._send(phone.socket, json.dumps({"type": "gridLayout", "gridRows": phone.rows}))
+        layout = {"type": "gridLayout", "gridRows": phone.rows}
+        if phone.shared_dock:
+            layout["dockSuffix"] = self.page_store.trusted_devices.dock_suffix
+        await self._send(phone.socket, json.dumps(layout))
 
     async def set_grid_rows(self, rows):
         if type(rows) is not int or not 2 <= rows <= 4:

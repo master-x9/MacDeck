@@ -153,6 +153,13 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse((self.out / "android-update.json").exists())
             badging.return_value = good
             self.run_release("--apk", apk)
+            run.return_value.stdout = "V3.0 Signer: certificate SHA-256 digest: ffcc5759006b7f25f6bea9f301eef23ff67c4c5b0e3d014463c7c9269eddae84"
+            with self.assertRaises(SystemExit):
+                self.run_release("--apk", apk)
+            badging.return_value = good.replace("macdeck", "macdeck.preview")
+            self.run_release("--apk", apk)
+            self.assertEqual((self.out / "MacDeck-Mobile.apk").read_bytes(), apk.read_bytes())
+            self.assertTrue((self.out / "android-mobile-update.json").exists())
         manifest = json.loads((self.out / "android-update.json").read_text())
         self.assertEqual((manifest["versionCode"], manifest["versionName"]), (5, "1.4.0"))
         self.assertEqual(manifest["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest())

@@ -150,7 +150,7 @@ class WinDeckHttpServer(ThreadingHTTPServer):
         ctx = self.ctx
         store, net = ctx.page_store, ctx.network
         signature = (ctx.library_id, net.live_revision, store.revision, store.selected_page_id, store.grid_rows, store.save_error,
-                     net.status, net.connected_client_id, net.connected_device_name, net.visible_page,
+                     net.status, net.connected_client_id, net.connected_device_name, net.visible_page, net.dock_address,
                      net.available_phones, net.pairing, tuple(net.workflows), net.action_error,
                      [(d["clientID"], d["deviceName"]) for d in store.trusted_devices.devices],
                      ctx.obs.status, ctx.action_engine.keyboard_backlight.state.copy(),
@@ -198,6 +198,7 @@ class WinDeckHttpServer(ThreadingHTTPServer):
             "status": ctx.network.status,
             "connectedClientID": ctx.network.connected_client_id,
             "connectedDeviceName": ctx.network.connected_device_name,
+            "dockAddress": ctx.network.dock_address,
             "availablePhones": ctx.network.available_phones,
             "pairing": ctx.network.pairing,
             "computerName": ctx.network.computer_name,

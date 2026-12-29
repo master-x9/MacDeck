@@ -21,13 +21,12 @@ private const val RELEASES = "https://github.com/master-x9/MacDeck/releases/"
 
 @Suppress("DEPRECATION")
 internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.coroutines.Job = lifecycleScope.launch {
-    if (packageName.endsWith(".preview")) {
-        if (manual) updateMessage("Get preview builds from the MacDeck release page.")
-        return@launch
-    }
+    val mobile = packageName == "com.example.macdeck.preview"
+    val feed = if (mobile) "android-mobile-update.json" else "android-update.json"
+    val asset = if (mobile) "MacDeck-Mobile.apk" else "MacDeck.apk"
     val release = withContext(Dispatchers.IO) {
         runCatching {
-            val connection = URL(RELEASES + "latest/download/android-update.json").openConnection()
+            val connection = URL(RELEASES + "latest/download/$feed").openConnection()
             connection.connectTimeout = 10000
             connection.readTimeout = 10000
             connection.getInputStream().bufferedReader().use { JSONObject(it.readText()) }
@@ -67,7 +66,7 @@ internal fun MainActivity.checkForAppUpdate(manual: Boolean = false): kotlinx.co
                         val file = File.createTempFile("MacDeck-", ".apk", dir)
                         try {
                             val hash = MessageDigest.getInstance("SHA-256")
-                            val connection = URL(RELEASES + "download/" + tag + "/MacDeck.apk").openConnection()
+                            val connection = URL(RELEASES + "download/$tag/$asset").openConnection()
                             connection.connectTimeout = 15000
                             connection.readTimeout = 30000
                             connection.getInputStream().use { input ->
@@ -106,8 +105,8 @@ internal fun MainActivity.showReleaseNotes(after: () -> Unit) {
     AlertDialog.Builder(this)
         .setTitle("What’s new in MacDeck ${info.versionName}")
         .setMessage(
-            "Your phone stays on its page while you edit on your computer. New pages appear when you add the first visible key.\n\n" +
-                "Swipe between pages. Tap the dots for pages, sync and Settings. Turn off Show key names for icons only. Landscape is the default."
+            "MacDeck now has the same name on phones and tablets. Your settings and pairing stay in place.\n\n" +
+                "You can check for updates in Settings. Windows now shares Classic and Neo layouts across paired devices."
         )
         .setPositiveButton("Done") { _, _ ->
             prefs.edit { putString("notesSeen", info.versionName) }

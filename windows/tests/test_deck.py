@@ -1,6 +1,7 @@
 """Exercise saved decks, key playback and transport with an isolated host."""
 import asyncio
 import base64
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -313,15 +314,20 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(self.store.trusted_devices.secret(client.client_id))
                 await client.confirm()
                 self.assertEqual((await client.recv())["type"], "pairingApproved")
+                suffix = hashlib.md5(client.client_id.encode(), usedforsecurity=False).hexdigest()[:10].upper()
                 for rows in [2, 4, 3]:
                     if rows == 4:
                         await self.net.set_grid_rows(rows)
                     elif rows == 3:
                         await client.send(command="SET_GRID", gridRows=rows)
-                    self.assertEqual(await client.recv(), dict(type="gridLayout", gridRows=rows))
+                    self.assertEqual(await client.recv(), dict(type="gridLayout", gridRows=rows, dockSuffix=suffix))
                     self.assertEqual(len((await client.recv())["page"][0]["tiles"]), rows * 5)
                 self.assertFalse(await self.net.set_grid_rows(5))
-                self.assertEqual(PageStore(storage_dir=self.store.storage_dir).grid_rows, 3)
+                saved = PageStore(storage_dir=self.store.storage_dir)
+                self.assertEqual(saved.grid_rows, 3)
+                saved.trusted_devices.trust("tablet", "Tablet", b"T" * 16)
+                self.assertEqual(saved.trusted_devices.dock_suffix, suffix)
+                self.assertNotEqual(saved.trusted_devices.secret(client.client_id), saved.trusted_devices.secret("tablet"))
 
     async def test_encrypted_drafts_and_reconnect(self):
         self.net.loop = asyncio.get_running_loop()

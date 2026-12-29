@@ -1,0 +1,1 @@
+MacDeck replaces MacDeck Preview on Android and keeps settings and pairing when installed as an update. WinDeck shares the Classic and Neo identities across paired phones and tablets and shows the Stream Deck network address in Devices.

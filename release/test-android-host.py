@@ -60,6 +60,8 @@ def tap(label, rotation=None):
             if item.get("enabled") != "true":
                 continue
             notes = label in ("Settings", "Connect by IP") and package == APPLICATION_ID and text.lower() == "done"
+            if label == "Done" and package == APPLICATION_ID:
+                text = text.capitalize()
             if not notes and label not in (text, item.get("content-desc"), item.get("class")):
                 continue
             x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
@@ -157,8 +159,19 @@ async def exercise_release(host, main, folder):
     await wait_until(lambda: host.visible_page == main.id)
     await command("am", "force-stop", APPLICATION_ID)
     await wait_until(lambda: host.active_phone is None)
+    upgrade = PREVIEW and "--upgrade" in sys.argv
+    if upgrade:
+        await asyncio.to_thread(subprocess.run, ["adb", "install", "-r", "preview.apk"], check=True, timeout=90)
     await command(*launch)
+    if upgrade:
+        await asyncio.to_thread(tap, "Done")
     await wait_until(lambda: host.visible_page == main.id and host.connected_client_id == client)
+    if upgrade:
+        # Portrait was opted into before updating. The default would force landscape.
+        await asyncio.to_thread(tap, "Switch to Elgato Stream Deck", end)
+        await asyncio.to_thread(tap, "Enable")
+        await wait_until(lambda: host.dock_address)
+        print("Upgrade kept client, trust and portrait setting. Stream Deck listeners ready.")
     await command("am", "force-stop", APPLICATION_ID)
     print(APPLICATION_ID, "paired by IP, changed folders, rotated and reconnected without a second code.")
 

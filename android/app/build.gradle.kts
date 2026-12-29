@@ -38,8 +38,8 @@ android {
         applicationId = "com.example.macdeck"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.4.0"
+        versionCode = 19
+        versionName = "1.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -63,8 +63,8 @@ android {
         }
         create("preview") {
             initWith(getByName("release"))
+            // Preserve the installed identity for updates from MacDeck Preview.
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
             signingConfig = null
             matchingFallbacks += "release"
         }

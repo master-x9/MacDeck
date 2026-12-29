@@ -174,7 +174,7 @@ The Mac host runs **unsandboxed** by design — sandboxing silently blocks `CGEv
 | --- | --- | --- |
 | macOS (Apple silicon) | `MacDeck.dmg` | [**Download for Mac**](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) |
 | Windows x64 | Setup installer or portable ZIP | [**Windows downloads**](https://github.com/master-x9/MacDeck/releases/latest) |
-| Android phones and tablets | One signed APK for ARM and x86, 32-bit and 64-bit | [**Download MacDeck Preview 1.4.0**](https://github.com/master-x9/MacDeck/releases/download/1.4.0/MacDeck-Preview-1.4.0.apk) |
+| Android phones and tablets | One signed APK for ARM and x86, 32-bit and 64-bit | [**Download MacDeck**](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck-Mobile.apk) |
 
 Every build, plus per-file SHA-256 checksums, lives on the [releases page](https://github.com/master-x9/MacDeck/releases/latest). Mirror: [macdeck.fun](https://macdeck.fun/#download).
 
@@ -208,9 +208,13 @@ Compare against `SHA256SUMS` on the release page before opening anything. The Ma
 
 Use the same APK on a phone or tablet with either desktop host. The app starts in landscape. Tap the page dots and choose **Settings** to change the layout or allow portrait.
 
-1. Open the APK from Downloads. Choose **Update** for an existing MacDeck Preview installation or **Install** for a new device. The original MacDeck app has a different signing key. Keep it installed until you have paired **MacDeck Preview** and checked your deck.
+1. Open the APK from Downloads. Choose **Update** for an existing MacDeck Preview installation or **Install** for a new device. Keep Preview installed so Android retains your pairing and settings. If you have the original pre-Preview app, this installs alongside it and needs a new pairing. Keep the original installed to preserve its data.
 2. Allow installation from the file manager when Android asks. You can revoke that permission afterwards.
 3. Keep the phone and host on the same Wi-Fi. Guest networks that isolate clients won't work.
+
+### Stream Deck on Windows
+
+Pair with WinDeck, then tap **Elgato** on Android and enable the network device on trusted Wi-Fi. In Stream Deck 8 choose **Add Network Device** and pair MacDeck once. If discovery fails, use **Add Manually** with the address shown in WinDeck’s Devices panel. Windows shares one Classic and one Neo identity across paired phones and tablets. Elgato key images and presses travel unencrypted.
 
 ## Quick start
 
@@ -239,7 +243,7 @@ Discord's tray-only mode, UI language and which controls are visible all affect 
 
 ## Desktop updates
 
-On macOS, choose **MacDeck → Check for Updates…**. Sparkle verifies the signed update against the public key in `Info.plist`. For Windows, install the new WinDeck package from [Releases](https://github.com/master-x9/MacDeck/releases/latest). For Android, download the single Preview APK and open it to update in place.
+On macOS, choose **MacDeck → Check for Updates…**. Sparkle verifies the signed update against the public key in `Info.plist`. For Windows, install the new WinDeck package from [Releases](https://github.com/master-x9/MacDeck/releases/latest). For Android, install the MacDeck APK over Preview once. From 1.4.1 onward you can use **Check for updates** in the app.
 
 Maintainers: see [`release/README.md`](release/README.md).
 

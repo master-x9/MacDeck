@@ -33,13 +33,17 @@ async def test_phone():
     dashboard("install_plugin", page)
     async with asyncio.timeout(25), connect("ws://127.0.0.1:62233", max_size=64 << 20) as socket:
         phone = PhoneClient(socket)
-        await phone.join("Candidate phone", rows=3, reuse_icons=True, reports_page=True)
+        await phone.join("Candidate phone", rows=3, reuse_icons=True, reports_page=True, compare=True)
         entry = next(item for item in dashboard()["availablePhones"] if item["name"] == "Candidate phone")
         dashboard("select_phone", {"id": entry["id"]})
-        pairing = dashboard()["pairing"]
-        assert pairing["qr"].startswith("data:image/png;base64,")
-        await phone.authenticate(pairing["code"])
+        digits = await phone.compare()
+        while not dashboard()["pairing"].get("digits"):
+            await asyncio.sleep(.05)
+        dashboard("confirm_pairing", {"id": entry["id"], "digits": digits})
+        await phone.confirm()
         assert (await phone.recv())["type"] == "pairingApproved"
+        layout = await phone.recv()
+        assert layout["type"] == "gridLayout" and len(layout["dockSuffix"]) == 10
         pages = (await phone.recv())["page"]
         monitor = next(p for p in pages if p["name"] == page["name"])
         assert len(monitor["tiles"]) == 15
@@ -50,8 +54,12 @@ async def test_phone():
                 current = next((p for p in response["page"] if p["id"] == monitor["id"]), None)
                 if current and "%" in current["tiles"][0].get("detail", ""):
                     break
+        for online in (True, False):
+            await phone.send(command="PAGE_VISIBLE", dockOnline=online)
+            while dashboard()["dockAddress"] != ("127.0.0.1" if online else None):
+                await asyncio.sleep(.05)
         assert dashboard()["connectedClientID"] == phone.client_id
-    print("Packaged dashboard, catalog install, QR pairing and encrypted CPU updates passed.")
+    print("Packaged dashboard, catalog install, six-digit pairing, Stream Deck status and encrypted CPU updates passed.")
 
 
 if __name__ == "__main__":

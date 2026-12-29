@@ -5,11 +5,41 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.DataInputStream
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class HostConnectionTest {
+    @Test fun streamDeckSocketsForBothLayouts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val address = DatagramSocket().use {
+            it.connect(InetAddress.getByName("10.0.2.2"), NetworkDeckProtocol.PORT)
+            it.localAddress
+        }
+        for (model in DeckModel.entries) {
+            val protocol = NetworkDeckProtocol(model, "phone", "ABCDEF0123")
+            NetworkDeck(context, protocol).use { deck ->
+                val ready = LinkedBlockingQueue<Boolean>()
+                deck.start(address.hostAddress!!) { ready.add(true) }
+                check(ready.poll(10, TimeUnit.SECONDS) == true)
+                for (port in listOf(NetworkDeckProtocol.PORT, NetworkDeckProtocol.CHILD_PORT)) {
+                    Socket(address, port).use { socket ->
+                        socket.soTimeout = 5000
+                        val input = DataInputStream(socket.getInputStream())
+                        socket.getOutputStream().write(DockFrame(byteArrayOf(3, 0x1c), id = 512).encode())
+                        val reply = generateSequence { DockFrame.read(input) }.take(4).first { it.id == 512 }
+                        check(reply.data[7].toInt() == model.keys)
+                        check(String(reply.data, 94, 12, Charsets.US_ASCII) == protocol.keypad)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun connectAndOpenFolderOnWinDeck() {
         val fixture = InstrumentationRegistry.getArguments().getString("testHost")
         assumeNotNull(fixture)
@@ -34,7 +64,8 @@ class HostConnectionTest {
             check(read() is PairingPending)
             check(read() == hostId)
             check(read() is PairingApproved)
-            check((read() as GridLayout).gridRows == 4)
+            val layout = read() as GridLayout
+            check(layout.gridRows == 4 && layout.dockSuffix == NetworkDeckProtocol(DeckModel.NEO, id).serial.drop(2))
             val (main, folder) = (read() as PageSync).page
             val key = checkNotNull(main.tiles.first())
             check(main.tiles.size == 20 && key.label == "Studio" && !key.iconData.isNullOrEmpty())

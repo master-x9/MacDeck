@@ -92,7 +92,7 @@ async function fetchState() {
   } catch (err) {
     if (requestRevision !== revision) return;
     etag = null;
-    applyState({...appState, status: "offline", connectedDeviceName: null, phonePageId: null,
+    applyState({...appState, status: "offline", connectedDeviceName: null, phonePageId: null, dockAddress: null,
       connectedClientID: null, availablePhones: [], pairing: null});
   } finally {
     polling = false;
@@ -142,7 +142,7 @@ function applyState(next) {
   appState = next;
   document.getElementById("saveError").hidden = !next.saveError;
   renderConnection();
-  if (changed("availablePhones", "trustedDevices", "pairing", "connectedClientID")) renderDevices();
+  if (changed("availablePhones", "trustedDevices", "pairing", "connectedClientID", "dockAddress")) renderDevices();
   if (changed("gridRows") || (next.status === "connected" && previous.status !== "connected")) {
     rows = next.gridRows || 2;
   }
@@ -261,6 +261,11 @@ function renderDevices() {
     const name = document.createElement("span");
     name.textContent = phone.clientID === appState.connectedClientID
       ? `${phone.deviceName} · Connected` : phone.deviceName;
+    if (phone.clientID === appState.connectedClientID && appState.dockAddress) {
+      const hint = document.createElement("small");
+      hint.textContent = "Stream Deck · Add Network Device → Add Manually → " + appState.dockAddress;
+      name.append(hint);
+    }
     const forget = makeButton("Forget", "secondary", () => postApi("/api/forget_device", {clientId: phone.clientID}));
     row.append(name, forget);
     trustedList.append(row);

@@ -5,6 +5,8 @@ and device pairing persistence in %APPDATA%/WinDeck/.
 """
 
 import os
+import hashlib
+import re
 import shutil
 from copy import deepcopy
 from urllib.parse import urlsplit
@@ -185,12 +187,16 @@ class TrustedDeviceStore:
         self.file_path = os.path.join(storage_dir, "TrustedDevices.json")
         self.devices: List[Dict[str, Any]] = []
         self.preferred = None
+        self.dock_suffix = None
         try:
             with open(self.file_path, encoding="utf-8") as file:
                 data = json.load(file)
             if isinstance(data, dict):
                 self.devices = [d for d in data.get("devices", []) if d.get("secret")]
                 self.preferred = data.get("preferred")
+                suffix = data.get("dockSuffix")
+                if isinstance(suffix, str) and re.fullmatch("[A-F0-9]{10}", suffix):
+                    self.dock_suffix = suffix
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError):
@@ -207,6 +213,10 @@ class TrustedDeviceStore:
             return None
 
     def trust(self, client_id: str, device_name: str, secret: bytes):
+        if not self.dock_suffix:
+            # Match Android's UUID.nameUUIDFromBytes prefix for the existing preferred phone.
+            source = self.preferred if self.secret(self.preferred) else client_id
+            self.dock_suffix = hashlib.md5(source.encode(), usedforsecurity=False).hexdigest()[:10].upper()
         self.devices = [d for d in self.devices if d.get("clientID") != client_id] + [{
             "clientID": client_id,
             "deviceName": device_name,
@@ -224,7 +234,8 @@ class TrustedDeviceStore:
 
     def save(self):
         try:
-            write_json_atomically(self.file_path, {"devices": self.devices, "preferred": self.preferred})
+            write_json_atomically(self.file_path, {"devices": self.devices, "preferred": self.preferred,
+                                                  "dockSuffix": self.dock_suffix})
         except OSError:
             logger.warning("Could not save trusted devices")
 
