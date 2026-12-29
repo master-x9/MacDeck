@@ -23,7 +23,7 @@ class MacDeckTest {
         }
         assertEquals(10, LockedPage.page.cells(MACDECK_COLUMNS, 2).size)
         assertEquals(8, DeckModel.NEO.keys)
-        assertEquals(15, DeckModel.CLASSIC.keys)
+        assertEquals(15, DeckModel.MK2.keys)
     }
 
     @Test fun draftsAreFilteredAfterSyncAndStaleSwitchesAreIgnored() {

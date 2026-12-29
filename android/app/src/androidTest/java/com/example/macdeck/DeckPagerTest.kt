@@ -256,7 +256,7 @@ class DeckPagerTest {
         compose.onNodeWithText("Show key names").assertIsOff()
         for (count in 2..4) compose.onNodeWithText("5 × $count").performScrollTo().performClick()
         compose.onNodeWithText("Neo").assertDoesNotExist()
-        compose.onNodeWithText("Classic").assertDoesNotExist()
+        compose.onNodeWithText("MK.2").assertDoesNotExist()
         compose.runOnIdle { assertNull(saved); assertFalse(allowPortrait); assertTrue(showNames) }
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle { assertEquals("My phone" to 4, saved); assertTrue(allowPortrait); assertFalse(showNames); assertTrue(device) }
@@ -465,7 +465,7 @@ class DeckPagerTest {
 
     @Test fun oneTapSwitchRestoresTheExactMacDeckPageAndNeverSendsAKey() {
         val elgato = mutableStateOf(false)
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         val other = page.copy(id = "other", name = "Work", pageNumber = 2)
         state.value = AppUiState.Paired(listOf(page, other))
         rows.value = 3
@@ -489,7 +489,7 @@ class DeckPagerTest {
 
     @Test fun switchingMovesEachDeckInFromItsOwnSideAndReleasesHeldKeys() {
         val selected = mutableStateOf(false)
-        val device = DeckDisplay(DeckModel.CLASSIC)
+        val device = DeckDisplay(DeckModel.MK2)
         compose.setContent {
             DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail("Unexpected MacDeck tap") },
                 {}, {}, {}, display = device, preferElgato = selected.value, onDeckChange = { selected.value = it })
@@ -541,7 +541,7 @@ class DeckPagerTest {
 
     @Test fun streamDeckPickerChangesLayoutWithoutOpeningMacDeckPages() {
         var layout = 3
-        val device = DeckDisplay(DeckModel.CLASSIC)
+        val device = DeckDisplay(DeckModel.MK2)
         compose.setContent {
             DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
                 display = device, preferElgato = true, onLayoutChange = { layout = it })
@@ -550,7 +550,7 @@ class DeckPagerTest {
         compose.onNodeWithContentDescription("Stream Deck").performClick()
         compose.onNodeWithText("Key layout").assertIsDisplayed()
         compose.onNodeWithText("Pages").assertDoesNotExist()
-        compose.onNodeWithText("Classic").assertIsSelected()
+        compose.onNodeWithText("MK.2").assertIsSelected()
         compose.onNodeWithText("4 × 2").performClick()
         compose.onNodeWithText("Key layout").assertDoesNotExist()
         compose.runOnIdle {
@@ -575,7 +575,7 @@ class DeckPagerTest {
     }
 
     @Test fun latePageFramesRetryAndSkipAlreadyResolvedKeys() {
-        val display = DeckDisplay(DeckModel.CLASSIC)
+        val display = DeckDisplay(DeckModel.MK2)
         val requests = mutableListOf<Int>()
         val image = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
         image.eraseColor(Color.RED)
@@ -600,7 +600,7 @@ class DeckPagerTest {
     }
 
     @Test fun staticArtworkGetsARetryWhileAnotherKeyIsAnimating() {
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         fun frame(slot: Int, color: Int) {
             val image = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
             panel.draw(DeckImages.Region(slot, 72, 72), ByteArrayOutputStream().apply {
@@ -629,7 +629,7 @@ class DeckPagerTest {
     }
 
     @Test fun pageBurstCommitsTogetherAndReusesReturningKeyImages() {
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         fun jpeg(color: Int) = ByteArrayOutputStream().apply {
             Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
                 .compress(Bitmap.CompressFormat.JPEG, 98, this)
@@ -653,7 +653,7 @@ class DeckPagerTest {
     }
 
     @Test fun installedAppArtworkSupportsPaddingButRejectsDifferentIcons() {
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         val lcd = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
         lcd.eraseColor(Color.BLACK)
         Canvas(lcd).drawRect(12f, 12f, 60f, 60f, Paint().apply { color = Color.WHITE })
@@ -674,7 +674,7 @@ class DeckPagerTest {
     }
 
     @Test fun originalsMustMatchTheLiveKeyAndItsRevision() {
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         val region = DeckImages.Region(0, 72, 72)
         fun image(size: Int, color: Int, type: Bitmap.CompressFormat): ByteArray {
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -721,7 +721,7 @@ class DeckPagerTest {
     }
 
     @Test fun verifiedCoverUsesUprightSamplesAndOnlyUpgradesTheMatchingFrame() {
-        val display = DeckDisplay(DeckModel.CLASSIC)
+        val display = DeckDisplay(DeckModel.MK2)
         fun encode(bitmap: Bitmap, format: Bitmap.CompressFormat) = ByteArrayOutputStream().apply {
             assertTrue(bitmap.compress(format, 98, this))
         }.toByteArray()
@@ -772,7 +772,7 @@ class DeckPagerTest {
 
     @Test fun playbackGlyphKeepsContrastOnAWhiteCover() {
         if (Build.VERSION.SDK_INT < 26) return
-        val panel = DeckDisplay(DeckModel.CLASSIC)
+        val panel = DeckDisplay(DeckModel.MK2)
         val cover = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         val glyph = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
         Canvas(glyph).drawCircle(72f, 72f, 16f, Paint().apply { color = Color.WHITE })
@@ -867,7 +867,7 @@ class DeckPagerTest {
     }
 
     @Test fun moduleRunsWithoutSavedPagesAndKeepsHeldKeysIndependent() {
-        val device = DeckDisplay(DeckModel.CLASSIC)
+        val device = DeckDisplay(DeckModel.MK2)
         compose.setContent {
             DeckPager(AppUiState.Paired(hasSnapshot = true), 3, rememberDeckImages(),
                 { _, _, _ -> fail("Unexpected MacDeck tap") }, {}, {}, {}, display = device)

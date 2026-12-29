@@ -158,7 +158,7 @@ data class TriggerSlotCommand(
 @SerialName("PAGE_VISIBLE")
 data class PageVisibleCommand(
     val pageID: String?, val artwork: Long? = null, val slots: Int? = null, val samples: String? = null,
-    val dockOnline: Boolean? = null
+    val dockOnline: Boolean? = null, val deckPID: Int? = null
 ) : ClientCommand()
 
 @Serializable

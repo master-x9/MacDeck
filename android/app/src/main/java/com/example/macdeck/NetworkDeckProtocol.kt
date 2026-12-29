@@ -11,7 +11,7 @@ internal fun streamDeckColumns(rows: Int) = if (rows == 2) 4 else 5
 // Elgato HID reports over CORA. Wire reference: DeckBridge (see assets/DeckBridge-LICENSE.txt).
 internal enum class DeckModel(val rows: Int, val pid: Int, val pixels: Int, val product: String) {
     NEO(2, 0x009a, 96, "Stream Deck Neo"),
-    CLASSIC(3, 0x00b9, 72, "Stream Deck 15-Key Module");
+    MK2(3, 0x0080, 72, "Stream Deck MK.2");
 
     val keys = rows * streamDeckColumns(rows)
     val inputs = if (rows == 2) 10 else keys
@@ -61,6 +61,7 @@ internal class NetworkDeckProtocol(val model: DeckModel, installId: String, shar
         ?: java.util.UUID.nameUUIDFromBytes(installId.toByteArray()).toString()
             .replace("-", "").take(10).uppercase()
     val serial = "MD" + suffix
+    // Keep the original serial across the 15-key model change. Only the product ID changes.
     val keypad = (if (model == DeckModel.NEO) "MN" else "MC") + suffix
     // Stream Deck 8 silently excludes services missing the dock firmware field from discovery.
     val discovery = mapOf("dt" to "215", "vid" to VID.toString(), "pid" to model.pid.toString(),

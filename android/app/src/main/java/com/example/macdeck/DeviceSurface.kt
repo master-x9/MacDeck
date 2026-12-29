@@ -107,7 +107,7 @@ internal fun DeviceSurface(
         IconButton(onClick = { picker = true }, enabled = active,
             modifier = control.align(Alignment.BottomStart).semantics {
                 contentDescription = "Stream Deck"
-                stateDescription = if (neo) "Neo, 4 by 2" else "Classic, 5 by 3"
+                stateDescription = if (neo) "Neo, 4 by 2" else "MK.2, 5 by 3"
             }) {
             LayoutGlyph(rows, Modifier.size(17.dp, 12.dp))
         }
@@ -136,7 +136,7 @@ internal fun DeviceSurface(
                             }.semantics { selected = current }.padding(vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             LayoutGlyph(count, Modifier.size(92.dp, 54.dp), miniature = true)
-                            Text(if (count == 3) "Classic" else "Neo", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(if (count == 3) "MK.2" else "Neo", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text(if (count == 3) "5 × 3" else "4 × 2", color = Color.LightGray, fontSize = 13.sp)
                         }
                     }

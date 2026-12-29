@@ -33,6 +33,9 @@ class HostConnectionTest {
                         socket.getOutputStream().write(DockFrame(byteArrayOf(3, 0x1c), id = 512).encode())
                         val reply = generateSequence { DockFrame.read(input) }.take(4).first { it.id == 512 }
                         check(reply.data[7].toInt() == model.keys)
+                        val pid = if (model == DeckModel.MK2) 128 else 154
+                        check((reply.data[28].toInt() and 255) == pid && reply.data[29].toInt() == 0)
+                        check(protocol.discovery["pid"] == pid.toString())
                         check(String(reply.data, 94, 12, Charsets.US_ASCII) == protocol.keypad)
                     }
                 }

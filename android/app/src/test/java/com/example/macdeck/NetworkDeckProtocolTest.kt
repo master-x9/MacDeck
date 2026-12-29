@@ -11,25 +11,25 @@ class NetworkDeckProtocolTest {
     @Test fun bothClientsUseTheSameDockButKeepSeparateModels() {
         val suffix = neo.serial.drop(2)
         val tablet = NetworkDeckProtocol(DeckModel.NEO, "tablet", suffix)
-        val classic = NetworkDeckProtocol(DeckModel.CLASSIC, "tablet", suffix)
+        val sharedMk2 = NetworkDeckProtocol(DeckModel.MK2, "tablet", suffix)
         assertEquals(neo.discovery, tablet.discovery)
         assertEquals(neo.keypad, tablet.keypad)
-        assertEquals(module.keypad, classic.keypad)
-        assertEquals(tablet.serial, classic.serial)
-        assertNotEquals(tablet.keypad, classic.keypad)
+        assertEquals(mk2.keypad, sharedMk2.keypad)
+        assertEquals(tablet.serial, sharedMk2.serial)
+        assertNotEquals(tablet.keypad, sharedMk2.keypad)
         assertEquals(neo.serial, NetworkDeckProtocol(DeckModel.NEO, "sample", "invalid").serial)
     }
 
     private val neo = NetworkDeckProtocol(DeckModel.NEO, "sample")
-    private val module = NetworkDeckProtocol(DeckModel.CLASSIC, "sample")
+    private val mk2 = NetworkDeckProtocol(DeckModel.MK2, "sample")
 
     @Test fun discoveryMatchesTheReportedDockAndConnectedKeypad() {
-        for (dock in listOf(neo, module)) {
+        for (dock in listOf(neo, mk2)) {
             val neoMode = dock === neo
             fun query(code: Int) = dock.reply(DockFrame(byteArrayOf(3, code.toByte()), id = 44), false)!!
             val firmware = query(0x83).data.decodeToString(8, 16)
             assertEquals("1.01.016", firmware)
-            assertEquals(mapOf("dt" to "215", "vid" to "4057", "pid" to if (neoMode) "154" else "185",
+            assertEquals(mapOf("dt" to "215", "vid" to "4057", "pid" to if (neoMode) "154" else "128",
                 "sn" to dock.serial, "fw" to firmware), dock.discovery)
             assertEquals(dock.serial, query(0x84).data.decodeToString(4, 16))
             val caps = query(0x1c)
@@ -40,7 +40,15 @@ class NetworkDeckProtocolTest {
                 else byteArrayOf(3, 5, 15, 72, 0, 72, 0), caps.data.copyOfRange(5, 12))
             val data = ByteBuffer.wrap(caps.data).order(ByteOrder.LITTLE_ENDIAN)
             assertEquals(0x0fd9, data.getShort(26).toInt())
-            assertEquals(if (neoMode) 0x9a else 0xb9, data.getShort(28).toInt())
+            assertEquals(if (neoMode) 0x9a else 0x80, data.getShort(28).toInt())
+            val product = if (neoMode) "Stream Deck Neo" else "Stream Deck MK.2"
+            assertEquals(product, caps.data.decodeToString(62, 62 + product.length))
+            for (code in listOf(0x0b, 0xa1)) {
+                val frame = DockFrame(byteArrayOf(code.toByte()), 0x8000, 2, 11)
+                val id = ByteBuffer.wrap(dock.reply(frame, true)!!.data).order(ByteOrder.LITTLE_ENDIAN)
+                assertEquals(0x0fd9, id.getShort(2).toInt())
+                assertEquals(if (neoMode) 154 else 128, id.getShort(4).toInt())
+            }
             assertEquals(5344, data.getShort(126).toInt())
             val serial = dock.reply(DockFrame(byteArrayOf(6, 0), 0xc000, 2, 99), true)!!
             assertEquals(0x8100, serial.flags)
@@ -48,10 +56,10 @@ class NetworkDeckProtocolTest {
             assertEquals(dock.keypad, serial.data.decodeToString(2, 14))
             assertEquals(dock.keypad, caps.data.decodeToString(94, 106))
         }
-        assertEquals(neo.serial, module.serial)
-        assertNotEquals(neo.keypad, module.keypad)
+        assertEquals(neo.serial, mk2.serial)
+        assertNotEquals(neo.keypad, mk2.keypad)
         assertNotEquals(neo.serial, NetworkDeckProtocol(DeckModel.NEO, "second").serial)
-        assertEquals(module.keypad, NetworkDeckProtocol(DeckModel.CLASSIC, "sample").keypad)
+        assertEquals(mk2.keypad, NetworkDeckProtocol(DeckModel.MK2, "sample").keypad)
     }
 
     @Test fun byteStreamUsesLittleEndianFramesWithBoundedPayloads() {
@@ -75,14 +83,14 @@ class NetworkDeckProtocolTest {
         }
     }
 
-    @Test fun fullButtonStateIncludesBothNeoSensorsAndLastModuleKey() {
+    @Test fun fullButtonStateIncludesBothNeoSensorsAndLastMk2Key() {
         val pressed = neo.input(1 or (1 shl 8) or (1 shl 9)).data
         assertEquals(512, pressed.size)
         assertArrayEquals(byteArrayOf(1, 0, 10, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1), pressed.copyOf(14))
-        val last = module.input(1 shl 14).data
+        val last = mk2.input(1 shl 14).data
         assertEquals(15, last[2].toInt())
         assertEquals(1, last[18].toInt())
-        assertTrue(module.input(0).data.drop(4).all { it.toInt() == 0 })
+        assertTrue(mk2.input(0).data.drop(4).all { it.toInt() == 0 })
     }
 
     @Test fun interleavedImagesDoNotMixAndBrokenSequencesNeverCommit() {

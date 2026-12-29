@@ -19,9 +19,9 @@ class KeypadRenderTest {
         if (Build.VERSION.SDK_INT < 26 || InstrumentationRegistry.getArguments().getString("render") != "1") return
         val labels = listOf("Mic", "Video", "Share", "Record", "Live", "Previous", "Play", "Next", "Volume", "Mute", "Edit", "Search", "Focus", "Mail", "Home")
         val glyphs = listOf("M", "V", "↑", "●", "◎", "◀", "▶", "▶▶", "+", "−", "✎", "⌕", "☾", "✉", "⌂")
-        val panel = mutableStateOf(DeckDisplay(DeckModel.CLASSIC))
+        val panel = mutableStateOf(DeckDisplay(DeckModel.MK2))
         compose.setContent {
-            DeviceSurface(panel.value, panel.value.model.rows, panel.value.model == DeckModel.CLASSIC, "", true, {}, {}, {}, true)
+            DeviceSurface(panel.value, panel.value.model.rows, panel.value.model == DeckModel.MK2, "", true, {}, {}, {}, true)
         }
         for (model in DeckModel.entries) {
             val display = DeckDisplay(model)
@@ -39,7 +39,7 @@ class KeypadRenderTest {
                     paint.color = if (slot == 0) 0xff268ff5.toInt() else 0xffef6045.toInt()
                     canvas.drawRoundRect(32f,32f,400f,400f,82f,82f,paint)
                     paint.color = Color.WHITE
-                } else if (model == DeckModel.CLASSIC) {
+                } else if (model == DeckModel.MK2) {
                     canvas.drawColor(if (slot == 6) 0xff14734a.toInt() else 0xff101113.toInt())
                 }
                 val y = if (model == DeckModel.NEO || app) 216f else 181f

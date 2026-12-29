@@ -524,7 +524,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestArtwork(revision: Long, slots: Int) {
         val display = networkDeck?.display ?: return
-        if (visible && visiblePage == null) webSocketManager?.pageVisible(null, revision, slots, display.samples(slots))
+        if (visible && visiblePage == null) webSocketManager?.pageVisible(null, revision, slots, display.samples(slots), deckPID = display.model.pid)
     }
 
     fun requestSync() { webSocketManager?.requestSync() }
