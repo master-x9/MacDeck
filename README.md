@@ -30,9 +30,9 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 > MacDeck is my favorite project I've built. If you're trying it for the first time, start with one button for something you do every day. That's enough to make the deck feel like yours. — Jatin
 
-## Build a deck in the current source
+## Build a deck
 
-The 1.4.0 candidate adds these controls. Published builds may have fewer tools. Use a matching desktop host and Android app.
+Install [MacDeck 1.4.0](#download) on your computer and the same Android companion on each phone or tablet.
 
 Open MacDeck on the Mac and on Android, then keep both devices on the same Wi-Fi. The phone looks for Bonjour services and sends a small local discovery request on UDP port 62233. The Mac answers with its name and host ID. The phone remembers the verified computer after pairing. It can find the same Mac again after its address changes.
 
@@ -62,7 +62,7 @@ Choose **Show on Phone** to open the selected page. Tap the dots and choose **Sy
 
 ### Use the new tools
 
-These features are in the current source and matching previews. Use an updated desktop host and Android companion for the full controls. Older phone builds show many of the new keys as ordinary buttons. With an updated phone the desktop samples the page on screen. Backgrounding Android pauses phone readings, while a desktop in Run mode can still show its own live page.
+Use the 1.4.0 desktop host and Android companion for the full controls. Older phone builds show many of the new keys as ordinary buttons. With an updated phone the desktop samples the page on screen. Backgrounding Android pauses phone readings, while a desktop in Run mode can still show its own live page.
 
 Open **Edit → Tools**. Click a tool to fill the selected empty spot or drag it onto a key to replace it. Try **Marketplace → Desk Monitor → Install Page** to start with a dashboard of live readings. Packs are local, editable pages. The [plugin SDK](plugins/README.md) explains how to make another one.
 
@@ -90,12 +90,12 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 Pair Android with MacDeck on your computer first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
 
 1. On the paired phone or tablet, tap the Elgato switch and confirm on a trusted network.
-2. Keep MacDeck open on the phone and computer. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery stalls, enter the phone IP shown in MacDeck Settings.
+2. Keep MacDeck open on the phone and computer. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery misses your device, choose **Add Manually** and enter the IP address shown on the Android waiting screen.
 3. Select the connected device in the editor and drag an action to a key. On the phone, tap **Elgato** at the bottom right to use it. Tap the swap arrows in the lower right to return to the MacDeck page you left. The phone remembers your choice. Both views share one connection and the switch uses no key slots.
 
 Tap the small grid in the lower left of Stream Deck to open **Key layout** and choose **Classic (5 × 3)** or **Neo (4 × 2)**. The Neo infobar also opens the picker. Previously paired devices reconnect automatically while the apps are open. The network address remains available in Settings. While the paired phone is listening, the Mac resolves its MacDeck device name locally using the authenticated connection. The entry disappears when the phone app goes into the background, the Mac locks or the session ends.
 
-After pairing, tap the Elgato switch and confirm the first time to enable **Stream Deck device**. On an empty deck, tap **Elgato**. Updated Android clients share one Classic and one Neo identity on the same Mac. Select the active phone or tablet in MacDeck **Devices**. Each keeps its own secure MacDeck pairing. If the Elgato layout has not appeared after five seconds, follow the on-screen instructions to add the device. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
+After pairing, tap the Elgato switch and confirm the first time to enable **Stream Deck device**. On an empty deck, tap **Elgato**. All paired phones and tablets share one Classic and one Neo on the same Mac. Only one mobile device controls the deck at a time. Select the active phone or tablet in MacDeck **Devices**. Each keeps its own secure MacDeck pairing. If the model is already paired, let it reconnect before adding another device. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
 
 For sharper plugin icons on macOS, enable **Stream Deck** in MacDeck Settings and **MCP Deck** and **HTTP** under Stream Deck 8 → Preferences → AI. Enabling HTTP lets other local clients read and edit your profiles. MacDeck reads artwork for the visible keys from your local profiles and installed plugins, then sends it over the paired connection.
 
@@ -155,7 +155,7 @@ See the [implementation and verification plan](DECK-ROADMAP.md) for test coverag
 | **OBS** | Scene tiles generated from your scene list, plus record, stream, replay buffer and mic controls. |
 | **App-triggered pages** | A page can surface itself when an app comes to the foreground — e.g. the recording deck when OBS activates. macOS only. |
 
-Custom icons, including animated GIFs, can be assigned to any tile. The WinDeck editor can preview the same 8, 15 or 20 keys as the phone.
+Custom icons, including animated GIFs, can be assigned to any tile. The WinDeck editor can preview the same 10, 15 or 20 keys as the phone.
 
 ## Requirements
 
@@ -172,9 +172,9 @@ The Mac host runs **unsandboxed** by design — sandboxing silently blocks `CGEv
 
 | Platform | Package | Direct link |
 | --- | --- | --- |
-| macOS (Apple silicon) | `MacDeck.dmg` — 2.4 MB | [**Download for Mac**](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) |
+| macOS (Apple silicon) | `MacDeck.dmg` | [**Download for Mac**](https://github.com/master-x9/MacDeck/releases/latest/download/MacDeck.dmg) |
 | Windows x64 | Setup installer or portable ZIP | [**Windows downloads**](https://github.com/master-x9/MacDeck/releases/latest) |
-| Android | MacDeck Preview APK | [**Android downloads**](https://github.com/master-x9/MacDeck/releases/latest) |
+| Android phones and tablets | One signed APK for ARM and x86, 32-bit and 64-bit | [**Download MacDeck Preview 1.4.0**](https://github.com/master-x9/MacDeck/releases/download/1.4.0/MacDeck-Preview-1.4.0.apk) |
 
 Every build, plus per-file SHA-256 checksums, lives on the [releases page](https://github.com/master-x9/MacDeck/releases/latest). Mirror: [macdeck.fun](https://macdeck.fun/#download).
 
@@ -187,7 +187,7 @@ shasum -a 256 ~/Downloads/MacDeck.dmg
 Get-FileHash .\WinDeck*Setup.exe -Algorithm SHA256
 ```
 
-Compare against the hash on the release entry before opening anything.
+Compare against `SHA256SUMS` on the release page before opening anything. The Mac build is locally signed and has no Apple notarization. The Windows packages are unsigned.
 
 ## Install
 
@@ -206,7 +206,9 @@ Compare against the hash on the release entry before opening anything.
 
 ### Android
 
-1. Open the APK from Downloads and tap **Install**.
+Use the same APK on a phone or tablet with either desktop host. The app starts in landscape. Tap the page dots and choose **Settings** to change the layout or allow portrait.
+
+1. Open the APK from Downloads. Choose **Update** for an existing MacDeck Preview installation or **Install** for a new device. The original MacDeck app has a different signing key. Keep it installed until you have paired **MacDeck Preview** and checked your deck.
 2. Allow installation from the file manager when Android asks. You can revoke that permission afterwards.
 3. Keep the phone and host on the same Wi-Fi. Guest networks that isolate clients won't work.
 
@@ -237,7 +239,7 @@ Discord's tray-only mode, UI language and which controls are visible all affect 
 
 ## Desktop updates
 
-MacDeck and WinDeck 1.2.0 and later self-update. A newer release surfaces in-app with version and notes; accept to download and relaunch. Mac users can also use *MacDeck → Check for Updates…*. Mac builds are EdDSA-signed via Sparkle against the public key in `Info.plist`; WinDeck uses Velopack against the latest GitHub release. Checksums are published for both.
+On macOS, choose **MacDeck → Check for Updates…**. Sparkle verifies the signed update against the public key in `Info.plist`. For Windows, install the new WinDeck package from [Releases](https://github.com/master-x9/MacDeck/releases/latest). For Android, download the single Preview APK and open it to update in place.
 
 Maintainers: see [`release/README.md`](release/README.md).
 
