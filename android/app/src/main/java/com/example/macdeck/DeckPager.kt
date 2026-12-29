@@ -1,6 +1,14 @@
 package com.example.macdeck
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,93 +128,111 @@ internal fun DeckPager(
         }
     }
 
-    if (elgato) {
-        DeviceSurface(device, deviceRows, showNames, deviceStatus.orEmpty(), pages.isNotEmpty(),
-            onLayoutChange, onSettings, onBack = { onDeckChange(false) })
-        return
-    }
-    val current = pager.currentPage.coerceIn(0, pages.lastIndex)
-    fun goTo(index: Int) {
-        if (index !in pages.indices) return
-        scope.launch { pager.animateScrollToPage(index, animationSpec = tween(160)) }
-    }
-
-    val currentPage = pages[current]
-    var trackpad by remember(currentPage.id, state.isDisconnected) { mutableStateOf<DeckTile?>(null) }
-    trackpad?.let { tile ->
-        val key = currentPage.tiles.getOrNull(tile.slotIndex)
-        if (key?.id == tile.id && key.control == "trackpad" && !state.isDisconnected && !state.isLocked) {
-            Trackpad(tile.label, { onInput(currentPage.id, tile.slotIndex, key, it) }, { trackpad = null })
-        } else LaunchedEffect(tile.id) { trackpad = null }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        HorizontalPager(
-            state = pager, modifier = Modifier.fillMaxWidth().weight(1f).alpha(if (state.isDisconnected) 0.4f else 1f),
-            key = { pages[it].id }, userScrollEnabled = !state.isDisconnected
-        ) { index ->
-            val item = pages[index]
-            val pageID = item.id
-            FullScreenGrid(item, rows, images, showNames = showNames, enabled = !state.isDisconnected && !pager.isScrollInProgress,
-                onLevel = { slot, tile, value -> onLevel(pageID, slot, tile, value) },
-                onInput = { slot, tile, input -> onInput(pageID, slot, tile, input) },
-                onTileClick = { slot, tile ->
-                    if (tile.control == "trackpad") trackpad = tile
-                    else onTileClick(pageID, slot, tile)
-                })
+    AnimatedContent(
+        targetState = elgato,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val direction = if (targetState) 1 else -1
+            val enter = slideInHorizontally(tween(240, easing = LinearOutSlowInEasing)) { direction * it / 18 } +
+                fadeIn(tween(180, delayMillis = 40))
+            val exit = slideOutHorizontally(tween(140, easing = FastOutLinearInEasing)) { -direction * it / 28 } +
+                fadeOut(tween(120))
+            enter togetherWith exit
+        },
+        label = "Switch decks"
+    ) { showDevice ->
+        // Both surfaces are drawn briefly. Only the selected deck may send key events.
+        if (showDevice) {
+            DeviceSurface(device, deviceRows, showNames, deviceStatus.orEmpty(), pages.isNotEmpty(),
+                onLayoutChange, onSettings, onBack = { onDeckChange(false) }, active = elgato)
+            return@AnimatedContent
         }
-        val picker = if (state.isLocked) Modifier else Modifier
-            .clickable(role = Role.Button) { menuOpen = true }
-            .semantics {
-                contentDescription = "Choose page"
-                stateDescription = currentPage.name + ", page " + (current + 1) + " of " + pages.size
+        if (pages.isEmpty()) return@AnimatedContent
+        val current = pager.currentPage.coerceIn(0, pages.lastIndex)
+        fun goTo(index: Int) {
+            if (index !in pages.indices) return
+            scope.launch { pager.animateScrollToPage(index, animationSpec = tween(160)) }
+        }
+
+        val currentPage = pages[current]
+        var trackpad by remember(currentPage.id, state.isDisconnected) { mutableStateOf<DeckTile?>(null) }
+        trackpad?.let { tile ->
+            val key = currentPage.tiles.getOrNull(tile.slotIndex)
+            if (key?.id == tile.id && key.control == "trackpad" && !state.isDisconnected && !state.isLocked) {
+                Trackpad(tile.label, { onInput(currentPage.id, tile.slotIndex, key, it) }, { trackpad = null })
+            } else LaunchedEffect(tile.id) { trackpad = null }
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            HorizontalPager(
+                state = pager, modifier = Modifier.fillMaxWidth().weight(1f).alpha(if (state.isDisconnected) 0.4f else 1f),
+                key = { pages[it].id }, userScrollEnabled = !elgato && !state.isDisconnected
+            ) { index ->
+                val item = pages[index]
+                val pageID = item.id
+                FullScreenGrid(item, rows, images, showNames = showNames, enabled = !elgato && !state.isDisconnected && !pager.isScrollInProgress,
+                    onLevel = { slot, tile, value -> onLevel(pageID, slot, tile, value) },
+                    onInput = { slot, tile, input -> onInput(pageID, slot, tile, input) },
+                    onTileClick = { slot, tile ->
+                        if (tile.control == "trackpad") trackpad = tile
+                        else onTileClick(pageID, slot, tile)
+                    })
             }
-        if (!state.isLocked) {
-            val switch = available
-            val height = if (switch) 38.dp else 22.dp
-            // Keep the page picker's expanded touch area out of the bottom row.
-            BoxWithConstraints(Modifier.fillMaxWidth().height(height).zIndex(-1f), contentAlignment = Alignment.Center) {
-                val compact = switch && maxWidth < 590.dp
-                val room = if (compact) Modifier.fillMaxWidth().padding(end = 104.dp) else Modifier
-                Box(room, contentAlignment = Alignment.Center) {
-                    PageDots(current, pages.size, picker)
+            val picker = if (elgato || state.isLocked) Modifier else Modifier
+                .clickable(role = Role.Button) { menuOpen = true }
+                .semantics {
+                    contentDescription = "Choose page"
+                    stateDescription = currentPage.name + ", page " + (current + 1) + " of " + pages.size
                 }
-                if (switch) DeckSwitch(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) { onDeckChange(true) }
+            if (!state.isLocked) {
+                val switch = available
+                val height = if (switch) 38.dp else 22.dp
+                // Keep the page picker's expanded touch area out of the bottom row.
+                BoxWithConstraints(Modifier.fillMaxWidth().height(height).zIndex(-1f), contentAlignment = Alignment.Center) {
+                    val compact = switch && maxWidth < 590.dp
+                    val room = if (compact) Modifier.fillMaxWidth().padding(end = 104.dp) else Modifier
+                    Box(room, contentAlignment = Alignment.Center) {
+                        PageDots(current, pages.size, picker)
+                    }
+                    if (switch) DeckSwitch(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), enabled = !elgato) {
+                        onDeckChange(true)
+                    }
+                }
             }
         }
-    }
 
-    if (menuOpen && !state.isLocked) Dialog(onDismissRequest = { menuOpen = false }) {
-        Surface(modifier = Modifier.padding(vertical = 10.dp), color = Panel, shape = RoundedCornerShape(22.dp)) {
-            Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(vertical = 8.dp)) {
-                Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pages", Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { menuOpen = false; onSync() }, enabled = !state.isDisconnected) {
-                        Icon(Icons.Default.Refresh, "Sync deck")
+        if (menuOpen && !state.isLocked) Dialog(onDismissRequest = { menuOpen = false }) {
+            Surface(modifier = Modifier.padding(vertical = 10.dp), color = Panel, shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pages", Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { menuOpen = false; onSync() }, enabled = !state.isDisconnected) {
+                            Icon(Icons.Default.Refresh, "Sync deck")
+                        }
+                        IconButton(onClick = { menuOpen = false; onSettings() }) {
+                            Icon(Icons.Default.Settings, "Settings")
+                        }
                     }
-                    IconButton(onClick = { menuOpen = false; onSettings() }) {
-                        Icon(Icons.Default.Settings, "Settings")
-                    }
-                }
-                LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
-                    state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 3).coerceAtLeast(0))) {
-                    itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
-                        val selectedPage = index == current
-                        val ink = if (selectedPage) Ice else Color.White
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                if (page.pageNumber > 0) Text(page.pageNumber.toString().padStart(2, '0'),
-                                    color = SecondaryText, fontSize = 12.sp)
-                                else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice)
-                            },
-                            text = { Text(page.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                .background(if (selectedPage) Ice.copy(alpha = 0.1f) else Color.Transparent)
-                                .semantics { selected = selectedPage },
-                            enabled = !state.isDisconnected,
-                            trailingIcon = { if (selectedPage) Icon(Icons.Default.Check, null, tint = Ice) },
-                            onClick = { menuOpen = false; goTo(index) }
-                        )
+                    LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
+                        state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 3).coerceAtLeast(0))) {
+                        itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
+                            val selectedPage = index == current
+                            val ink = if (selectedPage) Ice else Color.White
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    if (page.pageNumber > 0) Text(page.pageNumber.toString().padStart(2, '0'),
+                                        color = SecondaryText, fontSize = 12.sp)
+                                    else Icon(Icons.Default.Bolt, null, Modifier.size(18.dp), tint = Ice)
+                                },
+                                text = { Text(page.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                    .background(if (selectedPage) Ice.copy(alpha = 0.1f) else Color.Transparent)
+                                    .semantics { selected = selectedPage },
+                                enabled = !state.isDisconnected,
+                                trailingIcon = { if (selectedPage) Icon(Icons.Default.Check, null, tint = Ice) },
+                                onClick = { menuOpen = false; goTo(index) }
+                            )
+                        }
                     }
                 }
             }
@@ -215,10 +241,10 @@ internal fun DeckPager(
 }
 
 @Composable
-private fun DeckSwitch(modifier: Modifier, onClick: () -> Unit) {
+private fun DeckSwitch(modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Row(modifier.fillMaxHeight().width(94.dp).clip(shape)
-        .clickable(role = Role.Button, onClick = onClick)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = "Switch to Elgato Stream Deck" }
         .padding(vertical = 5.dp).heightIn(max = 29.dp)
         .background(Color(0xff1b1d20), shape).border(1.dp, Color(0xff3c3f43), shape),

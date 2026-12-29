@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -155,18 +156,19 @@ internal fun DeviceKey(panel: DeckDisplay, slot: Int, enabled: Boolean, showName
 }
 
 @Composable
-internal fun DeviceBar(panel: DeckDisplay, modifier: Modifier) {
+internal fun DeviceBar(panel: DeckDisplay, enabled: Boolean, onLayout: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 8, "Previous Stream Deck page"), Alignment.Center) {
+        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 8, "Previous Stream Deck page", enabled), Alignment.Center) {
             Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
         }
-        Box(Modifier.weight(1f, fill = false).width(204.dp).fillMaxHeight().then(modifier).clip(RoundedCornerShape(8.dp))
+        Box(Modifier.weight(1f, fill = false).width(204.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+            .clickable(enabled, onClickLabel = "Choose key layout", role = Role.Button, onClick = onLayout)
             .background(Color.Black), Alignment.Center) {
             if (panel.tiles.last().value == null) Text("Stream Deck", color = Color.White)
             else DeviceImage(panel, panel.model.keys)
         }
-        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 9, "Next Stream Deck page"), Alignment.Center) {
+        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 9, "Next Stream Deck page", enabled), Alignment.Center) {
             Icon(Icons.Default.ChevronRight, null, tint = Color.White)
         }
     }

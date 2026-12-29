@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,6 +40,21 @@ class DeckPagerTest {
         val bounds = node.fetchSemanticsNode().boundsInRoot
         assertTrue(bounds.width > 0)
         assertEquals(bounds.width, bounds.height, 1f)
+    }
+
+    private fun bottomControls(keys: Int) {
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val controls = listOf("Stream Deck", "Switch to MacDeck").map { label ->
+            compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(controls.first().center.x < root.width * .25f)
+        assertTrue(controls.last().center.x > root.width * .75f)
+        assertTrue(controls.all { it.center.y > root.height * .75f })
+        for (index in 1..keys) {
+            val key = compose.onNodeWithContentDescription("Stream Deck key $index").fetchSemanticsNode().boundsInRoot
+            assertFalse(controls.any { it.overlaps(key) })
+        }
     }
 
     private fun currentPage(name: String) {
@@ -386,6 +402,7 @@ class DeckPagerTest {
         compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performClick()
         val key = compose.onNodeWithContentDescription("Stream Deck key 8")
         squareKey(key)
+        bottomControls(8)
         key.assertIsDisplayed().performTouchInput { down(center) }
         assertEquals(128, neo.events.tryReceive().getOrNull())
         key.performTouchInput { cancel() }
@@ -441,6 +458,37 @@ class DeckPagerTest {
         assertTrue(panel.events.tryReceive().isFailure)
     }
 
+    @Test fun switchingMovesEachDeckInFromItsOwnSideAndReleasesHeldKeys() {
+        val selected = mutableStateOf(false)
+        val device = DeckDisplay(DeckModel.CLASSIC)
+        compose.setContent {
+            DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail("Unexpected MacDeck tap") },
+                {}, {}, {}, display = device, preferElgato = selected.value, onDeckChange = { selected.value = it })
+        }
+        val motion = Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
+        val play = compose.onNodeWithText("Play")
+        val first = compose.onNodeWithContentDescription("Stream Deck key 1")
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").performClick()
+        compose.mainClock.advanceTimeBy(64)
+        val entering = first.fetchSemanticsNode().boundsInRoot.left
+        if (motion) play.assertIsNotEnabled()
+        compose.mainClock.advanceTimeBy(320)
+        if (motion) assertTrue(entering > first.fetchSemanticsNode().boundsInRoot.left)
+        first.performTouchInput { down(1, center) }
+        assertEquals(1, device.events.tryReceive().getOrNull())
+        compose.onNodeWithContentDescription("Switch to MacDeck").performClick()
+        compose.mainClock.advanceTimeBy(64)
+        val returning = play.fetchSemanticsNode().boundsInRoot.left
+        assertEquals(0, device.events.tryReceive().getOrNull())
+        compose.onRoot().performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(320)
+        compose.mainClock.autoAdvance = true
+        if (motion) assertTrue(returning < play.fetchSemanticsNode().boundsInRoot.left)
+        currentPage("Main")
+        assertTrue(device.events.tryReceive().isFailure)
+    }
+
     @Test fun streamDeckPickerChangesLayoutWithoutOpeningMacDeckPages() {
         var layout = 3
         val device = DeckDisplay(DeckModel.CLASSIC)
@@ -448,6 +496,7 @@ class DeckPagerTest {
             DeckPager(state.value, 3, rememberDeckImages(), { _, _, _ -> fail() }, {}, {}, {},
                 display = device, preferElgato = true, onLayoutChange = { layout = it })
         }
+        bottomControls(15)
         compose.onNodeWithContentDescription("Stream Deck").performClick()
         compose.onNodeWithText("Key layout").assertIsDisplayed()
         compose.onNodeWithText("Pages").assertDoesNotExist()

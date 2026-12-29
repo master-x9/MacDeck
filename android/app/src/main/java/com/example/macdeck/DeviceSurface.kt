@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -32,15 +31,9 @@ import androidx.compose.ui.window.Dialog
 @Composable
 internal fun DeviceSurface(
     panel: DeckDisplay?, rows: Int, showNames: Boolean, status: String, canSwitch: Boolean,
-    onLayout: (Int) -> Unit, onSettings: () -> Unit, onBack: () -> Unit
+    onLayout: (Int) -> Unit, onSettings: () -> Unit, onBack: () -> Unit, active: Boolean
 ) {
     var picker by remember { mutableStateOf(false) }
-    val choose = Modifier.clickable(role = Role.Button) { picker = true }.semantics {
-        contentDescription = "Stream Deck"
-        stateDescription = if (rows == 2) "Neo, 4 by 2" else "Classic, 5 by 3"
-    }
-    val back = Modifier.clickable(role = Role.Button, onClick = onBack)
-        .semantics { contentDescription = "Switch to MacDeck" }
     val inset = WindowInsets.displayCutout.asPaddingValues()
     val direction = LocalLayoutDirection.current
     val edgeInset = maxOf(inset.calculateStartPadding(direction), inset.calculateEndPadding(direction))
@@ -50,14 +43,13 @@ internal fun DeviceSurface(
         val columns = if (portrait) rows else streamDeckColumns(rows)
         val lines = if (portrait) streamDeckColumns(rows) else rows
         val neo = rows == 2
-        val rails = !portrait && maxWidth - (maxHeight - if (neo) 48.dp else 0.dp) * columns / lines >= 96.dp
         val bar = if (neo) 48.dp else 0.dp
         val gap = (minOf(maxWidth, maxHeight) * if (neo) .015f else .021f).coerceIn(5.dp, 11.dp)
         // Android can clip accessibility bounds at the hidden gesture bar on immersive displays.
         val bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
         val footer = when {
             neo -> 0.dp
-            !rails -> 48.dp
+            portrait || maxWidth - maxHeight * columns / lines < 96.dp -> 48.dp
             else -> (bottom - gap).coerceIn(0.dp, 12.dp)
         }
         val side = minOf((maxWidth - gap * (columns + 1)) / columns,
@@ -72,11 +64,11 @@ internal fun DeviceSurface(
             repeat(lines * columns) { slot ->
                 val cell = Modifier.offset(gap + step * (slot % columns), gap + step * (slot / columns)).size(side)
                 if (panel == null) Box(cell.background(Color(0xff08090b), RoundedCornerShape(15)))
-                else DeviceKey(panel, slot, true, showNames, cell)
+                else DeviceKey(panel, slot, active, showNames, cell)
             }
             if (neo && panel != null) {
-                Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = if (rails) 12.dp else 48.dp)) {
-                    DeviceBar(panel, if (rails) Modifier.clickable { picker = true } else choose)
+                Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 48.dp)) {
+                    DeviceBar(panel, active) { picker = true }
                 }
             }
             if (panel == null) {
@@ -87,34 +79,16 @@ internal fun DeviceSurface(
                 }
             }
         }
-        if (rails) {
-            val edge = Modifier.width((maxWidth - width) / 2).height(88.dp).clip(RoundedCornerShape(20.dp))
-            Column(edge.align(Alignment.CenterStart).then(choose), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-                LayoutGlyph(rows, Modifier.size(36.dp, 22.dp))
-                Text("Stream Deck", color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center, maxLines = 2)
-                Icon(Icons.Default.ExpandMore, null, Modifier.size(16.dp), tint = Color.White)
-            }
-            if (canSwitch) Column(edge.align(Alignment.CenterEnd).then(back), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-                Icon(Icons.Default.SwapHoriz, null, Modifier.size(26.dp), tint = Color.White)
-                Text("MacDeck", color = Color.White, fontSize = 11.sp, maxLines = 1)
-            }
-        } else {
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!neo || panel == null) Row(Modifier.fillMaxHeight().then(choose).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LayoutGlyph(rows, Modifier.size(24.dp, 16.dp))
-                    Text("Stream Deck", color = Color.White, fontSize = 13.sp)
-                    Icon(Icons.Default.ExpandMore, null, Modifier.size(16.dp), tint = Color.White)
-                }
-                Spacer(Modifier.weight(1f))
-                if (canSwitch) Row(Modifier.fillMaxHeight().then(back).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Default.SwapHoriz, null, tint = Color.White)
-                    if (!neo) Text("MacDeck", color = Color.White, fontSize = 13.sp)
-                }
-            }
+        IconButton(onClick = { picker = true }, enabled = active,
+            modifier = Modifier.align(Alignment.BottomStart).size(48.dp).semantics {
+                contentDescription = "Stream Deck"
+                stateDescription = if (neo) "Neo, 4 by 2" else "Classic, 5 by 3"
+            }) {
+            LayoutGlyph(rows, Modifier.size(22.dp, 14.dp))
+        }
+        if (canSwitch) IconButton(onClick = onBack, enabled = active,
+            modifier = Modifier.align(Alignment.BottomEnd).size(48.dp)) {
+            Icon(Icons.Default.SwapHoriz, "Switch to MacDeck", Modifier.size(23.dp), tint = Color.White)
         }
     }
     if (picker) Dialog(onDismissRequest = { picker = false }) {
