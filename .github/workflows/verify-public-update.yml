@@ -1,0 +1,33 @@
+name: Verify MacDeck 1.4.1 in-app update
+on:
+  push:
+    branches: [release-checks/android-update-1.4.2]
+permissions:
+  contents: read
+jobs:
+  update:
+    name: Signed APK upgrade from Settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 33, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Start disposable emulator
+        run: bash release/android-emulator.sh ${{ matrix.api }}
+      - name: Install only the previous public APK
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/master-x9/MacDeck/releases/download/1.4.1/MacDeck-Mobile.apk -o previous.apk
+          echo '90ec580c808faebaf18feee51816d865b555022d4ee7db879ac35fb6c3cb54ea  previous.apk' | sha256sum -c -
+          adb shell wm size 600x1080
+          adb shell wm density 160
+          adb install previous.apk
+      - name: Pair, update from Settings, reconnect and verify preference
+        run: |
+          python3 -m venv "$RUNNER_TEMP/host"
+          source "$RUNNER_TEMP/host/bin/activate"
+          python -m pip install websockets cryptography qrcode Pillow certifi zeroconf psutil
+          python -B release/test-android-host.py --installed --preview --upgrade --live
