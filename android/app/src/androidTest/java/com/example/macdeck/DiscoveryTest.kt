@@ -24,21 +24,27 @@ class DiscoveryTest {
         val discovery = DiscoveryManager(app.targetContext, {}, { if (it.hostId == id) results.offer(it) }, {}, {})
         val responder = if (desktop == null) DatagramSocket(62233) else null
         try {
-            app.runOnMainSync {
-                discovery.startDiscovery()
-                discovery.stopDiscovery()
-                discovery.startDiscovery()
-            }
+            app.runOnMainSync { discovery.startDiscovery() }
             responder?.let { socket ->
                 socket.soTimeout = 6000
-                val packet = DatagramPacket(ByteArray(193), 193)
-                socket.receive(packet)
-                check(NetworkInterface.getByInetAddress(packet.address) != null)
-                val query = String(packet.data, 0, packet.length).trimEnd()
-                check(packet.length == 192 && query.startsWith("MACDECK/2? "))
-                val token = UUID.fromString(query.substringAfter(' '))
-                val reply = "MACDECK/2! $token $id Studio Mac".toByteArray()
-                socket.send(DatagramPacket(reply, reply.size, packet.socketAddress))
+                fun reply(name: String): DatagramPacket {
+                    val packet = DatagramPacket(ByteArray(193), 193)
+                    socket.receive(packet)
+                    check(NetworkInterface.getByInetAddress(packet.address) != null)
+                    val query = String(packet.data, 0, packet.length).trimEnd()
+                    check(packet.length == 192 && query.startsWith("MACDECK/2? "))
+                    val token = UUID.fromString(query.substringAfter(' '))
+                    val data = "MACDECK/2! $token $id $name".toByteArray()
+                    return DatagramPacket(data, data.size, packet.socketAddress)
+                }
+                // The first scan may send before cancellation. Reply to both scans in a known order.
+                val stale = reply("Previous scan")
+                app.runOnMainSync {
+                    discovery.stopDiscovery()
+                    discovery.startDiscovery()
+                }
+                socket.send(stale)
+                socket.send(reply("Studio Mac"))
             }
             val host = checkNotNull(results.poll(10, TimeUnit.SECONDS)) { "No matching discovery response" }
             check(!host.isManual && host.port == 62233 && localComputer(host.host) != null)
