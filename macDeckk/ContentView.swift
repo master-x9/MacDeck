@@ -366,9 +366,22 @@ struct ContentView: View {
                 }
                 .frame(maxHeight: 200)
             }
-            if network.pairingPhoneID != nil {
+            if let id = network.pairingPhoneID {
                 Divider()
-                if let code = network.pairingCode {
+                if let digits = network.comparisonDigits {
+                    VStack(spacing: 12) {
+                        Text("Do the codes match?").font(.headline)
+                        Text(digits).font(.system(size: 38, weight: .semibold, design: .rounded))
+                            .monospacedDigit().tracking(4).accessibilityLabel(digits.map(String.init).joined(separator: " "))
+                        if network.computerConfirmed {
+                            Text("Confirm on the other device.").foregroundStyle(.secondary)
+                        } else {
+                            Text("Check all six digits on both screens.").foregroundStyle(.secondary)
+                            Button("Codes match") { network.confirmPairing(id, digits: digits) }
+                                .buttonStyle(.borderedProminent).controlSize(.large)
+                        }
+                    }.frame(maxWidth: .infinity)
+                } else if let code = network.pairingCode {
                     if let image = pairingQR(code) {
                         Text("Tap Scan QR on the selected phone.")
                         Image(decorative: image, scale: 1)

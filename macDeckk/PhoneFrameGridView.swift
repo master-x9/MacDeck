@@ -108,13 +108,13 @@ struct PhoneFrameGridView: View {
                 }
 
                 HStack(spacing: 12) {
-                    Picker("Preview", selection: $store.gridRows) {
+                    Picker("Key layout", selection: Binding(get: { store.gridRows }, set: network.setGridRows)) {
                         Text("5 × 2").tag(2)
                         Text("5 × 3").tag(3)
                         Text("5 × 4").tag(4)
                     }
                     .labelsHidden().frame(width: 92)
-                    .help("Preview layout. Change the phone’s layout in Android Settings.")
+                    .help("Change the layout on this Mac and the paired device.")
 
                     Spacer(minLength: 0)
                     if editable {

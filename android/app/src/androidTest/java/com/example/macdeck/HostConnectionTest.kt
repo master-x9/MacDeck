@@ -34,6 +34,7 @@ class HostConnectionTest {
             check(read() is PairingPending)
             check(read() == hostId)
             check(read() is PairingApproved)
+            check((read() as GridLayout).gridRows == 4)
             val (main, folder) = (read() as PageSync).page
             val key = checkNotNull(main.tiles.first())
             check(main.tiles.size == 20 && key.label == "Studio" && !key.iconData.isNullOrEmpty())
@@ -44,6 +45,11 @@ class HostConnectionTest {
             check((read() as SwitchToPage).pageID == main.id)
             connection.requestSync()
             check((read() as PageSync).page.first() == main)
+            for (rows in listOf(2, 4)) {
+                connection.setGrid(rows)
+                check((read() as GridLayout).gridRows == rows)
+                check((read() as PageSync).page.first().tiles.size == 5 * rows)
+            }
         } finally {
             connection.disconnect()
         }

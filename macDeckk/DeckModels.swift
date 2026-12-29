@@ -524,6 +524,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
     case pageSync([DeckPage], partial: Bool = false)
     case keyArtwork(Int64, [StreamDeckArtwork])
     case switchToPage(pageID: UUID)
+    case gridLayout(Int)
     case pong
     case error(message: String)
     case pairingPending
@@ -532,7 +533,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
     case versionMismatch(requiredVersion: Int)
     case lockStateChanged(isLocked: Bool)
 
-    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, message, requiredVersion, isLocked, partial, reportsPage, revision, keys }
+    private enum CodingKeys: String, CodingKey { case type, page, pages, pageID, gridRows, message, requiredVersion, isLocked, partial, reportsPage, revision, keys }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -547,6 +548,7 @@ nonisolated enum ServerMessage: Codable, Sendable {
             self = .pageSync(pages, partial: try c.decodeIfPresent(Bool.self, forKey: .partial) ?? false)
         case "SWITCH_TO_PAGE", "SWITCHTOPAGE":
             self = .switchToPage(pageID: try c.decode(UUID.self, forKey: .pageID))
+        case "GRIDLAYOUT": self = .gridLayout(try c.decode(Int.self, forKey: .gridRows))
         case "PONG":
             self = .pong
         case "ERROR":
@@ -597,6 +599,9 @@ nonisolated enum ServerMessage: Codable, Sendable {
         case .switchToPage(let pageID):
             try c.encode("switchToPage", forKey: .type)
             try c.encode(pageID, forKey: .pageID)
+        case .gridLayout(let rows):
+            try c.encode("gridLayout", forKey: .type)
+            try c.encode(rows, forKey: .gridRows)
         case .pong:
             try c.encode("pong", forKey: .type)
         case .error(let message):
@@ -624,12 +629,13 @@ nonisolated enum ClientCommand: Codable {
     case pageVisible(UUID?, artwork: Int64? = nil, slots: Int? = nil, samples: Data? = nil, dockOnline: Bool? = nil)
     case keyInput(pageID: UUID, slotIndex: Int, tileID: UUID, input: KeyInput)
     case setLevel(pageID: UUID, slotIndex: Int, tileID: UUID, value: Int)
+    case setGrid(Int)
     case requestSync
     case ping
     case hello(clientID: String, deviceName: String, protocolVersion: Int, gridRows: Int, nonce: Data?,
-               supportsIconReuse: Bool = false, reportsPage: Bool = false)
+               supportsIconReuse: Bool = false, reportsPage: Bool = false, pairingCommitment: Data? = nil)
 
-    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, artwork, slots, samples, dockOnline }
+    private enum CodingKeys: String, CodingKey { case command, pageID, slotIndex, tileID, input, value, clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, pairingCommitment, artwork, slots, samples, dockOnline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -657,6 +663,7 @@ nonisolated enum ClientCommand: Codable {
                              slotIndex: try c.decode(Int.self, forKey: .slotIndex),
                              tileID: try c.decode(UUID.self, forKey: .tileID),
                              value: try c.decode(Int.self, forKey: .value))
+        case "SET_GRID": self = .setGrid(try c.decode(Int.self, forKey: .gridRows))
         case "REQUEST_SYNC":
             self = .requestSync
         case "PING":
@@ -669,7 +676,8 @@ nonisolated enum ClientCommand: Codable {
                 gridRows: try c.decodeIfPresent(Int.self, forKey: .gridRows) ?? 2,
                 nonce: try c.decodeIfPresent(Data.self, forKey: .nonce),
                 supportsIconReuse: try c.decodeIfPresent(Bool.self, forKey: .supportsIconReuse) ?? false,
-                reportsPage: try c.decodeIfPresent(Bool.self, forKey: .reportsPage) ?? false
+                reportsPage: try c.decodeIfPresent(Bool.self, forKey: .reportsPage) ?? false,
+                pairingCommitment: try c.decodeIfPresent(Data.self, forKey: .pairingCommitment)
             )
         default:
             throw DecodingError.dataCorruptedError(
@@ -705,11 +713,15 @@ nonisolated enum ClientCommand: Codable {
             try c.encode(slot, forKey: .slotIndex)
             try c.encode(id, forKey: .tileID)
             try c.encode(level, forKey: .value)
+        case .setGrid(let rows):
+            try c.encode("SET_GRID", forKey: .command)
+            try c.encode(rows, forKey: .gridRows)
         case .requestSync:
             try c.encode("REQUEST_SYNC", forKey: .command)
         case .ping:
             try c.encode("PING", forKey: .command)
-        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage):
+        case let .hello(clientID, deviceName, protocolVersion, gridRows, nonce, supportsIconReuse, reportsPage, commitment):
+            try c.encodeIfPresent(commitment, forKey: .pairingCommitment)
             try c.encode("HELLO", forKey: .command)
             try c.encode(clientID, forKey: .clientID)
             try c.encode(deviceName, forKey: .deviceName)

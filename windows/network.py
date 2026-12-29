@@ -25,7 +25,7 @@ from websockets.exceptions import ConnectionClosed
 import logging
 from typing import Optional, Callable
 try:
-    from .secure_session import SecureDeckSession
+    from .secure_session import PairingExchange, SecureDeckSession
     from .models import (
         ServerMessage, ClientCommand, TileType
     )
@@ -34,7 +34,7 @@ try:
     )
     from .action_engine import ActionEngine
 except ImportError:
-    from secure_session import SecureDeckSession
+    from secure_session import PairingExchange, SecureDeckSession
     from models import (
         ServerMessage, ClientCommand, TileType
     )
@@ -90,6 +90,9 @@ class NearbyPhone:
     reports_page: bool = False
     secret: bytes | None = None
     session: SecureDeckSession | None = None
+    commitment: bytes | None = None
+    exchange: PairingExchange | None = None
+    phone_confirmed: bool = False
 
 
 class NetworkManager:
@@ -318,25 +321,43 @@ class NetworkManager:
                                 rows if type(rows) is int and 2 <= rows <= 4 else 2, nonce,
                                 reuse_icons=message.get("supportsIconReuse") is True,
                                 reports_page=message.get("reportsPage") is True)
+            if message.get("pairingCommitment") is not None:
+                phone.commitment = base64.b64decode(message["pairingCommitment"], validate=True)
+                if len(phone.commitment) != 32:
+                    return
             self.peers[phone.id] = phone
             self._refresh_phones()
             await websocket.send(ServerMessage.pairing_pending())
             await self._resume_preferred(client_id)
 
             async for frame in websocket:
-                if phone.id not in self.peers or not isinstance(frame, bytes) or not phone.session:
+                if phone.id not in self.peers or not isinstance(frame, bytes):
+                    return
+                if phone.exchange:
+                    if not self.pairing or self.pairing["id"] != phone.id:
+                        return
+                    phone.secret, digits = phone.exchange.finish(frame, phone.commitment, phone.nonce)
+                    phone.session = SecureDeckSession(phone.secret, phone.nonce, phone.exchange.nonce)
+                    phone.exchange = None
+                    self.pairing = {**self.pairing, "digits": digits, "confirmed": False}
+                    continue
+                if not phone.session:
                     return
                 plain = phone.session.open(frame)
                 if self.pairing and self.pairing["id"] == phone.id:
-                    if plain != b"pair":
+                    if plain != b"pair" or phone.phone_confirmed:
                         return
-                    await self._activate(phone)
+                    phone.phone_confirmed = True
+                    if not self.pairing.get("digits") or self.pairing.get("confirmed"):
+                        await self._activate(phone)
                 elif self.active_phone is phone:
                     command = ClientCommand.parse(plain.decode())
                     if command.command == "REQUEST_SYNC":
                         await self._send_full_sync(websocket)
                     elif command.command in ("TRIGGER_SLOT", "SET_LEVEL", "KEY_INPUT"):
                         await self._handle_trigger_slot(command)
+                    elif command.command == "SET_GRID" and phone.commitment:
+                        await self.set_grid_rows(command.gridRows)
                     elif command.command == "PAGE_VISIBLE":
                         page_id = command.pageID
                         if page_id == self.visible_page:
@@ -362,7 +383,8 @@ class NetworkManager:
             if phone:
                 # A reconnect can send HELLO before the old socket finishes closing.
                 resume = self.active_phone is phone or (
-                    self.pairing is not None and self.pairing["id"] == phone.id and self.pairing["code"] is None)
+                    self.pairing is not None and self.pairing["id"] == phone.id and self.pairing["code"] is None
+                    and not phone.exchange and not self.pairing.get("digits"))
                 self._remove_phone(phone)
                 if resume:
                     await self._resume_preferred(phone.client_id)
@@ -412,7 +434,7 @@ class NetworkManager:
 
     async def select_phone(self, phone_id, pair_again=False):
         phone = self.peers.get(phone_id)
-        if phone is None or phone.session is not None:
+        if phone is None or phone.session is not None or phone.exchange:
             return False
         if self.pairing:
             previous = self.peers.get(self.pairing["id"])
@@ -420,12 +442,18 @@ class NetworkManager:
                 self._remove_phone(previous)
                 asyncio.create_task(previous.socket.close())
         remembered = None if pair_again else self.page_store.trusted_devices.secret(phone.client_id)
-        phone.secret = remembered or secrets.token_bytes(16)
-        host_nonce = secrets.token_bytes(32)
-        phone.session = SecureDeckSession(phone.secret, phone.nonce, host_nonce)
-        self.pairing = {"id": phone.id, "name": phone.name,
-                        "code": phone.secret.hex(" ", 4).upper() if remembered is None else None}
-        if remembered is None:
+        self.pairing = {"id": phone.id, "name": phone.name, "code": None}
+        extra = {}
+        if remembered is None and phone.commitment:
+            phone.exchange = PairingExchange()
+            host_nonce = phone.exchange.nonce
+            extra["comparisonKey"] = base64.b64encode(phone.exchange.public).decode()
+        else:
+            phone.secret = remembered or secrets.token_bytes(16)
+            host_nonce = secrets.token_bytes(32)
+            phone.session = SecureDeckSession(phone.secret, phone.nonce, host_nonce)
+        if remembered is None and not phone.exchange:
+            self.pairing["code"] = phone.secret.hex(" ", 4).upper()
             image = qrcode.make("MACDECK:2:" + phone.secret.hex().upper(), image_factory=PilImage)
             png = BytesIO()
             image.save(png, format="PNG")
@@ -435,8 +463,17 @@ class NetworkManager:
         )
         await phone.socket.send(json.dumps({
             "type": "secureChallenge", "nonce": base64.b64encode(host_nonce).decode(),
-            "needsCode": remembered is None, "hostId": self.host_id,
+            "needsCode": remembered is None, "hostId": self.host_id, **extra,
         }))
+        return True
+
+    async def confirm_pairing(self, phone_id, digits):
+        if not self.pairing or self.pairing["id"] != phone_id or not digits or self.pairing.get("digits") != digits:
+            return False
+        phone = self.peers[phone_id]
+        self.pairing = {**self.pairing, "confirmed": True}
+        if phone.phone_confirmed:
+            await self._activate(phone)
         return True
 
     async def cancel_pairing(self):
@@ -456,15 +493,36 @@ class NetworkManager:
         self.active_phone = phone
         self.active_ws = phone.socket
         self.connected_client_id = phone.client_id
+        if phone.commitment and self.page_store.preferred_rows:
+            phone.rows = self.page_store.preferred_rows
         self.page_store.grid_rows = phone.rows
         self.set_status("connected", phone.name)
         self._refresh_phones()
         await self._send(phone.socket, ServerMessage.pairing_approved())
+        if phone.commitment:
+            await self._send_grid(phone)
         await self._send_full_sync(phone.socket)
         if self.last_phone_page:
             client, page_id = self.last_phone_page
             if client == phone.client_id and page_id in self.sent_pages:
                 await self._send(phone.socket, ServerMessage.switch_to_page(page_id))
+
+    async def _send_grid(self, phone):
+        await self._send(phone.socket, json.dumps({"type": "gridLayout", "gridRows": phone.rows}))
+
+    async def set_grid_rows(self, rows):
+        if type(rows) is not int or not 2 <= rows <= 4:
+            return False
+        store = self.page_store
+        store.preferred_rows = store.grid_rows = rows
+        store.save(settings_only=True)
+        phone = self.active_phone
+        if phone and phone.commitment:
+            phone.rows = rows
+            self.home_refresh.set()
+            await self._send_grid(phone)
+            await self._send_full_sync(phone.socket)
+        return True
 
     async def disconnect_device(self, client_id):
         if self.active_phone and client_id == self.connected_client_id:

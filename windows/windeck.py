@@ -509,13 +509,18 @@ class WinDeckHttpServer(ThreadingHTTPServer):
                 page.triggerApps = [name.strip().casefold() for name in body.get("apps", "").split(",") if name.strip()]
                 ps.notify_changes()
 
-        elif path in ("/api/disconnect_device", "/api/forget_device", "/api/select_phone", "/api/cancel_pairing"):
+        elif path in ("/api/disconnect_device", "/api/forget_device", "/api/select_phone", "/api/cancel_pairing",
+                       "/api/confirm_pairing", "/api/grid_rows"):
             if not ctx.loop.is_running():
                 return {"success": False, "error": "The device service is starting. Try again shortly."}
             if path == "/api/disconnect_device":
                 operation = ctx.network.disconnect_device(body.get("clientId"))
             elif path == "/api/forget_device":
                 operation = ctx.network.forget_device(body.get("clientId"))
+            elif path == "/api/confirm_pairing":
+                operation = ctx.network.confirm_pairing(body.get("id"), body.get("digits"))
+            elif path == "/api/grid_rows":
+                operation = ctx.network.set_grid_rows(body.get("rows"))
             elif path == "/api/cancel_pairing":
                 operation = ctx.network.cancel_pairing()
             else:

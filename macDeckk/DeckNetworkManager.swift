@@ -221,6 +221,9 @@ final class DeckNetworkManager: ObservableObject {
         var coverRequest: Task<Void, Never>?
         var nextArtwork = ContinuousClock.now
         var nonce: Data?
+        var commitment: Data?
+        var exchange: PairingExchange?
+        var phoneConfirmed = false
         var session: SecureDeckSession?
         var secret: Data?
         private var dockRecords: DNSServiceRef?
@@ -269,10 +272,13 @@ final class DeckNetworkManager: ObservableObject {
         let hostId = DeckNetworkManager.hostID
         let nonce: Data
         let needsCode: Bool
+        var comparisonKey: Data? = nil
     }
 
     @Published private(set) var nearbyPhones: [NearbyPhone] = []
     @Published private(set) var pairingCode: String?
+    @Published private(set) var comparisonDigits: String?
+    @Published private(set) var computerConfirmed = false
     @Published private(set) var pairingPhoneID: UUID?
 
     private let serviceType = "_macdeck._tcp"
@@ -535,8 +541,7 @@ final class DeckNetworkManager: ObservableObject {
             status = listener == nil ? .disconnected : .waiting
         }
         if pairingPhoneID == peer.id {
-            pairingPhoneID = nil
-            pairingCode = nil
+            clearPairing()
         }
         peer.connection.cancel()
         refreshPhones()
@@ -564,14 +569,25 @@ final class DeckNetworkManager: ObservableObject {
 
     func selectPhone(_ id: UUID, pairAgain: Bool = false) {
         guard let peer = peers[id], let clientID = peer.clientID, let nonce = peer.nonce,
-              peer !== activePeer, peer.session == nil else { return }
+              peer !== activePeer, peer.session == nil, pairingPhoneID != id else { return }
         cancelPairing()
         let remembered = pairAgain ? nil : TrustedDeviceStore.shared.secret(for: clientID)
+        pairingPhoneID = id
+        Task { @MainActor [weak self, weak peer] in
+            try? await Task.sleep(for: .seconds(120))
+            if let peer, self?.pairingPhoneID == peer.id { self?.close(peer) }
+        }
+        if remembered == nil, peer.commitment != nil {
+            let exchange = PairingExchange()
+            peer.exchange = exchange
+            sendPlain(PairingChallenge(nonce: exchange.nonce, needsCode: true, comparisonKey: exchange.publicKey),
+                      to: peer.connection)
+            return
+        }
         let secret = remembered ?? SecureDeckSession.newSecret()
         let hostNonce = SecureDeckSession.randomBytes()
         peer.session = SecureDeckSession(secret: secret, clientNonce: nonce, hostNonce: hostNonce)
         peer.secret = secret
-        pairingPhoneID = id
         if remembered == nil {
             let hex = secret.map { String(format: "%02X", $0) }
             pairingCode = stride(from: 0, to: hex.count, by: 4)
@@ -579,10 +595,48 @@ final class DeckNetworkManager: ObservableObject {
                 .joined(separator: " ")
         }
         sendPlain(PairingChallenge(nonce: hostNonce, needsCode: remembered == nil), to: peer.connection)
-        Task { @MainActor [weak self, weak peer] in
-            try? await Task.sleep(for: .seconds(120))
-            if let peer, self?.pairingPhoneID == peer.id { self?.close(peer) }
-        }
+    }
+
+    private func clearPairing() {
+        pairingPhoneID = nil
+        pairingCode = nil
+        comparisonDigits = nil
+        computerConfirmed = false
+    }
+
+    func confirmPairing(_ id: UUID, digits: String) {
+        guard pairingPhoneID == id, comparisonDigits == digits, let peer = peers[id] else { return }
+        computerConfirmed = true
+        activateIfReady(peer)
+    }
+
+    private func activateIfReady(_ peer: Peer) {
+        guard pairingPhoneID == peer.id, peer.phoneConfirmed, comparisonDigits == nil || computerConfirmed,
+              let clientID = peer.clientID, let secret = peer.secret else { return }
+        if let activePeer { close(activePeer) }
+        TrustedDeviceStore.shared.trust(clientID: clientID, deviceName: peer.name, secret: secret)
+        preferredPhone = clientID
+        clearPairing()
+        activePeer = peer
+        status = .connected(deviceName: peer.name)
+        refreshPhones()
+        let saved = UserDefaults.standard.integer(forKey: "MacDeckGridRows")
+        if peer.commitment != nil, (2...4).contains(saved) { peer.rows = saved }
+        onGridRowsChanged?(peer.rows)
+        send(.pairingApproved)
+        if peer.commitment != nil { send(.gridLayout(peer.rows)) }
+        handleLockStateChange(RemoteUnlockManager.shared.isLocked)
+    }
+
+    func setGridRows(_ rows: Int) {
+        guard (2...4).contains(rows) else { return }
+        UserDefaults.standard.set(rows, forKey: "MacDeckGridRows")
+        onGridRowsChanged?(rows)
+        guard let peer = activePeer, peer.commitment != nil else { return }
+        peer.rows = rows
+        send(.gridLayout(rows))
+        sendAllPages(force: true)
+        refreshMonitors()
     }
 
     func cancelPairing() {
@@ -607,7 +661,7 @@ final class DeckNetworkManager: ObservableObject {
     private func handleIncoming(_ data: Data, isBinary: Bool, from peer: Peer) {
         if peer.clientID == nil {
             guard !isBinary, let command = try? JSONDecoder().decode(ClientCommand.self, from: data),
-                  case .hello(let id, let name, let version, let rows, let nonce, let supportsIconReuse, let reportsPage) = command else {
+                  case .hello(let id, let name, let version, let rows, let nonce, let supportsIconReuse, let reportsPage, let commitment) = command else {
                 close(peer)
                 return
             }
@@ -621,6 +675,8 @@ final class DeckNetworkManager: ObservableObject {
             peer.clientID = clientID
             peer.name = name
             peer.rows = (2...4).contains(rows) ? rows : 2
+            if let commitment, commitment.count != 32 { close(peer); return }
+            peer.commitment = commitment
             peer.nonce = nonce
             peer.supportsIconReuse = supportsIconReuse
             peer.reportsPage = reportsPage
@@ -630,26 +686,26 @@ final class DeckNetworkManager: ObservableObject {
             return
         }
 
+        if let exchange = peer.exchange {
+            peer.exchange = nil
+            guard isBinary, pairingPhoneID == peer.id, let nonce = peer.nonce, let commitment = peer.commitment,
+                  let result = try? exchange.finish(data, commitment: commitment, clientNonce: nonce) else {
+                close(peer)
+                return
+            }
+            peer.secret = result.secret
+            peer.session = SecureDeckSession(secret: result.secret, clientNonce: nonce, hostNonce: exchange.nonce)
+            comparisonDigits = result.digits
+            return
+        }
         guard isBinary, let session = peer.session, let plain = try? session.open(data) else {
             close(peer)
             return
         }
         if pairingPhoneID == peer.id {
-            guard plain == Data("pair".utf8), let clientID = peer.clientID, let secret = peer.secret else {
-                close(peer)
-                return
-            }
-            if let activePeer { close(activePeer) }
-            TrustedDeviceStore.shared.trust(clientID: clientID, deviceName: peer.name, secret: secret)
-            preferredPhone = clientID
-            pairingPhoneID = nil
-            pairingCode = nil
-            activePeer = peer
-            status = .connected(deviceName: peer.name)
-            refreshPhones()
-            onGridRowsChanged?(peer.rows)
-            send(.pairingApproved)
-            handleLockStateChange(RemoteUnlockManager.shared.isLocked)
+            guard plain == Data("pair".utf8), !peer.phoneConfirmed else { close(peer); return }
+            peer.phoneConfirmed = true
+            activateIfReady(peer)
             return
         }
 
@@ -721,6 +777,9 @@ final class DeckNetworkManager: ObservableObject {
         case .setLevel(let pageID, let slot, let tileID, let value):
             guard peer.lastPages.first(where: { $0.id == pageID })?.key(at: slot, matching: tileID)?.control != nil else { return }
             setLevel(value, pageID: pageID, slot: slot, tileID: tileID, fromPhone: true)
+        case .setGrid(let rows):
+            guard peer.commitment != nil, !RemoteUnlockManager.shared.isLocked else { return }
+            setGridRows(rows)
         case .requestSync: sendAllPages(force: true)
         case .ping: send(.pong)
         case .hello: close(peer)

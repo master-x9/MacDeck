@@ -18,7 +18,8 @@ class WebSocketManager(
     private val onPaired: (String?, String) -> Unit,
     private val onDisconnected: () -> Unit,
     private val expectedHost: String? = null,
-    private val allowNewPairing: Boolean = expectedHost == null
+    private val allowNewPairing: Boolean = expectedHost == null,
+    private val onCompare: (String) -> Unit = {}
 ) {
     companion object {
         private val sharedClient = OkHttpClient.Builder().pingInterval(5, TimeUnit.SECONDS).build()
@@ -31,6 +32,8 @@ class WebSocketManager(
     private var webSocket: WebSocket? = null
     private var session: SecureDeckSession? = null
     private var code: String? = null
+    private var exchange: PairingExchange? = null
+    private var comparison: Pair<String, String>? = null
     private var paired = false
     private var lastPages = emptyList<DeckPage>()
     @Volatile private var reportsPage = false
@@ -44,8 +47,15 @@ class WebSocketManager(
 
             override fun onOpen(webSocket: WebSocket, response: Response): Unit = synchronized(this@WebSocketManager) {
                 if (this@WebSocketManager.webSocket === webSocket) {
+                    val commitment = try {
+                        PairingExchange().also { exchange = it }.commitment
+                    } catch (_: java.security.GeneralSecurityException) {
+                        closeCurrent(webSocket)
+                        return@synchronized
+                    }
                     val hello = HelloCommand(clientID, deviceName, 2, gridRows,
-                        Base64.encodeToString(clientNonce, Base64.NO_WRAP), supportsIconReuse = true, reportsPage = true)
+                        Base64.encodeToString(clientNonce, Base64.NO_WRAP), supportsIconReuse = true, reportsPage = true,
+                        pairingCommitment = Base64.encodeToString(commitment, Base64.NO_WRAP))
                     webSocket.send(clientJson.encodeToString(ClientCommand.serializer(), hello))
                 }
             }
@@ -64,13 +74,27 @@ class WebSocketManager(
                                 it.length == 36 && runCatching { java.util.UUID.fromString(it) }.isSuccess
                             }
                             require(expectedHost == null || hostId == expectedHost)
-                            val known = if (message.getBoolean("needsCode")) null else savedCode(hostId)
+                            val initial = message.getBoolean("needsCode")
+                            val pending = requireNotNull(exchange)
+                            exchange = null
+                            if (message.has("comparisonKey")) {
+                                require(initial && allowNewPairing && hostId != null)
+                                val remote = Base64.decode(message.getString("comparisonKey"), Base64.NO_WRAP)
+                                val result = pending.finish(remote, clientNonce, requireNotNull(hostNonce))
+                                comparison = result
+                                check(webSocket.send(pending.publicKey.toByteString()))
+                                onCompare(result.second)
+                                return@synchronized
+                            }
+                            val known = if (initial) null else savedCode(hostId)
                             // Never prompt or start a new pairing at a remembered network address.
                             if (!allowNewPairing) require(known != null && submitCode(known))
                             else if (known == null || !submitCode(known)) onCodeRequested()
                             Unit
                         }
-                        "versionMismatch", "pairingPending" -> onMessage(json.decodeFromString<ServerMessage>(text))
+                        "versionMismatch", "pairingPending" -> if (hostNonce == null) {
+                            onMessage(json.decodeFromString<ServerMessage>(text))
+                        } else Unit
                         else -> Unit
                     }
                 } catch (_: Exception) {
@@ -127,7 +151,16 @@ class WebSocketManager(
     }
 
     @Synchronized
+    fun confirmMatch(digits: String): Boolean {
+        val result = comparison ?: return false
+        if (digits != result.second) return false
+        comparison = null
+        return submitCode(result.first)
+    }
+
+    @Synchronized
     fun submitCode(input: String): Boolean {
+        if (comparison != null) return false
         val nonce = hostNonce ?: return false
         val socket = webSocket ?: return false
         val hex = input.filterNot(Char::isWhitespace).lowercase()
@@ -163,6 +196,7 @@ class WebSocketManager(
 
     fun triggerSlot(pageID: String, index: Int, tileID: String?) = send(TriggerSlotCommand(pageID, index, tileID))
     fun requestSync() = send(RequestSyncCommand())
+    fun setGrid(rows: Int) = send(SetGridCommand(rows))
 
     private fun closeCurrent(socket: WebSocket) {
         if (webSocket !== socket) return

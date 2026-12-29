@@ -45,7 +45,7 @@ def describe(ui):
         if item.get("class") == "android.widget.EditText":
             text = f"input length {len(text)}"
         if text:
-            labels.append(re.sub(r"[0-9a-f]{8,}", "…", text[:50], flags=re.I))
+            labels.append(re.sub(r"[0-9a-f]{6,}", "…", text[:50], flags=re.I))
     return ui.get("rotation"), labels[:18]
 
 
@@ -129,10 +129,25 @@ async def exercise_release(host, main, folder):
     await asyncio.to_thread(enter, "10.0.2.2")
     await submit("Connect")
     await wait_until(lambda: host.available_phones)
-    assert await host.select_phone(host.available_phones[0]["id"])
-    await asyncio.to_thread(tap, "Enter code instead")
-    await asyncio.to_thread(enter, host.pairing["code"].replace(" ", ""))
-    await submit("Pair")
+    phone_id = host.available_phones[0]["id"]
+    assert await host.select_phone(phone_id)
+    await wait_until(lambda: host.pairing.get("digits"))
+    digits = host.pairing["digits"]
+    assert re.fullmatch(r"[0-9]{6}", digits)
+    for _ in range(5):
+        ui = await asyncio.to_thread(screen)
+        if any(n.get("text") == digits for n in ui.iter("node")):
+            break
+    else:
+        raise AssertionError("Phone and host did not show the same six digits")
+    if PREVIEW:
+        assert await host.confirm_pairing(phone_id, digits)
+        assert not host.active_phone
+    await asyncio.to_thread(tap, "Codes match")
+    if not PREVIEW:
+        await wait_until(lambda: host.peers[phone_id].phone_confirmed)
+        assert not host.active_phone
+        assert await host.confirm_pairing(phone_id, digits)
     await wait_until(lambda: host.visible_page == main.id)
     client = host.connected_client_id
     await asyncio.to_thread(tap, "Studio", start)

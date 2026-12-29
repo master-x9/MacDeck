@@ -259,6 +259,7 @@ class PageStore:
         self.running_apps = []
         self.live_pages = {}
         self.grid_rows = 2
+        self.preferred_rows = None
         self.show_obs = True
         self.show_discord = True
         self.obs_port = 4455
@@ -490,6 +491,9 @@ class PageStore:
             try:
                 with open(self.settings_file, "r", encoding="utf-8") as f:
                     settings = json.load(f)
+                rows = settings.get("gridRows")
+                if type(rows) is int and 2 <= rows <= 4:
+                    self.preferred_rows = self.grid_rows = rows
                 self.show_running_apps_page = settings.get("showRunningAppsPage", True)
                 self.show_browser_control_page = settings.get("showBrowserControlPage", True)
                 self.show_obs = settings.get("showOBS", True)
@@ -574,6 +578,7 @@ class PageStore:
                         shutil.copyfile(self.pages_file, backup)
                     write_json_atomically(self.pages_file, [p.to_dict() for p in self.pages])
                 write_json_atomically(self.settings_file, {
+                    "gridRows": self.preferred_rows,
                     "showRunningAppsPage": self.show_running_apps_page,
                     "showBrowserControlPage": self.show_browser_control_page,
                     "showOBS": self.show_obs,

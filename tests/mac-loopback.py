@@ -146,7 +146,30 @@ async def run(home):
                     await socket.close()
                     await fresh.authenticate(code)
                     assert (await fresh.recv())["type"] == "pairingApproved"
-        print("Mac encrypted pairing, page links, draft visibility, lock cancellation, live visibility, reuse, manual sync and trusted reconnect passed")
+            async with connect(url) as socket:
+                tablet = PhoneClient(socket)
+                await tablet.join(name=home.name, compare=True)
+                digits = await tablet.compare()
+                assert len(digits) == 6 and await read(home / "digits") == digits
+                await tablet.confirm()
+                try:
+                    await asyncio.wait_for(socket.recv(), .15)
+                except TimeoutError:
+                    pass
+                else:
+                    raise AssertionError("Phone confirmation alone must not pair")
+                (home / "confirm").touch()
+                assert (await tablet.recv())["type"] == "pairingApproved"
+                assert (await tablet.recv())["type"] == "gridLayout"
+                assert (await tablet.recv())["type"] == "lockStateChanged"
+                assert (await tablet.recv())["page"] == []
+                (home / "resize").touch()
+                assert await tablet.recv() == dict(type="gridLayout", gridRows=4)
+                assert (await tablet.recv())["page"] == []
+                await tablet.send(command="SET_GRID", gridRows=3)
+                assert await tablet.recv() == dict(type="gridLayout", gridRows=3)
+                assert (await tablet.recv())["page"] == []
+        print("Mac six-digit comparison, live layout, encrypted pairing, page links, draft visibility, lock cancellation, live visibility, reuse, manual sync and trusted reconnect passed")
     finally:
         (home / "stop").touch()
         await asyncio.wait_for(process.wait(), 5)

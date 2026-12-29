@@ -26,7 +26,7 @@ sealed class AppUiState {
     data class SelectingMac(val macs: List<DiscoveredMac>) : AppUiState()
     data class Connecting(val hostName: String) : AppUiState()
     data class PairingPending(val hostName: String) : AppUiState()
-    data class EnterPairingCode(val hostName: String) : AppUiState()
+    data class EnterPairingCode(val hostName: String, val digits: String? = null, val confirmed: Boolean = false) : AppUiState()
     data class PairingDenied(val hostName: String) : AppUiState()
     data class VersionMismatch(val requiredVersion: Int) : AppUiState()
     data class Paired(
@@ -70,13 +70,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var deviceName: String = prefs.getString("device_name", android.os.Build.MODEL) ?: android.os.Build.MODEL
         private set
 
-    var gridRows: Int = prefs.getInt("grid_rows", 2).coerceIn(2, 4)
+    var gridRows by mutableIntStateOf(prefs.getInt("grid_rows", 2).coerceIn(2, 4))
         private set
     var allowPortrait: Boolean = prefs.getBoolean("allow_portrait", false)
         private set
     var showKeyNames: Boolean = prefs.getBoolean("show_key_names", true)
         private set
-    var streamDeckEnabled = prefs.getBoolean("network_deck", false)
+    private var syncLayout = false
+    var streamDeckEnabled by mutableStateOf(prefs.getBoolean("network_deck", false))
         private set
     var streamDeckRows by mutableIntStateOf(prefs.getInt("elgato_rows", gridRows).coerceIn(2, 3))
         private set
@@ -84,6 +85,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     fun selectElgato(selected: Boolean) {
+        if (selected && !streamDeckEnabled) {
+            streamDeckEnabled = true
+            prefs.edit { putBoolean("network_deck", true) }
+            refreshNetworkDeck()
+        }
         preferElgato = selected
         prefs.edit { putBoolean("elgato_view", selected) }
     }
@@ -197,6 +203,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun clearConnection() {
         stopNetworkDeck()
         connectionGeneration++
+        syncLayout = false
         cancelAddressRetry()
         discoverySettle?.cancel()
         discoverySettle = null
@@ -318,6 +325,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onMessage = { message -> viewModelScope.launch {
                 if (generation == connectionGeneration) handleServerMessage(message, mac.name)
             } },
+            onCompare = { digits -> viewModelScope.launch {
+                if (generation == connectionGeneration) _uiState.value = AppUiState.EnterPairingCode(mac.name, digits)
+            } },
             onCodeRequested = { viewModelScope.launch {
                 if (generation == connectionGeneration) _uiState.value = AppUiState.EnterPairingCode(mac.name)
             } },
@@ -372,6 +382,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun confirmPairing(state: AppUiState.EnterPairingCode) {
+        if (_uiState.value !== state || state.confirmed) return
+        if (webSocketManager?.confirmMatch(state.digits ?: return) == true) {
+            _uiState.value = state.copy(confirmed = true)
+        }
+    }
+
     fun submitPairingCode(code: String): Boolean = webSocketManager?.submitCode(code) == true
 
     fun chooseAnotherComputer() {
@@ -399,6 +416,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             is VersionMismatch -> {
                 _uiState.value = AppUiState.VersionMismatch(message.requiredVersion)
                 webSocketManager?.disconnect()
+            }
+            is GridLayout -> if (message.gridRows in 2..4) {
+                syncLayout = true
+                if (gridRows != message.gridRows) {
+                    gridRows = message.gridRows
+                    prefs.edit { putInt("grid_rows", gridRows) }
+                }
             }
             is PageSync -> paired { current ->
                 current.withPages(message.page, gridRows).also { next ->
@@ -503,13 +527,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (streamDeckEnabled != device) {
             streamDeckEnabled = device
+            if (!device) selectElgato(false)
             prefs.edit { putBoolean("network_deck", device) }
         }
         if (deviceName == name && gridRows == rows) return refreshNetworkDeck()
+        val live = syncLayout && _uiState.value is AppUiState.Paired
+        if (live && rows != gridRows) webSocketManager?.setGrid(rows)
+        if (live && deviceName == name) return refreshNetworkDeck()
         deviceName = name
-        if (rows != gridRows && rows in 2..3) streamDeckRows = rows
         gridRows = rows
-        prefs.edit { putString("device_name", name).putInt("grid_rows", rows).putInt("elgato_rows", streamDeckRows) }
+        prefs.edit { putString("device_name", name).putInt("grid_rows", rows) }
         val current = activeMac
         if (current != null && _uiState.value is AppUiState.Paired) {
             connect(current, retry = !current.isManual && current.hostId.isNotEmpty())

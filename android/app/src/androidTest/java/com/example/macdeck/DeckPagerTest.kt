@@ -434,6 +434,27 @@ class DeckPagerTest {
         compose.onNodeWithContentDescription("Switch to MacDeck").assertDoesNotExist()
     }
 
+    @Test fun firstUseOffersElgatoBeforeADeviceConnectionExists() {
+        var selected = false
+        compose.setContent {
+            DeckPager(state.value, 2, rememberDeckImages(), { _, _, _ -> fail("Unexpected MacDeck tap") },
+                {}, {}, {}, onDeckChange = { selected = it })
+        }
+        compose.onNodeWithContentDescription("Switch to Elgato Stream Deck").assertIsDisplayed().performClick()
+        compose.runOnIdle { check(selected) }
+    }
+
+    @Test fun comparisonKeepsLeadingZerosAndWaitsForConfirmation() {
+        val prompt = mutableStateOf(AppUiState.EnterPairingCode("Mac", "004859"))
+        compose.setContent {
+            CompareCode(prompt.value, { prompt.value = prompt.value.copy(confirmed = true) }, { fail("Cancelled") })
+        }
+        compose.onNodeWithText("004859").assertIsDisplayed()
+        compose.onNodeWithText("Codes match").performClick()
+        compose.onNodeWithText("Codes match").assertDoesNotExist()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+    }
+
     @Test fun oneTapSwitchRestoresTheExactMacDeckPageAndNeverSendsAKey() {
         val elgato = mutableStateOf(false)
         val panel = DeckDisplay(DeckModel.CLASSIC)

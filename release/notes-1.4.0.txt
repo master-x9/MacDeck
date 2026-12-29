@@ -1,3 +1,7 @@
+Compare six digits on both screens and tap Codes match on each device to pair once. Trusted devices reconnect as before. Update both apps to use this flow. Older versions can still pair by QR code.
+
+Change the MacDeck grid on either device to update both screens. The Elgato switch is available after pairing, including on a new tablet. Elgato keeps its own layout.
+
 Find your Mac automatically on Android 10 through 16. The phone can discover MacDeck on Wi-Fi networks that filter Bonjour, and remembers your paired computer even after you connect by IP. Update both apps to use the new discovery method.
 
 The Mac editor is back in charcoal and pink. Window keys show their positions, Desktop toggles Show Desktop, and recorded shortcuts include held modifiers. Record older keys again if they lost a modifier. System Stats now shows recent activity and memory used and left.

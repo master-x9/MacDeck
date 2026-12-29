@@ -1,6 +1,27 @@
 import CryptoKit
 import Foundation
 
+// The phone commits to its ephemeral key before seeing ours. The six digits are only for comparison.
+struct PairingExchange {
+    private let key = P256.KeyAgreement.PrivateKey()
+    let nonce = SecureDeckSession.randomBytes()
+    var publicKey: Data { key.publicKey.derRepresentation }
+
+    func finish(_ remote: Data, commitment: Data, clientNonce: Data) throws -> (secret: Data, digits: String) {
+        guard remote.count == 91, Data(SHA256.hash(data: remote)) == commitment else {
+            throw CryptoKitError.incorrectKeySize
+        }
+        let phone = try P256.KeyAgreement.PublicKey(derRepresentation: remote)
+        let shared = try key.sharedSecretFromKeyAgreement(with: phone)
+        let context = Data("MacDeck/2/compare".utf8) + clientNonce + nonce + remote + publicKey
+        let material = shared.withUnsafeBytes { bytes in
+            Data(HMAC<SHA256>.authenticationCode(for: context, using: SymmetricKey(data: bytes)))
+        }
+        let number = material.suffix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        return (material.prefix(16), String(format: "%06u", number % 1_000_000))
+    }
+}
+
 // Protocol 2 uses a locally exchanged 128-bit secret and two fresh nonces.
 final class SecureDeckSession: @unchecked Sendable {
     static func randomBytes() -> Data {

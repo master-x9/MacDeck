@@ -56,7 +56,7 @@
       <section class="deck-canvas" aria-label="Deck preview">
         <div class="deck-grid" id="deckGrid" aria-label="Deck keys"></div>
         <div class="deck-footer">
-          <select id="gridRows" aria-label="Preview layout" title="Preview layout. Adjust the phone layout in Android settings.">
+          <select id="gridRows" aria-label="MacDeck layout" title="Change the layout on this computer and the connected phone or tablet.">
             <option value="2">5 × 2</option><option value="3">5 × 3</option><option value="4">5 × 4</option>
           </select>
           <div class="page-nav">
@@ -126,6 +126,10 @@
     <div class="device-list" id="nearbyPhones"></div>
     <div class="pairing-panel" id="devicePairing" hidden>
       <p id="pairingDescription" role="status"></p>
+      <div id="comparePairing" hidden>
+        <strong id="comparisonDigits" style="display:block;font:600 32px monospace;letter-spacing:4px"></strong>
+        <button class="btn btn-primary" id="confirmPairing">Codes match</button>
+      </div>
       <img id="pairingQR" width="198" height="198" alt="Scan with MacDeck on the selected phone" hidden>
       <details id="manualPairing"><summary>Manual pairing code</summary><code id="devicePairingCode"></code></details>
       <button class="btn btn-secondary" id="cancelPairing">Cancel pairing</button>

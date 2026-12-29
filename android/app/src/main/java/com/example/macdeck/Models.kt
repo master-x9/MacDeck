@@ -129,8 +129,13 @@ data class HelloCommand(
     val gridRows: Int = 2,
     val nonce: String = "",
     val supportsIconReuse: Boolean = false,
-    val reportsPage: Boolean = false
+    val reportsPage: Boolean = false,
+    val pairingCommitment: String? = null
 ) : ClientCommand()
+
+@Serializable
+@SerialName("SET_GRID")
+data class SetGridCommand(val gridRows: Int) : ClientCommand()
 
 @Serializable
 @SerialName("REQUEST_SYNC")
@@ -181,6 +186,10 @@ sealed class ServerMessage
 @Serializable
 @SerialName("pairingPending")
 class PairingPending : ServerMessage()
+
+@Serializable
+@SerialName("gridLayout")
+data class GridLayout(val gridRows: Int) : ServerMessage()
 
 @Serializable
 @SerialName("pairingApproved")

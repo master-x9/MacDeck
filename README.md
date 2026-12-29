@@ -36,7 +36,7 @@ The 1.4.0 candidate adds these controls. Published builds may have fewer tools. 
 
 Open MacDeck on the Mac and on Android, then keep both devices on the same Wi-Fi. The phone looks for Bonjour services and sends a small local discovery request on UDP port 62233. The Mac answers with its name and host ID. The phone remembers the verified computer after pairing. It can find the same Mac again after its address changes.
 
-On first use, select your phone under **Devices** on the computer and scan or type the pairing code. **Settings → Choose a computer** starts a new search. If your network blocks discovery, **Connect by IP** still accepts a local IPv4 address shown in **Devices**. The keyboard’s **Go** or **Enter** key submits the field in landscape.
+On first use, select your phone under **Devices** on the computer and tap **Codes match** on both devices only if the six digits are identical. **Settings → Choose a computer** starts a new search. If your network blocks discovery, **Connect by IP** still accepts a local IPv4 address shown in **Devices**. The keyboard’s **Go** or **Enter** key submits the field in landscape.
 
 New decks start with nine controls and an empty space at key 9. Choose **5 × 2** in the computer preview to edit all ten slots. Existing decks keep their saved positions.
 
@@ -52,7 +52,7 @@ New decks start with nine controls and an empty space at key 9. Choose **5 × 2*
 | **5 × 3** | Fifteen keys. |
 | **5 × 4** | Twenty keys. |
 
-MacDeck tiles fill the screen. Swipe to change pages or tap the dots for the page menu and Settings. Keys beyond the selected layout stay saved. Changing the desktop preview leaves the phone layout alone.
+MacDeck tiles fill the screen. Swipe to change pages or tap the dots for the page menu and Settings. Keys beyond the selected layout stay saved. Choose 5 × 2, 5 × 3 or 5 × 4 on either device to resize both grids while connected. The computer remembers your selection. Elgato keeps its own layout.
 
 Your edits sync automatically. Selecting a page in the desktop editor leaves the phone on its current page. The phone icon in the sidebar marks the page in use. Empty pages stay hidden until you add a key that fits the phone’s current grid. The page then appears in the phone menu without interrupting you.
 
@@ -89,13 +89,13 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 
 Pair Android with MacDeck on your computer first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
 
-1. On the phone, tap the dots, open **Settings**, choose your MacDeck grid, enable **Stream Deck device** and tap **Save**.
+1. On the paired phone or tablet, tap the Elgato switch and confirm on a trusted network.
 2. Keep MacDeck open on the phone and computer. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery stalls, enter the phone IP shown in MacDeck Settings.
 3. Select the connected device in the editor and drag an action to a key. On the phone, tap **Elgato** at the bottom right to use it. Tap the swap arrows in the lower right to return to the MacDeck page you left. The phone remembers your choice. Both views share one connection and the switch uses no key slots.
 
 Tap the small grid in the lower left of Stream Deck to open **Key layout** and choose **Classic (5 × 3)** or **Neo (4 × 2)**. The Neo infobar also opens the picker. Previously paired devices reconnect automatically while the apps are open. The network address remains available in Settings. While the paired phone is listening, the Mac resolves its MacDeck device name locally using the authenticated connection. The entry disappears when the phone app goes into the background, the Mac locks or the session ends.
 
-The switch appears when **Stream Deck device** is on and a saved MacDeck page is available. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
+After pairing, tap the Elgato switch and confirm the first time to enable **Stream Deck device**. On an empty deck, tap **Elgato**. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
 
 For sharper plugin icons on macOS, enable **Stream Deck** in MacDeck Settings and **MCP Deck** and **HTTP** under Stream Deck 8 → Preferences → AI. Enabling HTTP lets other local clients read and edit your profiles. MacDeck reads artwork for the visible keys from your local profiles and installed plugins, then sends it over the paired connection.
 
@@ -214,7 +214,7 @@ Compare against the hash on the release entry before opening anything.
 
 1. Start the host on your computer and leave it running.
 2. Open the Android app and pick your computer by name from discovery.
-3. Open **Devices** (the connection status at the top of the Mac sidebar), select your phone, and scan the QR code or type the displayed pairing code in the Android app.
+3. Open **Devices** (the connection status at the top of the Mac sidebar), select your phone, and tap **Codes match** on both devices only if the six digits are identical.
 4. In the desktop editor, create a page — name it **Everyday**.
 5. Drag **Volume Up** from the tile library onto an empty slot, then choose **Show on Phone**.
 6. Tap the tile on your phone. The volume moves. Add your most-used app to the next slot.

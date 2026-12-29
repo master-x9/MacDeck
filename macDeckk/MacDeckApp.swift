@@ -13,6 +13,8 @@ final class MacDeckDelegate: NSObject, NSApplicationDelegate {
         network.onGridRowsChanged = { [weak store] in store?.matchPhoneLayout($0) }
         network.autoSwitchPageResolver = { [weak store] in store?.autoSwitchPageID(forFrontmostBundleID: $0) }
         network.openLocalPage = { [weak store] in store?.selectedPageID = $0 }
+        let rows = UserDefaults.standard.integer(forKey: "MacDeckGridRows")
+        if (2...4).contains(rows) { store.matchPhoneLayout(rows) }
         network.observeIntegrations(in: store)
         let updates = AppUpdates.shared
         network.start()

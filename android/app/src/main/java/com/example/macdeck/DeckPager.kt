@@ -60,7 +60,7 @@ internal fun DeckPager(
     display: DeckDisplay? = null,
     deviceStatus: String? = null,
     preferElgato: Boolean = false,
-    onDeckChange: (Boolean) -> Unit = {},
+    onDeckChange: ((Boolean) -> Unit)? = null,
     onArtwork: (Long, Int) -> Unit = { _, _ -> },
     onLayoutChange: (Int) -> Unit = {},
     deviceRows: Int = rows.coerceAtMost(3)
@@ -144,7 +144,7 @@ internal fun DeckPager(
         // Both surfaces are drawn briefly. Only the selected deck may send key events.
         if (showDevice) {
             DeviceSurface(device, deviceRows, showNames, deviceStatus.orEmpty(), pages.isNotEmpty(),
-                onLayoutChange, onSettings, onBack = { onDeckChange(false) }, active = elgato)
+                onLayoutChange, onSettings, onBack = { onDeckChange?.invoke(false) }, active = elgato)
             return@AnimatedContent
         }
         if (pages.isEmpty()) return@AnimatedContent
@@ -185,7 +185,7 @@ internal fun DeckPager(
                     stateDescription = currentPage.name + ", page " + (current + 1) + " of " + pages.size
                 }
             if (!state.isLocked) {
-                val switch = available
+                val switch = onDeckChange != null && !state.isDisconnected
                 val height = if (switch) 38.dp else 22.dp
                 // Keep the page picker's expanded touch area out of the bottom row.
                 BoxWithConstraints(Modifier.fillMaxWidth().height(height).zIndex(-1f), contentAlignment = Alignment.Center) {
@@ -195,7 +195,7 @@ internal fun DeckPager(
                         PageDots(current, pages.size, picker)
                     }
                     if (switch) DeckSwitch(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), enabled = !elgato) {
-                        onDeckChange(true)
+                        onDeckChange?.invoke(true)
                     }
                 }
             }

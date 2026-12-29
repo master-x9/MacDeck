@@ -555,7 +555,7 @@ struct MacDeckChecks {
     static func checkWire(page: DeckPage) throws {
         let decoder = JSONDecoder()
         let old = Data(#"{"command":"HELLO","clientID":"client","deviceName":"Old","protocolVersion":2}"#.utf8)
-        guard case .hello(_, _, 2, 2, nil, false, false) = try decoder.decode(ClientCommand.self, from: old) else {
+        guard case .hello(_, _, 2, 2, nil, false, false, nil) = try decoder.decode(ClientCommand.self, from: old) else {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))
@@ -921,6 +921,20 @@ struct MacDeckChecks {
                 if let code = network.pairingCode {
                     try code.write(to: home.appendingPathComponent("code"), atomically: true, encoding: .utf8)
                 }
+            }
+            if let digits = network.comparisonDigits, let id = network.pairingPhoneID {
+                let file = home.appendingPathComponent("digits")
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try digits.write(to: file, atomically: true, encoding: .utf8)
+                }
+                if FileManager.default.fileExists(atPath: home.appendingPathComponent("confirm").path) {
+                    network.confirmPairing(id, digits: digits)
+                }
+            }
+            let resize = home.appendingPathComponent("resize")
+            if FileManager.default.fileExists(atPath: resize.path) {
+                try FileManager.default.removeItem(at: resize)
+                network.setGridRows(4)
             }
             let edit = home.appendingPathComponent("edit-pages")
             if FileManager.default.fileExists(atPath: edit.path) {

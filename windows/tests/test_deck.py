@@ -295,6 +295,34 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.engine.execute.assert_called_once()
             self.assertFalse(self.net.is_active(key))
 
+    async def test_compare_and_resize(self):
+        self.net.loop = asyncio.get_running_loop()
+        self.store.show_running_apps_page = False
+        async with asyncio.timeout(8), serve(self.net._handle_client, "127.0.0.1", 0) as host:
+            address = f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}"
+            async with connect(address) as socket:
+                client = PhoneClient(socket)
+                await client.join(compare=True)
+                phone = self.net.available_phones[0]["id"]
+                await self.net.select_phone(phone)
+                digits = await client.compare()
+                while not self.net.pairing.get("digits"):
+                    await asyncio.sleep(.01)
+                self.assertFalse(await self.net.confirm_pairing(phone, "wrong"))
+                self.assertTrue(await self.net.confirm_pairing(phone, digits))
+                self.assertIsNone(self.store.trusted_devices.secret(client.client_id))
+                await client.confirm()
+                self.assertEqual((await client.recv())["type"], "pairingApproved")
+                for rows in [2, 4, 3]:
+                    if rows == 4:
+                        await self.net.set_grid_rows(rows)
+                    elif rows == 3:
+                        await client.send(command="SET_GRID", gridRows=rows)
+                    self.assertEqual(await client.recv(), dict(type="gridLayout", gridRows=rows))
+                    self.assertEqual(len((await client.recv())["page"][0]["tiles"]), rows * 5)
+                self.assertFalse(await self.net.set_grid_rows(5))
+                self.assertEqual(PageStore(storage_dir=self.store.storage_dir).grid_rows, 3)
+
     async def test_encrypted_drafts_and_reconnect(self):
         self.net.loop = asyncio.get_running_loop()
         self.store.show_running_apps_page = False

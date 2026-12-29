@@ -174,6 +174,23 @@ class MainActivity : FragmentActivity() {
                     val deck = uiState as? AppUiState.Paired
                     val networkDeck = viewModel.networkDeck
                     val display = networkDeck?.display
+                    var enableElgato by remember { mutableStateOf(false) }
+                    fun switchDeck(selected: Boolean) {
+                        if (selected && !viewModel.streamDeckEnabled) enableElgato = true
+                        else viewModel.selectElgato(selected)
+                    }
+                    if (enableElgato && deck != null && !deck.isLocked && !deck.isDisconnected) {
+                        AlertDialog(
+                            onDismissRequest = { enableElgato = false },
+                            title = { Text("Use Elgato Stream Deck?") },
+                            text = { Text("This makes your device available to Stream Deck on your paired computer. Use trusted Wi-Fi because Elgato key images and presses are unencrypted.") },
+                            confirmButton = { Button(onClick = {
+                                enableElgato = false
+                                viewModel.selectElgato(true)
+                            }) { Text("Enable") } },
+                            dismissButton = { TextButton(onClick = { enableElgato = false }) { Text("Cancel") } }
+                        )
+                    }
                     val insets = if (deck != null && (deck.isLocked || deck.pages.isNotEmpty() || display != null))
                         WindowInsets.displayCutout.only(WindowInsetsSides.Vertical) else WindowInsets.displayCutout
                     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
@@ -201,11 +218,13 @@ class MainActivity : FragmentActivity() {
                             }
                             is AppUiState.PairingPending -> {
                                 InfoScreen(
-                                    "Choose this phone on ${state.hostName}",
-                                    "Open Devices on the computer and select this phone."
+                                    "Pair with ${state.hostName}",
+                                    "Open Devices on the computer and select this device."
                                 )
                             }
-                            is AppUiState.EnterPairingCode -> {
+                            is AppUiState.EnterPairingCode -> if (state.digits != null) {
+                                CompareCode(state, { viewModel.confirmPairing(state) }, viewModel::chooseAnotherComputer)
+                            } else {
                                 var code by remember(state.hostName) { mutableStateOf("") }
                                 var submitted by remember(state.hostName) { mutableStateOf(false) }
                                 var manual by remember(state.hostName) { mutableStateOf(false) }
@@ -243,7 +262,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             is AppUiState.PairingDenied -> {
-                                InfoScreen("Pairing unsuccessful", "Select this phone again in Devices and scan the new QR.", busy = false)
+                                InfoScreen("Pairing unsuccessful", "Select this device again in Devices to try again.", busy = false)
                             }
                             is AppUiState.VersionMismatch -> {
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -275,7 +294,7 @@ class MainActivity : FragmentActivity() {
                                         display = display,
                                         deviceStatus = networkDeck?.status,
                                         preferElgato = viewModel.preferElgato,
-                                        onDeckChange = viewModel::selectElgato,
+                                        onDeckChange = ::switchDeck,
                                         onArtwork = viewModel::requestArtwork,
                                         deviceRows = viewModel.streamDeckRows,
                                         onLayoutChange = viewModel::selectStreamDeckLayout,
@@ -312,6 +331,11 @@ class MainActivity : FragmentActivity() {
                             uiState is AppUiState.SelectingMac
                         val paired = uiState as? AppUiState.Paired
                         if (paired != null && !paired.isLocked && paired.pages.isEmpty() && networkDeck == null) {
+                            if (paired.hasSnapshot && !paired.isDisconnected) {
+                                TextButton(onClick = { switchDeck(true) }, modifier = Modifier.align(Alignment.BottomCenter)) {
+                                    Text("Elgato")
+                                }
+                            }
                             TextButton(onClick = viewModel::requestSync, enabled = !paired.isDisconnected,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
                                 Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
@@ -522,7 +546,7 @@ fun SettingsDialog(
     deviceStatus: String? = null
 ) {
     var name by rememberSaveable { mutableStateOf(currentName) }
-    var gridRows by rememberSaveable { mutableIntStateOf(currentGridRows) }
+    var gridRows by rememberSaveable(currentGridRows) { mutableIntStateOf(currentGridRows) }
     var portrait by rememberSaveable { mutableStateOf(allowPortrait) }
     var names by rememberSaveable { mutableStateOf(showKeyNames) }
     var device by rememberSaveable { mutableStateOf(streamDeckEnabled) }
@@ -648,4 +672,22 @@ private fun SettingsAction(text: String, icon: androidx.compose.ui.graphics.vect
         Icon(icon, null, Modifier.size(21.dp), tint = if (color == Color.White) SecondaryText else color)
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = color)
     }
+}
+
+@Composable
+internal fun CompareCode(state: AppUiState.EnterPairingCode, confirm: () -> Unit, cancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("Do the codes match?") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(requireNotNull(state.digits), fontSize = 38.sp, letterSpacing = 4.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(if (state.confirmed) "Confirm on your computer." else "Check all six digits on ${state.hostName}.",
+                    textAlign = TextAlign.Center)
+            }
+        },
+        confirmButton = { if (!state.confirmed) Button(onClick = confirm) { Text("Codes match") } },
+        dismissButton = { TextButton(onClick = cancel) { Text(if (state.confirmed) "Cancel" else "Don’t match") } }
+    )
 }

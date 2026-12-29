@@ -203,6 +203,15 @@ function renderDevices() {
   document.getElementById("devicePairing").hidden = !pairing;
   document.getElementById("pairingDescription").textContent = pairing
     ? pairing.code ? `Tap Scan QR on ${pairing.name}.` : `Verifying ${pairing.name}…` : "";
+  document.getElementById("comparePairing").hidden = !pairing?.digits;
+  document.getElementById("comparisonDigits").textContent = pairing?.digits || "";
+  const confirm = document.getElementById("confirmPairing");
+  confirm.hidden = !!pairing?.confirmed;
+  if (pairing?.digits) {
+    document.getElementById("pairingDescription").textContent = pairing.confirmed
+      ? "Confirm on your phone or tablet." : "Do the codes match on both devices?";
+    confirm.onclick = () => postApi("/api/confirm_pairing", {id: pairing.id, digits: pairing.digits});
+  }
   const qr = document.getElementById("pairingQR");
   qr.hidden = !pairing?.qr;
   if (pairing?.qr) qr.src = pairing.qr;
@@ -883,8 +892,7 @@ function setupKeyEditor() {
     };
   }
   el("gridRows").onchange = event => {
-    rows = Number(event.target.value);
-    refreshDeck();
+    postApi("/api/grid_rows", {rows: Number(event.target.value)});
   };
   for (const [id, offset] of [["prevPage",-1], ["nextPage",1]]) {
     el(id).onclick = () => {
