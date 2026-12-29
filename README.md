@@ -32,7 +32,7 @@ A writing deck might hold your notes app, a reference site, and a music control.
 
 ## Build a deck
 
-Install [MacDeck 1.4.0](#download) on your computer and the same Android companion on each phone or tablet.
+Install [MacDeck](#download) on your computer and the same Android companion on each phone or tablet.
 
 Open MacDeck on the Mac and on Android, then keep both devices on the same Wi-Fi. The phone looks for Bonjour services and sends a small local discovery request on UDP port 62233. The Mac answers with its name and host ID. The phone remembers the verified computer after pairing. It can find the same Mac again after its address changes.
 
@@ -62,7 +62,7 @@ Choose **Show on Phone** to open the selected page. Tap the dots and choose **Sy
 
 ### Use the new tools
 
-Use the 1.4.0 desktop host and Android companion for the full controls. Older phone builds show many of the new keys as ordinary buttons. With an updated phone the desktop samples the page on screen. Backgrounding Android pauses phone readings, while a desktop in Run mode can still show its own live page.
+Use the latest desktop host and Android companion for the full controls. Older phone builds show many of the new keys as ordinary buttons. With an updated phone the desktop samples the page on screen. Backgrounding Android pauses phone readings, while a desktop in Run mode can still show its own live page.
 
 Open **Edit → Tools**. Click a tool to fill the selected empty spot or drag it onto a key to replace it. Try **Marketplace → Desk Monitor → Install Page** to start with a dashboard of live readings. Packs are local, editable pages. The [plugin SDK](plugins/README.md) explains how to make another one.
 
@@ -87,15 +87,15 @@ In **Edit → Shortcuts**, click the recorder and press the full key combination
 
 ### Use Android as a Stream Deck network device
 
-Pair Android with MacDeck on your computer first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
+Pair Android with MacDeck on your Mac or WinDeck on your Windows PC first. The phone can then serve a keypad to Stream Deck 8 over Wi-Fi. This mode needs no USB accessory, Mobile Pro, plugin or MCP server.
 
 1. On the paired phone or tablet, tap the Elgato switch and confirm on a trusted network.
-2. Keep MacDeck open on the phone and computer. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery misses your device, choose **Add Manually** and enter the IP address shown on the Android waiting screen.
+2. Keep the mobile app and desktop host open. On first use of each model, open the Stream Deck device menu and choose **Add Network Device**. Select **MacDeck** with the matching four characters and choose **Pair Device**. If discovery misses your device, choose **Add Manually** and enter the IP address shown on the Android waiting screen.
 3. Select the connected device in the editor and drag an action to a key. On the phone, tap **Elgato** at the bottom right to use it. Tap the swap arrows in the lower right to return to the MacDeck page you left. The phone remembers your choice. Both views share one connection and the switch uses no key slots.
 
 Tap the small grid in the lower left of Stream Deck to open **Key layout** and choose **Classic (5 × 3)** or **Neo (4 × 2)**. The Neo infobar also opens the picker. Previously paired devices reconnect automatically while the apps are open. The network address remains available in Settings. While the paired phone is listening, the Mac resolves its MacDeck device name locally using the authenticated connection. The entry disappears when the phone app goes into the background, the Mac locks or the session ends.
 
-After pairing, tap the Elgato switch and confirm the first time to enable **Stream Deck device**. On an empty deck, tap **Elgato**. All paired phones and tablets share one Classic and one Neo on the same Mac. Only one mobile device controls the deck at a time. Select the active phone or tablet in MacDeck **Devices**. Each keeps its own secure MacDeck pairing. If the model is already paired, let it reconnect before adding another device. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
+After pairing, tap the Elgato switch and confirm the first time to enable **Stream Deck device**. On an empty deck, tap **Elgato**. All paired phones and tablets share one Classic and one Neo on the same Mac or Windows PC. Only one mobile device controls the deck at a time. Select the active phone or tablet in MacDeck **Devices**. Each keeps its own secure MacDeck pairing. If the model is already paired, let it reconnect before adding another device. Choose any profile in Stream Deck. MacDeck fills the available width and height. Elgato keys stay square. The swap arrows also work while the editor is reconnecting.
 
 For sharper plugin icons on macOS, enable **Stream Deck** in MacDeck Settings and **MCP Deck** and **HTTP** under Stream Deck 8 → Preferences → AI. Enabling HTTP lets other local clients read and edit your profiles. MacDeck reads artwork for the visible keys from your local profiles and installed plugins, then sends it over the paired connection.
 
@@ -350,7 +350,7 @@ Still stuck? [Open an issue](https://github.com/master-x9/MacDeck/issues) with h
 - The Windows host is newer and less field-tested than macOS. Lock, unlock and the lock-screen layout are macOS-exclusive.
 - Discord support depends on Discord's UI and is fragile across client updates.
 - No TLS, no internet-facing mode, no multi-host switching mid-session.
-- Android package ID is still `com.example.macdeck` (a rename would break in-place updates, so it's deferred).
+- The Android package keeps its historical `com.example.macdeck.preview` ID for in-place updates. The launcher shows MacDeck.
 
 ## Contributing
 

@@ -65,7 +65,9 @@ keytool -genkeypair -v -keystore /secure/path/macdeck-release.jks \
   -alias macdeck -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-For a signed Gradle release, supply all four environment variables through your shell or CI secret store: `MACDECK_KEYSTORE` (absolute path), `MACDECK_STORE_PASSWORD`, `MACDECK_KEY_ALIAS`, and `MACDECK_KEY_PASSWORD`. Then run `bash gradlew :app:assembleRelease` in `android/`. Partial configuration fails; no variables leaves the existing unsigned CI build workflow intact. `prepare-updates.py --apk` refuses an APK that fails `apksigner verify`.
+For the public Android app, build the preview variant with `bash gradlew :app:assemblePreview` and use apksigner with the same key as MacDeck Preview 1.4.0. Check the resulting file with the command above. The release variant is reserved for the original pre-Preview app.
+
+For a signed legacy Gradle release, supply all four environment variables through your shell or CI secret store: `MACDECK_KEYSTORE` (absolute path), `MACDECK_STORE_PASSWORD`, `MACDECK_KEY_ALIAS`, and `MACDECK_KEY_PASSWORD`. Then run `bash gradlew :app:assembleRelease` in `android/`. Partial configuration fails; no variables leaves the existing unsigned CI build workflow intact. `prepare-updates.py --apk` refuses an APK that fails `apksigner verify`.
 
 Before publishing, compare the signer certificate SHA-256 of the previous public APK and the new APK with `apksigner verify --print-certs FILE.apk`. They must match for this existing distribution channel. Also increase `versionCode`. A consistent release key enables updates; it does not guarantee that Play Protect stops warning. See [Android app signing](https://developer.android.com/studio/publish/app-signing).
 
