@@ -144,7 +144,7 @@ internal class DeckDisplay(val model: DeckModel) {
     private val artworkScaler by lazy { KeyScaler(144) }
     data class Face(val bitmap: Bitmap, val title: String?, val fontSize: Int, val alignment: String, val color: String,
                     val overlay: Boolean, val monitor: MonitorKey? = null, val background: Bitmap? = null,
-                    val coverPixels: Int = background?.width ?: 0)
+                    val coverPixels: Int = background?.width ?: 0, val appIcon: Boolean = false)
     private class Frame(val slot: Int, val jpeg: ByteArray) {
         override fun equals(other: Any?) = other is Frame && slot == other.slot && jpeg.contentEquals(other.jpeg)
         override fun hashCode() = 31 * slot + jpeg.contentHashCode()
@@ -349,7 +349,7 @@ internal class DeckDisplay(val model: DeckModel) {
                 else -> bitmap
             }
             ready += i to Face(foreground, key.title, key.fontSize, key.alignment, key.color,
-                key.overlay && bitmap !== cover, monitor, background, cover?.width ?: 0)
+                key.overlay && bitmap !== cover, monitor, background, cover?.width ?: 0, key.appIcon)
         }
         if (ready.isEmpty()) return
         synchronized(this) {

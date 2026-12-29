@@ -518,6 +518,27 @@ class DeckPagerTest {
         assertTrue(device.events.tryReceive().isFailure)
     }
 
+    @Test fun neoStripKeepsTheLiveDisplayAndLayoutPickerClearOfTheCornerControls() {
+        val panel = DeckDisplay(DeckModel.NEO)
+        compose.setContent { DeviceSurface(panel, 2, false, "", true, {}, {}, {}, true) }
+        val left = compose.onNodeWithContentDescription("Previous Stream Deck page").fetchSemanticsNode().boundsInRoot
+        val right = compose.onNodeWithContentDescription("Next Stream Deck page").fetchSemanticsNode().boundsInRoot
+        val strip = compose.onNodeWithText("Neo · 4 × 2")
+        val center = strip.fetchSemanticsNode().boundsInRoot
+        assertTrue(left.right <= center.left && right.left >= center.right)
+        for (label in listOf("Stream Deck", "Switch to MacDeck")) {
+            val bounds = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            assertFalse(bounds.overlaps(left) || bounds.overlaps(right))
+        }
+        compose.runOnIdle {
+            panel.tiles.last().value = Bitmap.createBitmap(248, 58, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+        }
+        strip.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stream Deck display").performTouchInput { click() }
+        compose.onNodeWithText("Key layout").assertIsDisplayed()
+        assertTrue(panel.events.tryReceive().isFailure)
+    }
+
     @Test fun streamDeckPickerChangesLayoutWithoutOpeningMacDeckPages() {
         var layout = 3
         val device = DeckDisplay(DeckModel.CLASSIC)

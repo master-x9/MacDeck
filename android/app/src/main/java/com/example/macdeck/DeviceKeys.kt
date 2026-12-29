@@ -14,11 +14,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -99,6 +104,7 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
         val factor = minOf(size.width / bitmap.width, size.height / bitmap.height)
         val scale = when {
             face == null -> -factor
+            face.appIcon -> factor * .68f
             face.overlay && face.background != null -> factor * .65f
             else -> factor
         }
@@ -160,40 +166,49 @@ private fun DeviceImage(panel: DeckDisplay, slot: Int, showNames: Boolean = fals
 }
 
 @Composable
-internal fun DeviceKey(panel: DeckDisplay, slot: Int, enabled: Boolean, showNames: Boolean, modifier: Modifier) {
-    val rim = remember { RoundedCornerShape(17) }
-    val lens = remember { RoundedCornerShape(15) }
-    val bevel = remember { Brush.verticalGradient(listOf(
-        Color(0xff73767a), Color(0xff37393d), Color(0xff27282b), Color(0xff151619))) }
-    val reflection = remember { Brush.verticalGradient(listOf(Color(0x14ffffff), Color.Transparent, Color.Transparent)) }
-    Box(modifier.background(Color(0xff050506), rim).padding(1.dp)
-        .deviceInput(panel, slot, "Stream Deck key " + (slot + 1), enabled)
-        .background(bevel, rim).padding(start = 1.5.dp, end = 1.5.dp, top = 1.5.dp, bottom = 3.dp)) {
-        Box(Modifier.fillMaxSize().clip(lens).background(Color(0xff0e0f11))) {
-            DeviceImage(panel, slot, showNames)
-            Spacer(Modifier.matchParentSize().background(reflection)
-                .border(1.dp, Color(0x19ffffff), lens))
+internal fun DeviceKey(panel: DeckDisplay?, slot: Int, enabled: Boolean, showNames: Boolean, modifier: Modifier) {
+    val rim = remember { RoundedCornerShape(18) }
+    val lens = remember { RoundedCornerShape(16) }
+    val graphite = remember { Brush.linearGradient(listOf(Color(0xff303135), Color(0xff1e1f22))) }
+    val bevel = remember { Brush.verticalGradient(listOf(Color(0x66ffffff), Color(0x23ffffff), Color(0x12ffffff))) }
+    val reflection = remember { Brush.verticalGradient(listOf(Color(0x1cffffff), Color(0x08ffffff), Color.Transparent)) }
+    val input = if (panel == null) modifier else modifier.deviceInput(panel, slot, "Stream Deck key " + (slot + 1), enabled)
+    Box(input.shadow(5.dp, rim, clip = false).background(Color(0xff07090c), rim),
+        contentAlignment = BiasAlignment(0f, -.32f)) {
+        Box(Modifier.fillMaxSize(.946f).clip(lens).background(graphite)) {
+            if (panel != null) DeviceImage(panel, slot, showNames)
+            Spacer(Modifier.matchParentSize().background(reflection).border(1.dp, bevel, lens))
         }
     }
 }
 
 @Composable
 internal fun DeviceBar(panel: DeckDisplay, enabled: Boolean, onLayout: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 8, "Previous Stream Deck page", enabled), Alignment.Center) {
-            Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
-        }
-        val strip = RoundedCornerShape(9.dp)
-        Box(Modifier.weight(1f, fill = false).width(172.dp).fillMaxHeight().clip(strip)
-            .clickable(enabled, onClickLabel = "Choose key layout", role = Role.Button, onClick = onLayout)
-            .padding(vertical = 4.dp).background(Color(0xff08090a), strip)
-            .border(1.dp, Color(0xff333538), strip), Alignment.Center) {
-            if (panel.tiles.last().value == null) LayoutGlyph(2, Modifier.size(24.dp, 14.dp))
-            else DeviceImage(panel, panel.model.keys)
-        }
-        Box(Modifier.size(64.dp, 48.dp).deviceInput(panel, 9, "Next Stream Deck page", enabled), Alignment.Center) {
-            Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val arrow = maxOf(48.dp, maxWidth * .17f)
+        val glyph = Modifier.size((maxHeight * .32f).coerceIn(20.dp, 40.dp))
+        val ink = Color(0xff142039)
+        val strip = RoundedCornerShape(24)
+        val text = with(LocalDensity.current) { (maxHeight * .235f).coerceIn(12.dp, 32.dp).toSp() }
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(arrow).fillMaxHeight().deviceInput(panel, 8, "Previous Stream Deck page", enabled), Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, glyph, tint = ink)
+            }
+            Box(Modifier.weight(1f).fillMaxHeight()
+                .semantics { contentDescription = "Stream Deck display" }
+                .clickable(enabled, onClickLabel = "Choose key layout", role = Role.Button, onClick = onLayout),
+                Alignment.Center) {
+                val live = panel.tiles.last().value != null
+                Box(Modifier.fillMaxWidth().fillMaxHeight(.59f).clip(strip)
+                    .background(if (live) Color.Black else Color(0xff101820)), Alignment.Center) {
+                    if (live) DeviceImage(panel, panel.model.keys)
+                    else Text("Neo · 4 × 2", fontFamily = FontFamily.Monospace, fontSize = text,
+                        color = Color.White, maxLines = 1)
+                }
+            }
+            Box(Modifier.width(arrow).fillMaxHeight().deviceInput(panel, 9, "Next Stream Deck page", enabled), Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, glyph, tint = ink)
+            }
         }
     }
 }

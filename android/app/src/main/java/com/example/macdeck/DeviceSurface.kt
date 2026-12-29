@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,41 +42,46 @@ internal fun DeviceSurface(
     val inset = WindowInsets.displayCutout.asPaddingValues()
     val direction = LocalLayoutDirection.current
     val edgeInset = maxOf(inset.calculateStartPadding(direction), inset.calculateEndPadding(direction))
-    val backdrop = remember { Brush.verticalGradient(listOf(Color(0xff17191c), Color(0xff090a0b), Color(0xff050506))) }
+    val backdrop = remember { Brush.verticalGradient(listOf(Color(0xff102440), Color(0xff1e3656))) }
+    val silver = remember { Brush.linearGradient(listOf(Color(0xfffdfdfd), Color(0xffe6ebf2), Color(0xffc5d0de))) }
+    val edge = remember { Brush.verticalGradient(listOf(Color.White, Color(0x45ffffff), Color(0x18ffffff))) }
     BoxWithConstraints(Modifier.fillMaxSize().background(backdrop)
         .padding(horizontal = edgeInset), contentAlignment = Alignment.Center) {
         val portrait = maxHeight > maxWidth
         val columns = if (portrait) rows else streamDeckColumns(rows)
         val lines = if (portrait) streamDeckColumns(rows) else rows
         val neo = rows == 2
-        val bar = if (neo) 48.dp else 0.dp
-        val gap = (minOf(maxWidth, maxHeight) * if (neo) .015f else .021f).coerceIn(5.dp, 11.dp)
-        // Android clips accessibility targets at the gesture bar even when it is hidden.
         val bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-        val footer = when {
-            neo -> bottom
-            portrait || maxWidth - maxHeight * columns / lines < 96.dp -> 48.dp + bottom
-            else -> (bottom - gap).coerceIn(0.dp, 12.dp)
-        }
-        val side = minOf((maxWidth - gap * (columns + 1)) / columns,
-            (maxHeight - footer - bar - gap * (lines + 1)) / lines).coerceAtLeast(1.dp)
-        val step = side + gap
-        val width = step * columns + gap
-        val height = step * lines + gap
-        val frame = RoundedCornerShape(side * .17f + gap)
-        val plate = remember { Brush.verticalGradient(listOf(Color(0xff36383c), Color(0xff202225), Color(0xff191a1d))) }
-        val trim = remember { Brush.verticalGradient(listOf(Color(0xff686a6d), Color(0xff3b3d41), Color(0xff2a2b2e))) }
-        Box(Modifier.padding(bottom = footer).size(width, height + bar)
-            .background(plate, frame).border(1.dp, trim, frame)) {
+        val margin = minOf(maxWidth, maxHeight) * .035f
+        // Measure the shell in key widths so the gutters and rounded ends scale together.
+        val across = columns + .5f + .09f * (columns - 1)
+        val down = lines + .09f * (lines - 1) + .25f + .06f + if (neo) .06f else .25f
+        val available = maxHeight - bottom - margin * 2
+        val controlsBelow = if (neo) maxWidth < 320.dp else maxWidth - available * (across / down) < 96.dp
+        val room = available - if (controlsBelow) 48.dp else 0.dp
+        val vertical = if (neo) minOf(room / (down + .66f), (room - 48.dp) / down) else room / down
+        val side = minOf((maxWidth - margin * 2) / across, vertical).coerceAtLeast(1.dp)
+        val step = side * 1.09f
+        val insetKey = side * .25f
+        val width = side * across
+        val bar = if (neo) maxOf(48.dp, side * .66f) else 0.dp
+        val frame = RoundedCornerShape(side * .29f)
+        Box(Modifier.offset(y = -(bottom + if (controlsBelow) 48.dp else 0.dp) / 2)
+            .size(width, side * down + bar)
+            .shadow(minOf(side * .1f, 24.dp), frame, clip = false)
+            .background(Color(0xff94a5ba), frame).padding(bottom = side * .06f)
+            .background(silver, frame).border(maxOf(.8.dp, side * .009f), edge, frame)) {
             repeat(lines * columns) { slot ->
-                val cell = Modifier.offset(gap + step * (slot % columns), gap + step * (slot / columns)).size(side)
-                    .deckArrival(arrival, slot % columns, columns, fromRight = true)
-                if (panel == null) Box(cell.background(Color(0xff0b0c0e), RoundedCornerShape(17))
-                    .border(1.dp, Color(0xff414348), RoundedCornerShape(17)))
-                else DeviceKey(panel, slot, active, showNames, cell)
+                val cell = Modifier.offset(insetKey + step * (slot % columns), insetKey + step * (slot / columns))
+                    .size(side).deckArrival(arrival, slot % columns, columns, fromRight = true)
+                DeviceKey(panel, slot, active, showNames, cell)
             }
             if (neo && panel != null) {
-                Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 48.dp)) {
+                // Leave the outer corners free for the two deck controls on narrow screens.
+                val clear = if (controlsBelow) 0.dp else 50.dp - (this@BoxWithConstraints.maxWidth - width) / 2
+                val pad = maxOf(width * .03f, clear)
+                Box(Modifier.align(Alignment.BottomCenter).padding(start = pad, end = pad, bottom = side * .06f)
+                    .fillMaxWidth().height(bar)) {
                     DeviceBar(panel, active) { picker = true }
                 }
             }
@@ -92,10 +98,10 @@ internal fun DeviceSurface(
         }
         val control = Modifier.offset(y = -bottom).size(48.dp).drawWithCache {
             val outline = Stroke(1.dp.toPx())
-            val radius = 18.dp.toPx()
+            val radius = 16.dp.toPx()
             onDrawBehind {
-                drawCircle(Color(0xff17181b), radius)
-                drawCircle(Color(0xff3a3c40), radius, style = outline)
+                drawCircle(Color(0xc2112239), radius)
+                drawCircle(Color(0x50e0ebfc), radius, style = outline)
             }
         }
         IconButton(onClick = { picker = true }, enabled = active,
@@ -103,11 +109,11 @@ internal fun DeviceSurface(
                 contentDescription = "Stream Deck"
                 stateDescription = if (neo) "Neo, 4 by 2" else "Classic, 5 by 3"
             }) {
-            LayoutGlyph(rows, Modifier.size(19.dp, 13.dp))
+            LayoutGlyph(rows, Modifier.size(17.dp, 12.dp))
         }
         if (canSwitch) IconButton(onClick = onBack, enabled = active,
             modifier = control.align(Alignment.BottomEnd).semantics { contentDescription = "Switch to MacDeck" }) {
-            Icon(Icons.Default.SwapHoriz, null, Modifier.size(23.dp), tint = Color.White)
+            Icon(Icons.Default.SwapHoriz, null, Modifier.size(20.dp), tint = Color.White)
         }
     }
     if (picker) Dialog(onDismissRequest = { picker = false }) {

@@ -2,7 +2,7 @@ name: MacDeck candidate checks
 on:
   workflow_dispatch:
   push:
-    branches: [release-checks/macdeck-1.4.3]
+    branches: [release-checks/macdeck-1.4.4]
 
 permissions:
   contents: read

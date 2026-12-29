@@ -21,7 +21,7 @@ class KeypadRenderTest {
         val glyphs = listOf("M", "V", "↑", "●", "◎", "◀", "▶", "▶▶", "+", "−", "✎", "⌕", "☾", "✉", "⌂")
         val panel = mutableStateOf(DeckDisplay(DeckModel.CLASSIC))
         compose.setContent {
-            DeviceSurface(panel.value, panel.value.model.rows, true, "", true, {}, {}, {}, true)
+            DeviceSurface(panel.value, panel.value.model.rows, panel.value.model == DeckModel.CLASSIC, "", true, {}, {}, {}, true)
         }
         for (model in DeckModel.entries) {
             val display = DeckDisplay(model)
@@ -34,8 +34,16 @@ class KeypadRenderTest {
                     textAlign = Paint.Align.CENTER
                     color = Color.WHITE
                 }
-                canvas.drawColor(if (slot == 6) 0xff14734a.toInt() else 0xff101113.toInt())
-                canvas.drawText(glyphs[slot],216f,181f - (paint.descent()+paint.ascent())/2,paint)
+                val app = slot < 2
+                if (app) {
+                    paint.color = if (slot == 0) 0xff268ff5.toInt() else 0xffef6045.toInt()
+                    canvas.drawRoundRect(32f,32f,400f,400f,82f,82f,paint)
+                    paint.color = Color.WHITE
+                } else if (model == DeckModel.CLASSIC) {
+                    canvas.drawColor(if (slot == 6) 0xff14734a.toInt() else 0xff101113.toInt())
+                }
+                val y = if (model == DeckModel.NEO || app) 216f else 181f
+                canvas.drawText(glyphs[slot],216f,y - (paint.descent()+paint.ascent())/2,paint)
                 val tiny = Bitmap.createBitmap(n,n,Bitmap.Config.ARGB_8888)
                 Canvas(tiny).apply {
                     rotate(180f,n/2f,n/2f)
@@ -44,7 +52,21 @@ class KeypadRenderTest {
                 val jpeg = ByteArrayOutputStream().apply { tiny.compress(Bitmap.CompressFormat.JPEG,94,this) }
                 display.draw(DeckImages.Region(slot,n,n),jpeg.toByteArray())
                 val png = ByteArrayOutputStream().apply { bitmap.compress(Bitmap.CompressFormat.PNG,100,this) }
-                StreamDeckArtwork(slot,Base64.encodeToString(png.toByteArray(),Base64.NO_WRAP),labels[slot],10)
+                StreamDeckArtwork(slot,Base64.encodeToString(png.toByteArray(),Base64.NO_WRAP),labels[slot],10, appIcon = app)
+            }
+            if (model == DeckModel.NEO) {
+                val strip = Bitmap.createBitmap(248,58,Bitmap.Config.ARGB_8888)
+                Canvas(strip).apply {
+                    rotate(180f,124f,29f)
+                    drawColor(Color.BLACK)
+                    drawText("Work · 3 / 3",124f,37f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE
+                        textAlign = Paint.Align.CENTER
+                        typeface = Typeface.MONOSPACE
+                        textSize = 22f
+                    })
+                }
+                display.tiles.last().value = strip
             }
             display.applyArtwork(KeyArtwork(display.revision, keys))
             check(display.faces.all { it.value?.bitmap?.width == 432 })
