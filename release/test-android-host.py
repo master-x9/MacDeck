@@ -180,7 +180,7 @@ async def exercise_release(host, main, folder):
                 break
         else:
             raise AssertionError("Did not return to MacDeck after allowing updates")
-        await asyncio.to_thread(tap, "Update")
+        await asyncio.to_thread(tap, "Install" if sdk == 29 else "Update")
         for _ in range(40):
             package = await asyncio.to_thread(shell, "dumpsys", "package", APPLICATION_ID)
             if "versionName=1.4.2" in package and "versionCode=20 " in package:
@@ -190,12 +190,13 @@ async def exercise_release(host, main, folder):
             raise AssertionError("System installer did not update to 1.4.2")
         print("Updated 1.4.1 to 1.4.2 via the production app and Android package installer", flush=True)
         await wait_until(lambda: host.active_phone is None)
+        await asyncio.to_thread(tap, "Open")
     else:
         await command("am", "force-stop", APPLICATION_ID)
         await wait_until(lambda: host.active_phone is None)
         if upgrade:
             await asyncio.to_thread(subprocess.run, ["adb", "install", "-r", "preview.apk"], check=True, timeout=90)
-    await command(*launch)
+        await command(*launch)
     await wait_until(lambda: host.visible_page == main.id and host.connected_client_id == client)
     if upgrade:
         if "--live" in sys.argv:
