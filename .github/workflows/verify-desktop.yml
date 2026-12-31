@@ -1,0 +1,25 @@
+name: Verify WinDeck public update
+on:
+  push:
+    branches: [release-checks/live-windows-147]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Update the previous installed WinDeck and reconnect
+        shell: pwsh
+        run: |
+          python -m pip install websockets cryptography pywinauto
+          curl.exe -fsSL --retry 3 https://github.com/master-x9/MacDeck/releases/download/1.4.2/WinDeck-1.4.1-unsigned-Setup.exe -o old.exe
+          if ((Get-FileHash old.exe).Hash -ne '45957cac3160cbfa8081fb8ea479669e5ea872b2d6aecc66b76c838a72790ecb') { throw "Prior installer changed" }
+          $target = Join-Path $env:RUNNER_TEMP 'WinDeck Installed'
+          $setup = Start-Process ./old.exe -ArgumentList "--silent --installto `"$target`"" -Wait -PassThru
+          if ($setup.ExitCode) { throw "Setup exited with $($setup.ExitCode)" }
+          python -u -B release/test-live-win.py "$target/current/WinDeck.exe"
