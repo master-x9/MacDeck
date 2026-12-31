@@ -60,7 +60,7 @@ def tap(label, rotation=None):
             if item.get("enabled") != "true":
                 continue
             notes = label in ("Settings", "Connect by IP") and package == APPLICATION_ID and text.lower() == "done"
-            if not notes and label not in (text, item.get("content-desc"), item.get("class")):
+            if not notes and label.casefold() != text.casefold() and label not in (item.get("content-desc"), item.get("class")):
                 continue
             x, y, right, bottom = map(int, re.findall(r"\d+", item.get("bounds")))
             if x >= right or y >= bottom:
@@ -119,6 +119,9 @@ async def exercise_release(host, main, folder):
     start, end = (1, 0) if PREVIEW else (0, 1)
     await rotate(start)
     await command(*launch)
+    if "--live" in sys.argv:
+        await asyncio.to_thread(tap, "Later")
+        print("1.4.2 detected the live update on launch", flush=True)
     # The deck always starts in landscape. Opt in to portrait before the rotation check.
     await asyncio.to_thread(tap, "Settings", "landscape")
     await asyncio.to_thread(tap, "Allow portrait")
@@ -155,14 +158,50 @@ async def exercise_release(host, main, folder):
     await rotate(end)
     await asyncio.to_thread(tap, "Back", end)
     await wait_until(lambda: host.visible_page == main.id)
-    await command("am", "force-stop", APPLICATION_ID)
-    await wait_until(lambda: host.active_phone is None)
     upgrade = PREVIEW and "--upgrade" in sys.argv
-    if upgrade:
-        await asyncio.to_thread(subprocess.run, ["adb", "install", "-r", "preview.apk"], check=True, timeout=90)
-    await command(*launch)
+    if "--live" in sys.argv:
+        assert upgrade
+        before = host.page_store.trusted_devices.secret(client)
+        assert before
+        async def request_update():
+            for label in ("Choose page", "Settings", "Check for updates", "Download update"):
+                await asyncio.to_thread(tap, label)
+        await request_update()
+        await asyncio.to_thread(tap, "Allow from this source")
+        await command("input", "keyevent", "KEYCODE_BACK")
+        for attempt in range(10):
+            ui = await asyncio.to_thread(screen)
+            labels = [n.get("text", "").lower() or n.get("content-desc", "") for n in ui.iter("node")]
+            if "download update" in labels:
+                await asyncio.to_thread(tap, "Download update")
+                break
+            if "Choose page" in labels:
+                await request_update()
+                break
+        else:
+            raise AssertionError("Did not return to MacDeck after allowing updates")
+        await asyncio.to_thread(tap, "Install" if sdk == 29 else "Update")
+        for _ in range(40):
+            package = await asyncio.to_thread(shell, "dumpsys", "package", APPLICATION_ID)
+            if "versionName=1.4.7" in package and "versionCode=25 " in package:
+                break
+            await asyncio.sleep(.5)
+        else:
+            raise AssertionError("System installer did not update to 1.4.7")
+        print("Updated 1.4.2 to 1.4.7 via the production app and Android package installer", flush=True)
+        await wait_until(lambda: host.active_phone is None)
+        await asyncio.to_thread(tap, "Open")
+    else:
+        await command("am", "force-stop", APPLICATION_ID)
+        await wait_until(lambda: host.active_phone is None)
+        if upgrade:
+            await asyncio.to_thread(subprocess.run, ["adb", "install", "-r", "preview.apk"], check=True, timeout=90)
+        await command(*launch)
     await wait_until(lambda: host.visible_page == main.id and host.connected_client_id == client)
     if upgrade:
+        if "--live" in sys.argv:
+            assert host.page_store.trusted_devices.secret(client) == before and host.pairing is None
+            print("Reconnected with the original client and unchanged pairing", flush=True)
         # Portrait was opted into before updating. The default would force landscape.
         await asyncio.to_thread(tap, "Switch to Elgato Stream Deck", end)
         await asyncio.to_thread(tap, "Enable")
