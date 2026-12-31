@@ -59,11 +59,11 @@ class KeypadRenderTest {
                 Canvas(strip).apply {
                     rotate(180f,124f,29f)
                     drawColor(Color.BLACK)
-                    drawText("Work · 3 / 3",124f,37f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    drawText("03:09",124f,41f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.WHITE
                         textAlign = Paint.Align.CENTER
                         typeface = Typeface.MONOSPACE
-                        textSize = 22f
+                        textSize = 32f
                     })
                 }
                 display.tiles.last().value = strip
@@ -80,6 +80,10 @@ class KeypadRenderTest {
                 return image
             }
             val resting = capture("")
+            if (model == DeckModel.NEO) {
+                val clock = compose.onNodeWithContentDescription("Stream Deck display").fetchSemanticsNode().boundsInRoot
+                check(clock.width in clock.height * 3f..clock.height * 4f)
+            }
             val key = compose.onNodeWithContentDescription("Stream Deck key 1")
             val bounds = key.fetchSemanticsNode().boundsInRoot
             check(bounds.width >= resting.height * if (model == DeckModel.NEO) .33f else .28f)

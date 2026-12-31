@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Modifier
@@ -213,21 +214,33 @@ internal fun DeviceBar(panel: DeckDisplay, enabled: Boolean, onLayout: () -> Uni
         val glyph = Modifier.size((maxHeight * .32f).coerceIn(20.dp, 40.dp))
         val ink = Color(0xff142039)
         val strip = RoundedCornerShape(24)
-        val text = with(LocalDensity.current) { (maxHeight * .29f).coerceIn(12.dp, 32.dp).toSp() }
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        val ratio = 248f / 58f
+        val displayWidth = minOf(maxHeight * .84f * ratio, (maxWidth - arrow * 2).coerceAtLeast(0.dp))
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(arrow).fillMaxHeight().deviceInput(panel, 8, "Previous Stream Deck page", enabled), Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null, glyph, tint = ink)
             }
-            Box(Modifier.weight(1f).fillMaxHeight()
+            Box(Modifier.width(displayWidth).fillMaxHeight()
                 .semantics { contentDescription = "Stream Deck display" }
                 .clickable(enabled, onClickLabel = "Choose key layout", role = Role.Button, onClick = onLayout),
                 Alignment.Center) {
-                val live = panel.tiles.last().value != null
-                Box(Modifier.fillMaxWidth().fillMaxHeight(.76f).clip(strip)
-                    .background(if (live) Color.Black else Color(0xff101820)), Alignment.Center) {
-                    if (live) DeviceImage(panel, panel.model.keys)
-                    else Text("Neo · 4 × 2", fontFamily = FontFamily.Monospace, fontSize = text,
-                        color = Color.White, maxLines = 1)
+                Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(strip)
+                    .background(Color(0xff101820)).border(1.dp, Color(0xff495565), strip), Alignment.Center) {
+                    if (panel.tiles.last().value != null) DeviceImage(panel, panel.model.keys)
+                    else {
+                        val context = LocalContext.current
+                        val time by produceState("", context) {
+                            while (true) {
+                                val now = System.currentTimeMillis()
+                                value = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(now))
+                                delay(60_000L - now % 60_000L)
+                            }
+                        }
+                        val size = with(LocalDensity.current) { (displayWidth * .12f).toSp() }
+                        Text(time, fontFamily = FontFamily.Monospace, fontSize = size,
+                            color = Color.White.copy(alpha = panel.brightness), maxLines = 1)
+                    }
                 }
             }
             Box(Modifier.width(arrow).fillMaxHeight().deviceInput(panel, 9, "Next Stream Deck page", enabled), Alignment.Center) {

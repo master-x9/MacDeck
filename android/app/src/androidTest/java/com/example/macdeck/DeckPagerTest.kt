@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -564,9 +565,14 @@ class DeckPagerTest {
         compose.setContent { DeviceSurface(panel, 2, false, "", true, {}, {}, {}, true) }
         val left = compose.onNodeWithContentDescription("Previous Stream Deck page").fetchSemanticsNode().boundsInRoot
         val right = compose.onNodeWithContentDescription("Next Stream Deck page").fetchSemanticsNode().boundsInRoot
-        val strip = compose.onNodeWithText("Neo · 4 × 2")
-        val center = strip.fetchSemanticsNode().boundsInRoot
+        val display = compose.onNodeWithContentDescription("Stream Deck display")
+        val clock = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+        val text = clock.assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertTrue(text.count { it.isDigit() } >= 3)
+        val center = display.assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
         assertTrue(left.right <= center.left && right.left >= center.right)
+        assertTrue(center.width <= center.height * 248f / 58f + 1f)
+        assertEquals(compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x, center.center.x, 1f)
         for (label in listOf("Stream Deck", "Switch to MacDeck")) {
             val bounds = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
             assertFalse(bounds.overlaps(left) || bounds.overlaps(right))
@@ -574,8 +580,9 @@ class DeckPagerTest {
         compose.runOnIdle {
             panel.tiles.last().value = Bitmap.createBitmap(248, 58, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
         }
-        strip.assertDoesNotExist()
-        compose.onNodeWithContentDescription("Stream Deck display").performTouchInput { click() }
+        clock.assertDoesNotExist()
+        assertEquals(center, display.fetchSemanticsNode().boundsInRoot)
+        display.performTouchInput { click() }
         compose.onNodeWithText("Key layout").assertIsDisplayed()
         assertTrue(panel.events.tryReceive().isFailure)
     }

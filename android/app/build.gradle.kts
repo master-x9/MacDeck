@@ -38,8 +38,8 @@ android {
         applicationId = "com.example.macdeck"
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.4.6"
+        versionCode = 25
+        versionName = "1.4.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
