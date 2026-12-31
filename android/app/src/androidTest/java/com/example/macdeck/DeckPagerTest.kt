@@ -7,6 +7,13 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.util.Base64
+import android.view.SoundEffectConstants
+import android.view.View
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -384,6 +391,40 @@ class DeckPagerTest {
         }
         compose.runOnIdle { state.value = AppUiState.Paired(listOf(page)) }
         currentPage("Main")
+    }
+
+    @Test fun quickTapsAndSlidesGiveOneClickAndPulseWithoutDelayingKeyUp() {
+        val panel = DeckDisplay(DeckModel.MK2)
+        val sounds = mutableListOf<Int>()
+        val haptics = mutableListOf<Int>()
+        compose.setContent {
+            val context = LocalView.current.context
+            val feedback = remember {
+                object : View(context) {
+                    override fun playSoundEffect(soundConstant: Int) { sounds.add(soundConstant) }
+                    override fun performHapticFeedback(feedbackConstant: Int): Boolean = haptics.add(feedbackConstant)
+                }
+            }
+            CompositionLocalProvider(LocalView provides feedback) {
+                DeviceKey(panel, 0, true, false, Modifier.size(100.dp))
+            }
+        }
+        val cap = compose.onNodeWithContentDescription("Stream Deck key 1")
+        compose.mainClock.autoAdvance = false
+        cap.performTouchInput { click() }
+        assertEquals(listOf(1, 0), List(2) { panel.events.tryReceive().getOrNull() })
+        cap.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(120)
+        assertEquals(1, panel.events.tryReceive().getOrNull())
+        cap.performTouchInput { moveBy(Offset(width.toFloat(), 0f)); up() }
+        assertEquals(0, panel.events.tryReceive().getOrNull())
+        cap.performClick()
+        assertEquals(listOf(1, 0), List(2) { panel.events.tryReceive().getOrNull() })
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue(panel.events.tryReceive().isFailure)
+        assertEquals(List(3) { SoundEffectConstants.CLICK }, sounds)
+        assertEquals(3, haptics.size)
     }
 
     @Test fun nativeKeysReleaseOnCancelAndTheEditorDoesNotStealTheChosenPage() {

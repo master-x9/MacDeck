@@ -2,7 +2,7 @@ name: MacDeck candidate checks
 on:
   workflow_dispatch:
   push:
-    branches: [release-checks/macdeck-1.4.5]
+    branches: [release-checks/macdeck-1.4.6]
 
 permissions:
   contents: read
@@ -126,7 +126,7 @@ jobs:
             adb shell wm user-rotation lock 1
             adb shell wm size 480x960
             adb shell am instrument -w -e class com.example.macdeck.KeypadRenderTest -e render 1 com.example.macdeck.test/androidx.test.runner.AndroidJUnitRunner
-            for model in MK2 NEO; do
+            for model in MK2 NEO MK2-down NEO-down; do
               adb exec-out run-as com.example.macdeck cat files/$model.png > "$model.png"
               file "$model.png" | grep "PNG image"
             done
@@ -142,6 +142,8 @@ jobs:
           path: |
             MK2.png
             NEO.png
+            MK2-down.png
+            NEO-down.png
           retention-days: 1
       - name: Launch optimized APKs and exercise both in-place upgrades
         run: |

@@ -72,10 +72,24 @@ class KeypadRenderTest {
             check(display.faces.all { it.value?.bitmap?.width == 432 })
             compose.runOnIdle { panel.value = display }
             compose.waitForIdle()
-            val image = compose.onRoot().captureToImage().asAndroidBitmap()
-            InstrumentationRegistry.getInstrumentation().targetContext.openFileOutput(model.name + ".png",0).use {
-                check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+            fun capture(suffix: String): Bitmap {
+                val image = compose.onRoot().captureToImage().asAndroidBitmap()
+                InstrumentationRegistry.getInstrumentation().targetContext.openFileOutput(model.name + suffix + ".png",0).use {
+                    check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+                }
+                return image
             }
+            val resting = capture("")
+            val key = compose.onNodeWithContentDescription("Stream Deck key 1")
+            val bounds = key.fetchSemanticsNode().boundsInRoot
+            check(bounds.width >= resting.height * if (model == DeckModel.NEO) .33f else .28f)
+            key.performTouchInput { down(center) }
+            compose.waitForIdle()
+            val pressed = capture("-down")
+            key.performTouchInput { up() }
+            check(!pressed.sameAs(resting))
+            check(display.events.tryReceive().getOrNull() == 1 && display.events.tryReceive().getOrNull() == 0)
+            check(display.events.tryReceive().isFailure)
         }
     }
 }

@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -52,35 +51,39 @@ internal fun DeviceSurface(
         val lines = if (portrait) streamDeckColumns(rows) else rows
         val neo = rows == 2
         val bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-        val margin = minOf(maxWidth, maxHeight) * .035f
-        // Measure the shell in key widths so the gutters and rounded ends scale together.
-        val across = columns + .5f + .09f * (columns - 1)
-        val down = lines + .09f * (lines - 1) + .25f + .06f + if (neo) .06f else .25f
-        val available = maxHeight - bottom - margin * 2
-        val controlsBelow = if (neo) maxWidth < 320.dp else maxWidth - available * (across / down) < 96.dp
-        val room = available - if (controlsBelow) 48.dp else 0.dp
-        val vertical = if (neo) minOf(room / (down + .66f), (room - 48.dp) / down) else room / down
-        val side = minOf((maxWidth - margin * 2) / across, vertical).coerceAtLeast(1.dp)
-        val step = side * 1.09f
-        val insetKey = side * .25f
-        val width = side * across
-        val bar = if (neo) maxOf(48.dp, side * .66f) else 0.dp
-        val frame = RoundedCornerShape(side * .29f)
-        Box(Modifier.offset(y = -(bottom + if (controlsBelow) 48.dp else 0.dp) / 2)
-            .size(width, side * down + bar)
-            .shadow(minOf(side * .1f, 24.dp), frame, clip = false)
-            .background(Color(0xff94a5ba), frame).padding(bottom = side * .06f)
-            .background(silver, frame).border(maxOf(.8.dp, side * .009f), edge, frame)) {
+        val short = minOf(maxWidth, maxHeight)
+        val margin = (short * .011f).coerceIn(3.dp, 6.dp)
+        val pad = (short * .024f).coerceIn(7.dp, 16.dp)
+        val gap = (short * .018f).coerceIn(5.dp, 12.dp)
+        val base = margin + pad
+        val lip = 3.dp
+        val innerWidth = maxWidth - base * 2
+        val innerHeight = maxHeight - base * 2 - lip
+        val bar = if (neo) maxOf(48.dp, short * .115f) else 48.dp
+        val gridWidth = innerWidth - gap * (columns - 1)
+        val gridHeight = innerHeight - gap * (lines - 1)
+        // Put the controls alongside the MK.2 grid only when that gives the keys more room.
+        val below = minOf(gridWidth / columns, (gridHeight - bar - bottom) / lines)
+        val beside = minOf((gridWidth - (52.dp - base) * 2) / columns, gridHeight / lines)
+        val rails = !neo && beside > below
+        val side = (if (rails) beside else below).coerceAtLeast(1.dp)
+        val room = if (rails) innerWidth - (52.dp - base) * 2 else innerWidth
+        val height = if (rails) innerHeight else innerHeight - bar - bottom
+        val dx = side + minOf((room - side * columns) / (columns - 1), side * .16f)
+        val dy = side + minOf((height - side * lines) / (lines - 1), side * .12f)
+        val x = (maxWidth - dx * (columns - 1) - side) / 2 - margin
+        val y = pad + (height - dy * (lines - 1) - side) / 2
+        val frame = RoundedCornerShape(minOf(32.dp, side * .22f))
+        Box(Modifier.fillMaxSize().padding(margin)
+            .background(Color(0xff94a5ba), frame).padding(bottom = lip)
+            .background(silver, frame).border(1.dp, edge, frame)) {
             repeat(lines * columns) { slot ->
-                val cell = Modifier.offset(insetKey + step * (slot % columns), insetKey + step * (slot / columns))
+                val cell = Modifier.offset(x + dx * (slot % columns), y + dy * (slot / columns))
                     .size(side).deckArrival(arrival, slot % columns, columns, fromRight = true)
                 DeviceKey(panel, slot, active, showNames, cell)
             }
             if (neo && panel != null) {
-                // Leave the outer corners free for the two deck controls on narrow screens.
-                val clear = if (controlsBelow) 0.dp else 50.dp - (this@BoxWithConstraints.maxWidth - width) / 2
-                val pad = maxOf(width * .03f, clear)
-                Box(Modifier.align(Alignment.BottomCenter).padding(start = pad, end = pad, bottom = side * .06f)
+                Box(Modifier.align(Alignment.BottomCenter).padding(start = 50.dp, end = 50.dp, bottom = bottom)
                     .fillMaxWidth().height(bar)) {
                     DeviceBar(panel, active) { picker = true }
                 }
@@ -96,12 +99,12 @@ internal fun DeviceSurface(
                 }
             }
         }
-        val control = Modifier.offset(y = -bottom).size(48.dp).drawWithCache {
+        val control = Modifier.offset(y = -(bottom + margin + lip + (bar - 48.dp) / 2)).size(48.dp).drawWithCache {
             val outline = Stroke(1.dp.toPx())
             val radius = 16.dp.toPx()
             onDrawBehind {
-                drawCircle(Color(0xc2112239), radius)
-                drawCircle(Color(0x50e0ebfc), radius, style = outline)
+                drawCircle(Color(0xff1a283c), radius)
+                drawCircle(Color(0xff667285), radius, style = outline)
             }
         }
         IconButton(onClick = { picker = true }, enabled = active,
