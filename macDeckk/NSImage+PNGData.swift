@@ -2,7 +2,7 @@
 //  NSImage+PNGData.swift
 //  PhoneDeck (macOS Host)
 //
-//  Converts an NSImage to 128×128 PNG Data suitable for storing on
+//  Converts an NSImage to PNG data suitable for storing on
 //  DeckTile.iconData and serializing over the WebSocket wire.
 //
 
@@ -21,7 +21,7 @@ extension SystemControlAction {
 }
 
 extension NSImage {
-    nonisolated static let deckArtworkSize = CGSize(width: 256, height: 256)
+    nonisolated static let deckArtworkSize = CGSize(width: 384, height: 384)
 
     /// A tinted Dock can turn every app key gray. Prefer the app's original artwork.
     nonisolated static func deckIcon(at url: URL) -> NSImage {
@@ -35,7 +35,7 @@ extension NSImage {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
-    /// Renders the image into a 128×128 bitmap and returns PNG-encoded `Data`.
+    /// Renders the image into a bitmap and returns PNG-encoded `Data`.
     ///
     /// This is the conversion step between `NSWorkspace.shared.icon(forFile:)`
     /// (which returns `NSImage`) and `DeckTile.iconData` (which is `Data?`).

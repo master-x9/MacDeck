@@ -13,6 +13,16 @@ nonisolated struct StreamDeckPanel: Sendable {
     let id: UUID
     let keys: [Key]
 
+    // Older clients omit the PID and use the Module for their 15-key layout.
+    static func product(rows: Int, pid: Int?) -> String? {
+        switch (rows, pid) {
+        case (2, nil), (2, 154): return "154/MN"
+        case (3, 128): return "128/MC"
+        case (3, nil), (3, 185): return "185/MC"
+        default: return nil
+        }
+    }
+
     // A phone can keep its 20-key MacDeck grid while showing either Elgato model.
     static func rows(for samples: Data?, fallback: Int) -> Int? {
         switch samples?.count {
@@ -103,6 +113,10 @@ nonisolated struct StreamDeckPanel: Sendable {
         var png: Data?
         var alternate: Data?
         switch type {
+        case "com.elgato.streamdeck.system.openapp":
+            guard let settings = action["Settings"] as? [String: Any],
+                  let bundleID = settings["bundle_id"] as? String else { return nil }
+            png = applicationIcon(bundleID)
         case "com.elgato.streamdeck.page.previous", "com.elgato.streamdeck.page.next",
              "com.elgato.streamdeck.profile.backtoparent":
             png = navigation(type)
@@ -152,7 +166,31 @@ nonisolated struct StreamDeckPanel: Sendable {
         }
         return StreamDeckArtwork(slot: slot, image: png, title: title, fontSize: style["FontSize"] as? Int ?? 12,
             alignment: style["TitleAlignment"] as? String ?? "bottom", color: style["TitleColor"] as? String ?? "#ffffff",
-            overlay: overlay, alternate: alternate)
+            overlay: overlay, alternate: alternate, appIcon: type == "com.elgato.streamdeck.system.openapp" ? true : nil)
+    }
+
+    // Resolve only installed applications. Never open a path or URL from action settings.
+    private static let applicationIcons: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    private static func applicationIcon(_ id: String) -> Data? {
+        guard (1...255).contains(id.utf8.count),
+              id.range(of: #"^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)+$"#, options: .regularExpression) != nil,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+              url.isFileURL, url.pathExtension == "app", Bundle(url: url)?.bundleIdentifier == id else { return nil }
+        let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let key = (id + "-" + String(date?.timeIntervalSince1970 ?? 0)) as NSString
+        if let hit = applicationIcons.object(forKey: key) { return hit as Data }
+        let icon = NSImage.deckIcon(at: url)
+        for side in [384, 288, 224] {
+            guard let png = icon.pngData(size: CGSize(width: side, height: side)), png.count <= 128 * 1024 else { continue }
+            applicationIcons.setObject(png as NSData, forKey: key, cost: png.count)
+            return png
+        }
+        return nil
     }
 
     private static func navigation(_ type: String) -> Data? {
@@ -182,7 +220,7 @@ nonisolated struct StreamDeckPanel: Sendable {
               path.range(of: #"^[a-zA-Z0-9_ +.-]+(/[a-zA-Z0-9_ +.-]+)*$"#, options: .regularExpression) != nil,
               !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else { return nil }
         let base = path.hasSuffix(".png") || path.hasSuffix(".svg") ? String(path.dropLast(4)) : path
-        for ext in [".svg", "@2x.png", ".png"] {
+        for ext in [".svg", "@3x.png", "@2x.png", ".png"] {
             if let data = image(bundle.appendingPathComponent(base + ext)) { return data }
         }
         return nil
@@ -199,12 +237,31 @@ nonisolated struct StreamDeckPanel: Sendable {
                   let png = vector.pngData(size: CGSize(width: 448, height: 448)), png.count <= 262144 else { return nil }
             return png
         }
-        guard file.pathExtension.lowercased() == "png", let bytes = read(file, limit: 262144),
-              let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetType(source) as String? == "public.png",
+        guard ["png", "jpg", "jpeg"].contains(file.pathExtension.lowercased()),
+              let bytes = read(file, limit: 8 * 1024 * 1024),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
+              let type = CGImageSourceGetType(source) as String?, type == "public.png" || type == "public.jpeg",
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? Int, (97...512).contains(width),
-              info[kCGImagePropertyPixelHeight] as? Int == width else { return nil }
-        return bytes
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+              (1...8192).contains(width), (1...8192).contains(height), width * height <= 32_000_000,
+              max(width, height) > 96 else { return nil }
+        if type == "public.png", width == height, width <= 512, bytes.count <= 262144 { return bytes }
+
+        // Fit the original inside a square, respecting camera orientation and the phone's PNG limit.
+        let side = min(max(width, height), 448)
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let size = CGSize(width: side, height: side)
+        let w = CGFloat(thumbnail.width), h = CGFloat(thumbnail.height)
+        let rect = CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
+        let image = NSImage(size: size, flipped: false) { _ in
+            NSGraphicsContext.current?.cgContext.draw(thumbnail, in: rect)
+            return true
+        }
+        if let data = image.pngData(size: size), data.count <= 262144 { return data }
+        let smaller = min(240, side)
+        return image.pngData(size: CGSize(width: smaller, height: smaller))
     }
 
     // Match the plugin's Mac font at native LCD resolution. The phone keeps the

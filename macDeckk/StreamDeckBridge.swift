@@ -127,9 +127,8 @@ final class StreamDeckBridge: ObservableObject {
         Insecure.MD5.hash(data: Data(clientID.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
     }
 
-    func artwork(suffix: String, rows: Int, slots: Int, samples: Data?) async -> [StreamDeckArtwork] {
+    func artwork(suffix: String, product: String, rows: Int, slots: Int, samples: Data?) async -> [StreamDeckArtwork] {
         guard enabled, let client = connection, (1...0x7fff).contains(slots), !RemoteUnlockManager.shared.isLocked else { return [] }
-        let product = rows == 2 ? "154/MN" : "185/MC"
         guard let panel = try? await client.visiblePanel(ending: "[4057/\(product)\(suffix)]"),
               connection === client, !Task.isCancelled else { return [] }
         let root = FileManager.default.homeDirectoryForCurrentUser
@@ -155,6 +154,7 @@ private final class StreamDeckConnection {
     private let version = "2025-06-18"
     private var sessionID: String?
     private var generation: String?
+    private var panelDevice: String?
     private let invalid = DeckError("Stream Deck did not accept the request.")
 
     init(endpoint: URL) { self.endpoint = endpoint }
@@ -202,12 +202,18 @@ private final class StreamDeckConnection {
 
     func visiblePanel(ending: String) async throws -> StreamDeckPanel? {
         guard generation != nil else { return nil }
-        let result = try await tool("device_list", [:])
-        guard let devices = result["devices"] as? [[String: Any]],
-              let device = devices.compactMap({ $0["id"] as? String }).first(where: { $0.hasSuffix(ending) }) else { return nil }
-        let layer = try await tool("layer_get_visible", ["device_id": device])
-        guard let id = layer["id"] as? String, let layerID = UUID(uuidString: id),
-              let keys = layer["actions"] as? [[String: Any]], keys.count <= 32 else { return nil }
+        if panelDevice?.hasSuffix(ending) != true {
+            let result = try await tool("device_list", [:])
+            let devices = result["devices"] as? [[String: Any]]
+            panelDevice = devices?.compactMap { $0["id"] as? String }.first { $0.hasSuffix(ending) }
+        }
+        guard let device = panelDevice else { return nil }
+        guard let layer = try? await tool("layer_get_visible", ["device_id": device]),
+              let id = layer["id"] as? String, let layerID = UUID(uuidString: id),
+              let keys = layer["actions"] as? [[String: Any]], keys.count <= 32 else {
+            panelDevice = nil
+            return nil
+        }
         let actions: [StreamDeckPanel.Key] = keys.compactMap {
             guard $0["controller"] as? String == "Keypad", $0["plugin_missing"] as? Bool != true,
                   let value = $0["id"] as? String, let action = UUID(uuidString: value),

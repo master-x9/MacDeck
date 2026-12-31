@@ -780,9 +780,14 @@ struct IconCustomizerSheet: View {
             imageError = "Choose a smaller GIF, up to 1 MB and 64 megapixels across all frames."
             return
         }
-        let scale = 256 / max(image.size.width, image.size.height)
-        let size = CGSize(width: max(1, round(image.size.width * scale)), height: max(1, round(image.size.height * scale)))
-        guard let icon = isGIF ? data : image.pngData(size: size) else {
+        if isGIF { saveIcon(data); return }
+        func render(_ side: CGFloat) -> Data? {
+            let scale = side / max(image.size.width, image.size.height)
+            let size = CGSize(width: max(1, round(image.size.width * scale)), height: max(1, round(image.size.height * scale)))
+            guard let icon = image.pngData(size: size), DeckProfile.validImage(icon) else { return nil }
+            return icon
+        }
+        guard let icon = render(512) ?? render(384) else {
             imageError = "Couldn’t read this image."
             return
         }

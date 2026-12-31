@@ -64,6 +64,11 @@ struct MacDeckChecks {
             return
         }
         if CommandLine.arguments.contains("--loopback") {
+            // cfprefsd can reuse a previous test host's defaults across temporary homes.
+            let key = "MacDeckSharedDockSuffix"
+            let saved = UserDefaults.standard.string(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+            defer { UserDefaults.standard.set(saved, forKey: key) }
             try await serve(in: home)
             return
         }
@@ -559,17 +564,17 @@ struct MacDeckChecks {
             preconditionFailure("Old phones need full icons and do not report page visibility")
         }
         let pause = try JSONEncoder().encode(ClientCommand.pageVisible(nil))
-        guard case .pageVisible(nil, nil, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
+        guard case .pageVisible(nil, nil, nil, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: pause) else {
             preconditionFailure("Background pause lost")
         }
         for online in [true, false] {
             let wire = try JSONEncoder().encode(ClientCommand.pageVisible(nil, dockOnline: online))
-            guard case .pageVisible(nil, nil, nil, nil, online) = try decoder.decode(ClientCommand.self, from: wire) else {
+            guard case .pageVisible(nil, nil, nil, nil, online, nil) = try decoder.decode(ClientCommand.self, from: wire) else {
                 preconditionFailure("Lost device availability")
             }
         }
         let live = Data(#"{"command":"PAGE_VISIBLE","pageID":null,"artwork":199,"slots":5}"#.utf8)
-        guard case .pageVisible(nil, 199, 5, nil, nil) = try decoder.decode(ClientCommand.self, from: live) else {
+        guard case .pageVisible(nil, 199, 5, nil, nil, nil) = try decoder.decode(ClientCommand.self, from: live) else {
             preconditionFailure("Missing Stream Deck frame revision")
         }
         let samples = Data(repeating: 64, count: 64 * 15)
@@ -578,8 +583,8 @@ struct MacDeckChecks {
         precondition(StreamDeckPanel.rows(for: samples.dropLast(), fallback: 3) == nil)
         precondition(StreamDeckPanel.rows(for: nil, fallback: 2) == 2)
         precondition(StreamDeckPanel.rows(for: nil, fallback: 4) == nil)
-        let measured = try JSONEncoder().encode(ClientCommand.pageVisible(nil, artwork: 201, slots: 7, samples: samples))
-        guard case .pageVisible(nil, 201, 7, samples, nil) = try decoder.decode(ClientCommand.self, from: measured) else {
+        let measured = try JSONEncoder().encode(ClientCommand.pageVisible(nil, artwork: 201, slots: 7, samples: samples, deckPID: 128))
+        guard case .pageVisible(nil, 201, 7, samples, nil, 128) = try decoder.decode(ClientCommand.self, from: measured) else {
             preconditionFailure("Lost key samples")
         }
         let key = page.tiles[2]!
@@ -595,6 +600,11 @@ struct MacDeckChecks {
     }
 
     static func checkStreamDeckArtwork(in home: URL) throws {
+        precondition(StreamDeckPanel.product(rows: 2, pid: nil) == "154/MN")
+        precondition(StreamDeckPanel.product(rows: 2, pid: 154) == "154/MN")
+        precondition(StreamDeckPanel.product(rows: 3, pid: 128) == "128/MC")
+        precondition(StreamDeckPanel.product(rows: 3, pid: nil) == "185/MC")
+        precondition(StreamDeckPanel.product(rows: 2, pid: 128) == nil && StreamDeckPanel.product(rows: 3, pid: 154) == nil)
         let root = home.resolvingSymlinksInPath().appendingPathComponent("ProfilesV3")
         let folder = root.appendingPathComponent("Fixture.sdProfile")
         let layerID = UUID(), action = UUID()
@@ -653,6 +663,29 @@ struct MacDeckChecks {
             try JSONSerialization.data(withJSONObject: ["Controllers": [control]])
                 .write(to: layer.appendingPathComponent("manifest.json"))
         }
+        try writePlugin("com.elgato.streamdeck.system.openapp", settings: ["bundle_id": "com.apple.TextEdit", "exec": "private"])
+        let apps = read(0)
+        precondition(apps.count == 1 && apps[0].appIcon == true && apps[0].image.count <= 128 * 1024)
+        precondition(NSBitmapImageRep(data: apps[0].image)!.pixelsWide >= 224)
+        let wire = String(decoding: try JSONEncoder().encode(ServerMessage.keyArtwork(200, apps)), as: UTF8.self)
+        precondition(!wire.contains("private") && !wire.contains("com.apple.TextEdit"))
+        try writePlugin("com.elgato.streamdeck.system.openapp", settings: ["bundle_id": "../example.app"])
+        precondition(read(0).isEmpty)
+        let large = NSImage(size: CGSize(width: 1200, height: 600), flipped: false) { bounds in
+            NSColor.red.setFill()
+            bounds.fill()
+            return true
+        }
+        let logo = large.pngData(size: large.size)!
+        try logo.write(to: images.appendingPathComponent("large.png"))
+        try writePlugin("test.logo", style: ["Image": "Images/large.png"])
+        let scaled = NSBitmapImageRep(data: read(0)[0].image)!
+        precondition(scaled.pixelsWide == 448 && scaled.pixelsHigh == 448)
+        precondition(scaled.colorAt(x: 224, y: 0)!.alphaComponent == 0 && scaled.colorAt(x: 224, y: 224)!.alphaComponent == 1)
+        let jpeg = NSBitmapImageRep(data: logo)!.representation(using: .jpeg, properties: [:])!
+        try jpeg.write(to: images.appendingPathComponent("photo.jpg"))
+        try writePlugin("test.photo", style: ["Image": "Images/photo.jpg"])
+        precondition(NSBitmapImageRep(data: read(0)[0].image)!.pixelsWide == 448)
         let playback = vectors.deletingLastPathComponent().appendingPathComponent("playback")
         try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
         for (name, radius) in [("play", 40), ("pause", 12)] {

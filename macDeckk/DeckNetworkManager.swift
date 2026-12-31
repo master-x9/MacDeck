@@ -218,6 +218,7 @@ final class DeckNetworkManager: ObservableObject {
         var lastPages: [DeckPage] = []
         var visiblePage: UUID?
         var artworkRequest: Task<Void, Never>?
+        var pendingArtwork: (revision: Int64, rows: Int, slots: Int, samples: Data?, product: String)?
         var coverRequest: Task<Void, Never>?
         var nextArtwork = ContinuousClock.now
         var nonce: Data?
@@ -735,33 +736,46 @@ final class DeckNetworkManager: ObservableObject {
                 return
             }
             trigger(pageID: pageID, slot: slot, tileID: sent.id, fromPhone: true)
-        case .pageVisible(let id, let revision, let slots, let samples, let dockOnline):
+        case .pageVisible(let id, let revision, let slots, let samples, let dockOnline, let deckPID):
             guard !RemoteUnlockManager.shared.isLocked else { return }
             if let dockOnline, peer.reportsPage {
                 peer.setDockOnline(dockOnline)
                 return
             }
             if id == nil, let revision, peer.reportsPage, let suffix = peer.dockSuffix, let streamDeck,
-               peer.nextArtwork <= .now, let rows = StreamDeckPanel.rows(for: samples, fallback: peer.rows) {
-                peer.nextArtwork = .now + .milliseconds(140)
-                peer.artworkRequest?.cancel()
-                peer.artworkRequest = Task { [weak self, weak peer] in
-                    guard let peer else { return }
-                    let keys = await streamDeck.artwork(suffix: suffix, rows: rows, slots: slots ?? 0x7fff, samples: samples)
-                    guard !keys.isEmpty, !Task.isCancelled, self?.activePeer === peer,
-                          peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
-                    self?.send(.keyArtwork(revision, keys))
-                    let covers = keys.filter { $0.background != nil }
-                    guard !covers.isEmpty else { return }
-                    peer.coverRequest?.cancel()
-                    peer.coverRequest = Task { [weak self, weak peer] in
-                        for var key in covers {
-                            guard let thumbnail = key.background, !Task.isCancelled else { return }
-                            guard let original = await SpotifyBridge.shared.keyCover(thumbnail, source: key.coverSource) else { continue }
-                            guard let peer, self?.activePeer === peer, !Task.isCancelled,
+               peer.nextArtwork <= .now, let rows = StreamDeckPanel.rows(for: samples, fallback: peer.rows),
+               let product = StreamDeckPanel.product(rows: rows, pid: deckPID) {
+                peer.nextArtwork = .now + .milliseconds(90)
+                // A meter can change faster than the editor returns a page. Finish the current
+                // lookup, then fetch the most recent pending batch without starving static keys.
+                let busy = peer.artworkRequest.map { !$0.isCancelled } ?? false
+                var mask = slots ?? 0x7fff
+                if busy, let pending = peer.pendingArtwork, pending.product == product { mask |= pending.slots }
+                peer.pendingArtwork = (revision, rows, mask, samples, product)
+                if !busy {
+                    peer.artworkRequest = Task { [weak self, weak peer] in
+                        guard let peer else { return }
+                        defer { if !Task.isCancelled { peer.artworkRequest = nil } }
+                        while !Task.isCancelled, let (revision, rows, slots, samples, product) = peer.pendingArtwork {
+                            peer.pendingArtwork = nil
+                            let keys = await streamDeck.artwork(suffix: suffix, product: product, rows: rows, slots: slots, samples: samples)
+                            guard !Task.isCancelled, self?.activePeer === peer,
                                   peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
-                            key.background = original
-                            self?.send(.keyArtwork(revision, [key]))
+                            if keys.isEmpty { continue }
+                            self?.send(.keyArtwork(revision, keys))
+                            let covers = keys.filter { $0.background != nil }
+                            guard !covers.isEmpty else { continue }
+                            peer.coverRequest?.cancel()
+                            peer.coverRequest = Task { [weak self, weak peer] in
+                                for var key in covers {
+                                    guard let thumbnail = key.background, !Task.isCancelled else { return }
+                                    guard let original = await SpotifyBridge.shared.keyCover(thumbnail, source: key.coverSource) else { continue }
+                                    guard let peer, self?.activePeer === peer, !Task.isCancelled,
+                                          peer.visiblePage == nil, !RemoteUnlockManager.shared.isLocked else { return }
+                                    key.background = original
+                                    self?.send(.keyArtwork(revision, [key]))
+                                }
+                            }
                         }
                     }
                 }

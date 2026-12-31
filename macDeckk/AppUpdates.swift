@@ -44,7 +44,7 @@ final class AppUpdates {
     • Desktop toggles Show Desktop. Window keys show the part of the screen they fill.
     • System Stats shows live graphs and how much memory is used and left.
     • MacDeck fills the screen with 5 × 2, 5 × 3 or 5 × 4 keys.
-    • Enable Stream Deck device on Android and pair in Stream Deck. Tap Stream Deck to choose square Classic or Neo keys.
+    • Enable Stream Deck device on Android and pair in Stream Deck. Tap Stream Deck to choose square MK.2 or Neo keys.
     • Enable Stream Deck in MacDeck Settings and MCP Deck with HTTP in Stream Deck 8 for sharper supported icons.
     """
     private let versionKey = "MacDeckLastReleaseNotesVersion"
